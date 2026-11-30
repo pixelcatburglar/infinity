@@ -7,6 +7,26 @@ fn roundtrip(v: Value) {
 }
 
 #[test]
+fn append_stream_and_shared_byte_strings_preserve_wire_and_value_semantics() {
+    for bytes in [b"".as_slice(), b"x", b"macho.CallReq", b"not in table", &[0xff; 300]] {
+        let owned = Value::Bytes(bytes.to_vec());
+        let shared = Value::SharedBytes(bytes.into());
+        assert_eq!(shared, owned);
+        assert_eq!(owned, shared);
+        assert_eq!(shared.as_bytes(), owned.as_bytes());
+        assert_eq!(shared.as_text(), owned.as_text());
+        assert_eq!(format!("{shared:?}"), format!("{owned:?}"));
+        assert_eq!(dumps(&shared), dumps(&owned));
+        assert_eq!(loads(&dumps(&shared)).unwrap(), shared);
+        assert_ne!(shared, Value::SubStream(bytes.to_vec()));
+        let mut framed = vec![0; 4];
+        dumps_into(&mut framed, &shared);
+        assert_eq!(&framed[..4], &[0; 4]);
+        assert_eq!(&framed[4..], dumps(&owned));
+    }
+}
+
+#[test]
 fn scalars_roundtrip() {
     for i in [0, 1, -1, 2, -128, 127, 128, -32768, 32767, 40000, i32::MIN as i64, i32::MAX as i64, 1 << 40, i64::MIN, i64::MAX] {
         roundtrip(Value::Int(i));

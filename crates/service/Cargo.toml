@@ -1,0 +1,20 @@
+[package]
+name = "infinity-service"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dependencies]
+infinity-core = { path = "../core" }
+infinity-storage = { path = "../storage" }
+infinity-sde = { path = "../sde" }
+infinity-config = { path = "../config" }
+marshal = { path = "../marshal" }
+anyhow.workspace = true
+tokio-postgres.workspace = true
+serde.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+infinity-sde = { path = "../sde", features = ["test-support"] }

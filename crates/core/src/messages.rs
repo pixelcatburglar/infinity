@@ -10,6 +10,7 @@ pub mod market;
 pub mod wallets;
 pub mod world_tasks;
 pub mod ship_adaption;
+pub mod ship_loss;
 pub mod void_space;
 pub mod random_jump;
 pub mod shipcaster;
@@ -32,6 +33,11 @@ pub const MSG_NOT_ENOUGH_DRONE_BAY_SPACE: &str = "NotEnoughDroneBaySpace";
 pub const MSG_NOT_ENOUGH_FIGHTER_BAY_SPACE: &str = "NotEnoughFighterBaySpace";
 pub const MSG_NOT_ENOUGH_SPECIAL_BAY_SPACE: &str = "NotEnoughSpecialBaySpace";
 pub const MSG_CANNOT_STORE_DESTINATION_RESTRICTED: &str = "CannotStoreDestinationRestricted";
+/// Client invCacheContainer password retry catalogue keys.
+pub const MSG_SC_GENERAL_PASSWORD_REQUIRED: &str = "SCGeneralPasswordRequired";
+pub const MSG_SC_CONFIG_PASSWORD_REQUIRED: &str = "SCConfigPasswordRequired";
+/// Client menusvc.RealScoop's secure-container password retry.
+pub const MSG_SHP_SCOOP_SECURE_CC: &str = "ShpScoopSecureCC";
 pub mod bills;
 pub mod offices;
 pub mod inventory;
@@ -49,6 +55,7 @@ pub mod crates;
 pub mod crimewatch;
 pub mod drones;
 pub mod effects;
+pub mod deployables;
 pub mod dynamic_items;
 pub mod exploration;
 pub mod faction_warfare;
@@ -86,6 +93,7 @@ pub mod subscriptions;
 pub mod wars;
 pub mod ship_skins;
 pub mod ship;
+pub mod ship_stance;
 
 /// Invalid structure deployment or lifecycle command.
 pub const STRUCTURE_OPERATION_INVALID: &str = "无效的结构操作请求。";
@@ -614,6 +622,10 @@ pub const MSG_CANT_ASSEMBLE_MODULAR_SHIP_IN_SPACE: &str = "CantAssembleModularSh
 pub const MSG_CANT_BOARD_SHIP_NOT_IN_HANGAR: &str = "CantBoardShipNotInHangar";
 /// Client message `CantBoardUnassembledShip`.
 pub const MSG_CANT_BOARD_UNASSEMBLED_SHIP: &str = "CantBoardUnassembledShip";
+/// Client message `CantInEmpireSpace` (packages/dogma/moduleRestrictions.py).
+pub const MSG_CANT_IN_EMPIRE_SPACE: &str = "CantInEmpireSpace";
+/// Client message `CantInHighSecSpace` (packages/dogma/moduleRestrictions.py).
+pub const MSG_CANT_IN_HIGH_SEC_SPACE: &str = "CantInHighSecSpace";
 /// Client message `CantRepackageActiveShip`.
 pub const MSG_CANT_REPACKAGE_ACTIVE_SHIP: &str = "CantRepackageActiveShip";
 /// Client message `CantUndockNotInStation`.
@@ -638,6 +650,11 @@ pub const MSG_CHARACTER_ALREADY_KNOWS_SKILL: &str = "CharacterAlreadyKnowsSkill"
 pub const MSG_CON_CONTRACT_NOT_FOUND: &str = "ConContractNotFound";
 /// Client message `ConContractNotOutstanding`.
 pub const MSG_CON_CONTRACT_NOT_OUTSTANDING: &str = "ConContractNotOutstanding";
+/// Client `inventoryrestrictions/common/errors.py` `CANNOT_UNFIT_ERROR`:
+/// fitted types that cannot be unfitted; the dict carries
+/// `itemList` = `(UE_TYPEIDL, type_ids)`.
+pub const MSG_CANNOT_UNFIT_ITEM: &str = "CannotUnfitItem";
+
 /// Client message `ConExceedsMaxVolume`.
 pub const MSG_CON_EXCEEDS_MAX_VOLUME: &str = "ConExceedsMaxVolume";
 /// Client message `ConfirmRepackageSomethingWithUpgrades`.
@@ -674,6 +691,12 @@ pub const MSG_DENIED_ACTIVATE_TARGET_NOT_PRESENT: &str = "DeniedActivateTargetNo
 pub const MSG_DOCKING_REQUEST_DENIED: &str = "DockingRequestDenied";
 /// Client message `FleetError`.
 pub const MSG_FLEET_ERROR: &str = "FleetError";
+/// Client message `GateScrambled`.
+pub const MSG_GATE_SCRAMBLED: &str = "GateScrambled";
+/// Native acceleration-gate ship restrictions and hull-to-hull range refusal.
+pub const MSG_DUN_SHIP_CANNOT_WARP: &str = "DunShipCannotWarp";
+pub const MSG_DUN_BLACKLIST_CANNOT_WARP: &str = "DunBlacklistCannotWarp";
+pub const MSG_DUN_GATE_TOO_FAR_AWAY: &str = "DunGateTooFarAway";
 /// Client message `IndustryBlueprintAccessDenied`.
 pub const MSG_INDUSTRY_BLUEPRINT_ACCESS_DENIED: &str = "IndustryBlueprintAccessDenied";
 /// Client message `IndustryJobAccessDenied`.
@@ -700,6 +723,8 @@ pub const MSG_NOT_AT_STATION: &str = "NotAtStation";
 pub const MSG_NOT_CLOSE_ENOUGH_TO_JUMP: &str = "NotCloseEnoughToJump";
 /// Client message `NotEnoughMoney`.
 pub const MSG_NOT_ENOUGH_MONEY: &str = "NotEnoughMoney";
+/// Client message `NotEnoughRepairMaterialToFinishAllRepairs` (shipmodulebutton.py RepairModule).
+pub const MSG_NOT_ENOUGH_REPAIR_MATERIAL_TO_FINISH_ALL_REPAIRS: &str = "NotEnoughRepairMaterialToFinishAllRepairs";
 /// Client message `OnlyCEOCanResign`.
 pub const MSG_ONLY_CEO_CAN_RESIGN: &str = "OnlyCEOCanResign";
 /// Client `eve/client/script/ui/shared/neocom/attributes.py:241` validation.
@@ -734,3 +759,7 @@ pub const MSG_SHIP_NOT_FOUND: &str = "ShipNotFound";
 pub const MSG_SLASH_ERROR: &str = "SlashError";
 /// Client message `TargetingAttemptCancelled`.
 pub const MSG_TARGETING_ATTEMPT_CANCELLED: &str = "TargetingAttemptCancelled";
+
+/// Client `dialogs.jsonl` key `ScnNoLauncher`: probe scanning needs an online
+/// scan probe launcher.
+pub const MSG_SCN_NO_LAUNCHER: &str = "ScnNoLauncher";

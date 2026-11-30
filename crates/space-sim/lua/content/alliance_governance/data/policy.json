@@ -1,0 +1,1 @@
+{"version":"1","creation_fee_isk":1000000000,"maintenance_fee_isk":2000000,"maintenance_creditor":"scc","period_days":30,"grace_days":0,"voting":"one_member_strict_majority","succession":"retain_or_oldest_continuous_member","ceo_share_percent":5,"action_window_days":7}

@@ -1,0 +1,9 @@
+{
+  "version": "1",
+  "drop": { "mode": "per_unit", "probability": 0.5 },
+  "debris_lifetime_seconds": 7200,
+  "excluded": { "rig_slots": true, "subsystem_slots": true, "non_tradable": true },
+  "priority": ["escape", "recovery"],
+  "unpiloted": { "insurance": "void_only", "bounty": "none" },
+  "bounty_value": "permanently_destroyed_only"
+}

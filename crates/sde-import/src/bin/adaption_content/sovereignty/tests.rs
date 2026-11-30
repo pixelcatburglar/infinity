@@ -1,11 +1,13 @@
+//! Synthetic extraction tests use a sequence to separate same-clock scratch directories.
 use super::*;
 use serde_json::{json, Value};
-use std::{fs, path::PathBuf};
+use std::{fs, path::PathBuf, sync::atomic::{AtomicU64, Ordering}};
 
 struct Temp(PathBuf);
 impl Temp {
     fn new() -> Self {
-        let path = std::env::temp_dir().join(format!("indices-test-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        static SERIAL: AtomicU64 = AtomicU64::new(0);
+        let path = std::env::temp_dir().join(format!("indices-test-{}-{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos(), SERIAL.fetch_add(1, Ordering::Relaxed)));
         fs::create_dir(&path).unwrap();
         Self(path)
     }
@@ -76,7 +78,7 @@ fn standalone_domain_publishes() {
     let root = client_source(&temp);
     let output = temp.0.join("output");
     fs::create_dir(&output).unwrap();
-    let relative = super::super::publish(None, Some((root.as_path(), "build-a")), &output, true).unwrap();
+    let relative = super::super::publish(None, Some((root.as_path(), "build-a")), None, None, &output, true).unwrap();
     let manifest: Value = serde_json::from_slice(&fs::read(output.join(&relative).join("manifest.json")).unwrap()).unwrap();
     assert_eq!(manifest["schema"], "infinity-content");
     assert!(!manifest.as_object().unwrap().contains_key("adaption") && manifest["datasets"].as_object().unwrap().len() == 1 && manifest["sources"].as_object().unwrap().len() == 3);

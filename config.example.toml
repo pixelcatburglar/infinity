@@ -80,9 +80,10 @@ drain_secs = 10                     # bounded shutdown drain
 
 [lua]
 enabled = true                      # Load Lua scripts; false disables the VM.
-scripts_dir = "crates/server/lua"   # Directory containing the Lua scripts.
+scripts_dir = "crates/space-sim/lua"   # Directory containing the Lua scripts.
 mod_dirs = []                       # Additional independent Lua script roots.
 # content_data_dir = "content/adaption" # Published adaptation bundle root; LUA_CONTENT_DATA_DIR overrides it.
+content_pack_dir = "content-pack"   # Immutable retained package archive; LUA_CONTENT_PACK_DIR overrides it. Back up with the database.
 memory_limit_mb = 64                # Maximum memory for the Lua VM, in MiB.
 call_budget_ms = 1000               # Maximum wall-clock time per call.
 call_budget_instructions = 5000000  # Maximum Lua instructions per call.
@@ -184,6 +185,11 @@ progress_pending_batches = 4        # env: COMBAT_PROGRESS_PENDING_BATCHES
 # Server policy: minimum final shield, armor and structure damage resonance after
 # all dogma modifiers; finite, above 0 and at most 1. Restart required.
 resonance_floor = 0.05
+# Transient NPC wreck/loot item-ID reservation: one block per running system,
+# always large enough for a complete natural generation; refills below a quarter
+# of the block are serialized by this per-actor failure cooldown, not a timer.
+npc_wreck_id_block_size = 4096    # env: COMBAT_NPC_WRECK_ID_BLOCK_SIZE
+npc_wreck_id_retry_ms = 1000      # env: COMBAT_NPC_WRECK_ID_RETRY_MS
 
 [npc]
 belt_rats = true                    # existing behavior: region pirates spawn when a pilot warps to a belt
@@ -266,7 +272,6 @@ office_impound_release_fraction = 0.5  # server impound release price as a fract
 bills_maintenance_secs = 600        # server billing maintenance cadence
 advance_billing_days = 7            # server advance-billing policy
 role_removal_cooldown_secs = 86400     # server delay after all corporation rights are removed
-vote_action_window_secs = 604800    # server window after vote close during which the active CEO may execute a sanctioned action
 
 [contracts]
 maintenance_secs = 60               # existing auction settlement cadence

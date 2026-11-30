@@ -8,6 +8,10 @@
 pub const SAFETY_LEVEL_INVALID: &str = "安全等级无效。";
 /// The calling character's row is missing or deleted.
 pub const CHARACTER_UNAVAILABLE: &str = "当前角色不可用。";
+/// The published safety preference is stricter than the action requires.
+pub const SAFETY_PREVENTS_ACTION: &str = "当前安全设置不允许执行此操作。";
+/// No confirmed safety preference is published for this character.
+pub const SAFETY_UNAVAILABLE: &str = "安全设置尚未确认，当前无法执行此操作。";
 
 /// A timer duration was negative, or could not be converted into a deadline.
 pub const DURATION_INVALID: &str = "无效的时长。";

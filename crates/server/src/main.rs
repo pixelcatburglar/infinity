@@ -7,32 +7,14 @@
 //! prior cleanup. Cross-process session coordination is not supported.
 
 mod admission;
-mod build_identity;
-mod chat;
-mod client;
-mod config;
-mod dao;
-mod db;
-mod gateway;
-mod handshake;
-mod hash;
-mod histogram;
 mod images;
-mod isk;
-mod live_sessions;
 mod logging;
-mod lua;
 mod panic_report;
-mod poison;
-mod progress;
-mod runtime_watchdog;
-mod scheduler;
-mod sde;
-mod services;
-mod shutdown;
-mod space;
+mod listeners;
 
 use anyhow::{Context, Result};
+use infinity_space_sim::{chat, client, db, gateway, handshake, lua, progress, runtime_watchdog, scheduler, sde, services, shutdown, space};
+use infinity_service::call::startup_call_error;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::Arc;
 use tokio::net::TcpListener;
@@ -41,44 +23,41 @@ use tracing::{error, info, warn};
 /// Server allocation policy: initial ephemeral client ID.
 const FIRST_CLIENT_ID: i64 = 1_000_000_000_000;
 
-fn startup_call_error(error: services::CallError) -> anyhow::Error {
-    match error {
-        services::CallError::Internal(error) => error,
-        services::CallError::User { msg, .. } => anyhow::anyhow!(msg),
-    }
-}
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    let cfg = Arc::new(config::Config::load()?);
+    let cfg = Arc::new(infinity_config::Config::load(progress::mining_record_size())?);
+    anyhow::ensure!(cfg.lua.enabled, "Lua must be enabled for required gameplay content policies");
     let _logging_guards = logging::init(&cfg.logging)?;
     panic_report::install();
-    build_identity::log_startup();
+    info!(target: "infinity_server::build_identity", version = env!("CARGO_PKG_VERSION"), commit = infinity_core::build_identity::commit(), "server build");
     info!(source = cfg.source(), "configuration loaded");
-    config::init_game(cfg.game_config())?;
+    infinity_config::init_game(cfg.game_config())?;
     gateway::validate()?;
     let db = db::Db::connect(&cfg.database).await?
         .with_progress_registry(progress::Registry::new(vec![progress::lua_observer], vec![services::skill_plans::progress::registration(), services::daily_goals::progress::registration(), services::sovereignty::indices::progress::registration()])?);
     progress::migration::migrate(&db).await?;
     let db = progress::reconcile(db).await?;
-    services::corps::shares::seed(&db).await.map_err(startup_call_error)?;
-    let sde = Arc::new(sde::Sde::load(&db).await?);
+    infinity_social::corps::shares::seed(&db).await.map_err(startup_call_error)?;
+    let sde = Arc::new(sde::load(&db).await?);
     services::standings::initialize(&sde);
     services::corps::initialize(&db, &sde).await.map_err(startup_call_error)?;
-    services::skill_plans::validation::audit(&db, &sde).await?;
+    infinity_social::skill_plans::validation::audit(&db, &sde).await?;
     let types = sde.types.len();
     info!(target: "infinity_server::db", "database ready ({types} types in SDE)");
     services::recover_pending_reloads(&db, &sde).await.map_err(startup_call_error)?;
-    if let Err(services::CallError::Internal(e)) = services::unbury_sites(&db, &sde).await {
+    if let Err(infinity_service::call::CallError::Internal(e)) = services::unbury_sites(&db, &sde).await {
         tracing::warn!("moving sites out of planets failed: {e:#}");
     }
     let world = space::World::new(db.clone(), sde.clone(), cfg.server.system_capacity);
+    world.fighters().initialize_retry(cfg.scheduler.retry_base_secs)?;
     let hub = chat::Hub::new(&cfg.chat.domain, db.clone(), world.clone());
     services::trade::recover(&db, &world, sde.clone()).await.map_err(startup_call_error)?;
     lua::initialize_content(&cfg.lua, &db, &sde).await?;
     lua::start(&cfg, &db, &sde, &world, &hub).await?;
     if cfg.lua.enabled {
         lua::content_policy("sovereignty").map_err(startup_call_error)?;
+        lua::content_policy(lua::content::ship_loss::NAMESPACE).map_err(startup_call_error)?;
     }
     // Resolve the development-index capability outside every market, database
     // and actor lock; the world's slot and loaded actors receive the result.
@@ -88,7 +67,7 @@ async fn main() -> Result<()> {
             let resources = progress::ContentProgressResources { db: db.clone(), sde: sde.clone(), world: world.clone(), policies: policies.clone() };
             services::sovereignty::indices::query::initialize(&resources).await
         }
-        Err(services::CallError::Internal(error)) if error.downcast_ref::<lua::reload::HostUnavailable>().is_some() =>
+        Err(infinity_service::call::CallError::Internal(error)) if error.downcast_ref::<lua::reload::HostUnavailable>().is_some() =>
             services::sovereignty::indices::model::IndexCapability::Unavailable(services::sovereignty::indices::model::IndexUnavailable::HostUnavailable),
         Err(error) => services::sovereignty::indices::model::IndexCapability::Invalid(format!("{error:?}").into()),
     };
@@ -99,16 +78,17 @@ async fn main() -> Result<()> {
     let restored = services::bounty::restore_activations(&db, &world).await.map_err(startup_call_error)?;
     info!(restored, "restored active kill rights");
     services::skills::completion::seed(&db).await.map_err(startup_call_error)?;
-    services::skill_plans::recovery::seed(&db).await.map_err(startup_call_error)?;
+    infinity_social::skill_plans::recovery::seed(&db).await.map_err(startup_call_error)?;
     services::industry::completion::seed(&db).await.map_err(startup_call_error)?;
     services::subscriptions::deadlines::recover(&db).await.map_err(startup_call_error)?;
     services::ship_cosmetics_mgr::expiry::recover(&db, &world).await.map_err(startup_call_error)?;
+    services::ship::deployables::jobs::recover_deadlines(&db).await.map_err(startup_call_error)?;
     let (scheduler_stop, scheduler_shutdown) = tokio::sync::watch::channel(false);
     let mut registrations = services::scheduler_registrations();
     registrations.push(services::sovereignty::jobs::registration());
     registrations.push(services::sovereignty::indices::jobs::registration());
     registrations.push(scheduler::periodic(progress::DRAIN_KIND, progress::drain, cfg.scheduler.poll_secs));
-    registrations.push(scheduler::periodic(services::daily_goals::rollover::KIND, services::daily_goals::rollover::run, cfg.scheduler.poll_secs));
+    registrations.push(scheduler::periodic(infinity_social::daily_goals::rollover::KIND, services::daily_goals::rollover::run, cfg.scheduler.poll_secs));
     let mut scheduler_task = scheduler::runner::start(db.clone(), world.clone(), registrations, cfg.scheduler.clone(), scheduler_shutdown)?;
     scheduler::seed(&db).await?;
     progress::seed(&db).await?;
@@ -118,15 +98,15 @@ async fn main() -> Result<()> {
     }
     services::daily_goals::rollover::seed(&db).await?;
     let watchdog_task = tokio::spawn(runtime_watchdog::probe());
-    let gateway_task = tokio::spawn(log_exit("public gateway", gateway::serve(cfg.gateway.bind.clone(), gateway::Gateway::new(db.clone(), world.clone(), cfg.clone()))));
-    let chat_task = tokio::spawn(log_exit("chat", chat::serve(cfg.chat.bind.clone(), hub.clone(), std::time::Duration::from_secs(cfg.server.client_write_timeout_secs))));
+    let gateway_task = tokio::spawn(log_exit("public gateway", listeners::gateway(cfg.gateway.bind.clone(), gateway::Gateway::new(db.clone(), world.clone(), cfg.clone()))));
+    let chat_task = tokio::spawn(log_exit("chat", listeners::chat(cfg.chat.bind.clone(), hub.clone(), std::time::Duration::from_secs(cfg.server.client_write_timeout_secs))));
     let upstream = images::Upstream::new(&cfg.images.upstream, cfg.images.upstream_timeout_secs);
     let upload_limit = cfg.images.upload_limit_bytes();
     let image_task = tokio::spawn(log_exit("image server", images::serve(images::ListenerKind::Images, cfg.images.bind.clone(), cfg.images.dir.clone().into(), upstream.clone(), upload_limit)));
     let cdn_task = tokio::spawn(log_exit("content cdn", images::serve(images::ListenerKind::Cdn, cfg.cdn.bind.clone(), cfg.images.dir.clone().into(), upstream, upload_limit)));
     let listener = TcpListener::bind(&cfg.server.bind).await.with_context(|| format!("binding {}", cfg.server.bind))?;
     info!("listening on {} (macho {}, build {}, {}@{})", cfg.server.bind, cfg.server.macho_version, cfg.server.boot_build, cfg.server.boot_codename, cfg.server.boot_region);
-    db::timing::startup_complete();
+    infinity_storage::timing::startup_complete();
 
     #[cfg(unix)]
     let mut sigterm = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
@@ -157,7 +137,11 @@ async fn main() -> Result<()> {
             biased;
             result = &mut shutdown => {
                 result?;
+                // No new installation acceptance once shutdown begins; owners
+                // already accepted keep their evidence for the final drain.
+                services::clones::invitations::ownership::close_acceptance();
                 space::sovereignty::close(&world);
+                world.fighters_close_public();
                 let _ = scheduler_stop.send(true);
                 break;
             }
@@ -214,22 +198,43 @@ async fn main() -> Result<()> {
             let _ = scheduler_task.await;
         }
     }
+    world.fighters_drain().await;
     services::sovereignty::recovery::recover(&sovereignty_resources).await.map_err(startup_call_error)?;
-    match tokio::time::timeout(
+    // The clone installation drain shares this one existing budget with the
+    // position flush; neither side short-circuits the other. The clone result
+    // is a local value of the joined future, so a flush-only timeout cannot
+    // forge it and a clone failure is not hidden by the flush.
+    let drained = tokio::time::timeout(
         std::time::Duration::from_secs(cfg.server.shutdown_flush_timeout_secs),
         async {
-            world.quiesce_loaded().await;
-            world.flush_positions().await
+            let flush = async {
+                world.quiesce_loaded().await;
+                world.flush_positions().await
+            };
+            let clone_drain = services::clones::invitations::ownership::drain();
+            tokio::join!(flush, clone_drain)
         },
-    ).await {
-        Ok(Ok(positions_written)) => info!(positions_written, "position snapshot shutdown flush"),
-        Ok(Err(e)) => {
+    ).await;
+    match drained {
+        Ok((Ok(positions_written), clone_result)) => {
+            info!(positions_written, "position snapshot shutdown flush");
+            clone_result.map_err(|failure| anyhow::anyhow!("{failure}"))?;
+        }
+        Ok((Err(e), clone_result)) => {
             warn!("position snapshot shutdown flush failed: {e:#}");
             info!(outcome = "failed", "position snapshot shutdown flush");
+            clone_result.map_err(|failure| anyhow::anyhow!("{failure}"))?;
         }
         Err(_) => {
             warn!("position snapshot shutdown flush timed out");
             info!(outcome = "timed out", "position snapshot shutdown flush");
+            // The drain did not report inside the budget. Owners stay in
+            // service memory until the runtime ends, and shutdown fails when
+            // any of them is still unresolved. A flush-only timeout does not
+            // reach here with a completed clone result.
+            if services::clones::invitations::ownership::unfinished().owners > 0 {
+                return Err(anyhow::anyhow!("clone installation drain did not finish: {}", services::clones::invitations::ownership::unfinished()));
+            }
         }
     }
     Ok(())

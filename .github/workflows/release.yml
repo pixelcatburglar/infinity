@@ -13,6 +13,7 @@ permissions:
 
 env:
   RUSTFLAGS: -D warnings
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
 
 jobs:
   verify:
@@ -29,16 +30,45 @@ jobs:
           git fetch origin main:refs/remotes/origin/main
           git merge-base --is-ancestor HEAD origin/main
 
-  test-linux:
+  test-linux-shards:
+    name: linux-${{ matrix.shard }}
     needs: verify
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [workspace, combat-effects, ships-space-runtime, storage-economy-inv-skills-sde, lua-services-slash-social-content-gw]
+    env:
+      CARGO_PROFILE_RELEASE_LTO: "false"
+      CARGO_PROFILE_BENCH_LTO: "false"
+      CARGO_PROFILE_RELEASE_OPT_LEVEL: "1"
+      CARGO_PROFILE_BENCH_OPT_LEVEL: "1"
+      CARGO_BUILD_JOBS: "2"
+      CARGO_INCREMENTAL: "0"
     steps:
       - uses: actions/checkout@v4
       - name: Install pinned toolchain
         run: rustup show
       - uses: Swatinem/rust-cache@779680da715d629ac1d338a641029a2f4372abb5 # v2.8.2
-      - run: cargo build --release --locked --workspace --all-targets
-      - run: cargo test --release --locked --workspace
+        with:
+          shared-key: linux-${{ matrix.shard }}
+      - name: Reserve swap for compiler peaks
+        run: bash .github/scripts/setup-swap.sh
+      - name: Build and test shard
+        run: bash .github/scripts/test-linux-shard.sh "${{ matrix.shard }}"
+
+  test-linux:
+    name: test-linux
+    needs: [verify, test-linux-shards]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require verified tag and every Linux shard
+        env:
+          VERIFY_RESULT: ${{ needs.verify.result }}
+          SHARDS_RESULT: ${{ needs.test-linux-shards.result }}
+        run: |
+          [[ "$VERIFY_RESULT" == success && "$SHARDS_RESULT" == success ]]
 
   package:
     needs: test-linux
@@ -86,6 +116,8 @@ jobs:
             cp "target/$TARGET/release/$binary$suffix" package/
           done < binaries.txt
           cp -R README.md docs package/
+          mkdir -p package/crates/space-sim
+          cp -R crates/space-sim/lua package/crates/space-sim/
           shopt -s nullglob
           licenses=(LICENSE* LICENCE* COPYING*)
           if (( ${#licenses[@]} )); then cp "${licenses[@]}" package/; fi

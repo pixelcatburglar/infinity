@@ -18,7 +18,7 @@ pub(crate) fn install() {
             location = ?panic.location(),
             message = panic.payload_as_str().unwrap_or("non-string panic payload"),
             thread = ?thread.name(),
-            commit = crate::build_identity::commit(),
+            commit = infinity_core::build_identity::commit(),
             backtrace = %backtrace,
         );
         previous(panic);

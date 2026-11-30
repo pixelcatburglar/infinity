@@ -12,6 +12,9 @@ anyhow.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 flate2 = "1"
+bytes.workspace = true
+prost = "0.13"
+prost-types = "0.13"
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util"] }

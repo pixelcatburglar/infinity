@@ -1,7 +1,6 @@
 //! Bounded HTTP request reads against real sockets, and the content CDN
-//! endpoint served by the same listener. The socket helper and its imports are
-//! `tests-runtime`; the CDN test is `tests-sde` (it exercises the verified
-//! retail catalogue).
+//! endpoint served by the same listener. Both socket bounds and the verified
+//! retail catalogue checkpoint belong to the host's `tests-runtime` domain.
 #[cfg(feature = "tests-runtime")]
 use super::*;
 
@@ -9,7 +8,7 @@ use super::*;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 #[cfg(feature = "tests-runtime")]
 use tokio::net::{TcpListener, TcpStream};
-#[cfg(any(feature = "tests-runtime", feature = "tests-sde"))]
+#[cfg(feature = "tests-runtime")]
 use std::time::Duration;
 
 /// Drive `handle` on one real socket carrying `request` and return the bytes
@@ -44,7 +43,7 @@ async fn request_reads_are_bounded_and_timed() {
     assert!(result.is_err() && out.is_empty(), "stalled request survived the read deadline");
 }
 
-#[cfg(feature = "tests-sde")]
+#[cfg(feature = "tests-runtime")]
 #[tokio::test]
 async fn http_get_and_head_match_loaded_checkpoint() {
     let reservation = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

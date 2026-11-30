@@ -10,10 +10,15 @@ const INITIAL_OUTPUT_CAPACITY: usize = 64;
 /// Encode `v` as a complete marshal stream.
 pub fn dumps(v: &Value) -> Vec<u8> {
     let mut out = Vec::with_capacity(INITIAL_OUTPUT_CAPACITY);
-    out.push(tag::SIGNATURE);
-    out.extend_from_slice(&0i32.to_le_bytes()); // shared object count
-    write(&mut out, v);
+    dumps_into(&mut out, v);
     out
+}
+
+/// Append a complete marshal stream without clearing the caller's buffer.
+pub fn dumps_into(out: &mut Vec<u8>, v: &Value) {
+    out.push(tag::SIGNATURE);
+    out.extend_from_slice(&0i32.to_le_bytes());
+    write(out, v);
 }
 
 /// `WriteStream::WriteInteger`.
@@ -85,6 +90,17 @@ fn seq(out: &mut Vec<u8>, items: &[Value], is_tuple: bool) {
     }
 }
 
+fn bytes(out: &mut Vec<u8>, b: &[u8]) {
+    match b.len() {
+        0 => out.push(tag::STR_EMPTY),
+        1 => { out.push(tag::STR_CHAR); out.push(b[0]); }
+        _ => match strings::index_of(b) {
+            Some(i) => { out.push(tag::STR_TABLE); out.push(i); }
+            None => sized(out, tag::BUFFER, b),
+        },
+    }
+}
+
 fn write(out: &mut Vec<u8>, v: &Value) {
     match v {
         Value::None => out.push(tag::NONE),
@@ -97,20 +113,8 @@ fn write(out: &mut Vec<u8>, v: &Value) {
             out.push(tag::FLOAT);
             out.extend_from_slice(&f.to_le_bytes());
         }
-        Value::Bytes(b) => match b.len() {
-            0 => out.push(tag::STR_EMPTY),
-            1 => {
-                out.push(tag::STR_CHAR);
-                out.push(b[0]);
-            }
-            _ => match strings::index_of(b) {
-                Some(i) => {
-                    out.push(tag::STR_TABLE);
-                    out.push(i);
-                }
-                None => sized(out, tag::BUFFER, b),
-            },
-        },
+        Value::Bytes(b) => bytes(out, b),
+        Value::SharedBytes(b) => bytes(out, b),
         Value::Unicode(s) if s.is_empty() => out.push(tag::UNICODE_0),
         Value::Unicode(s) => sized(out, tag::UTF8, s.as_bytes()),
         Value::Tuple(items) => seq(out, items, true),

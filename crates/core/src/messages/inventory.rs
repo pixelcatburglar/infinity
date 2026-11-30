@@ -11,3 +11,8 @@ pub const NAME_INVALID: &str = "物品名称无效。";
 /// This item type does not support client renaming.
 pub const NAME_NOT_RENAMEABLE: &str = "该物品不能改名。";
 pub const ITEM_WRONG_LOCATION: &str = "物品不在指定位置。";
+
+
+/// A bound FitFitting/StripFitting request arrived malformed, on a non-item
+/// container, or for a ship outside the caller's station hangar.
+pub const FIT_REQUEST_INVALID: &str = "装配请求无效或该舰船不在当前空间站机库。";

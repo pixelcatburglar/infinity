@@ -1,0 +1,23 @@
+[package]
+name = "infinity-economy"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dependencies]
+infinity-core = { path = "../core" }
+infinity-storage = { path = "../storage" }
+infinity-service = { path = "../service" }
+infinity-sde = { path = "../sde" }
+infinity-config = { path = "../config" }
+infinity-dogma = { path = "../dogma" }
+marshal = { path = "../marshal" }
+anyhow.workspace = true
+tracing.workspace = true
+tokio.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+infinity-sde = { path = "../sde", features = ["test-support"] }
+tokio = { workspace = true, features = ["test-util"] }

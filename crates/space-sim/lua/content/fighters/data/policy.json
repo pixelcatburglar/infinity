@@ -1,0 +1,17 @@
+{
+  "version": "2",
+  "source": "approved-u3-u6",
+  "stage_seconds": { "load": 1, "unload": 1, "launch": 1, "landing": 1 },
+  "shield_only": true,
+  "subhit_spill": false,
+  "independent_turret_rolls": true,
+  "aoe_applications": 1,
+  "tube_repairs_survivors_only": true,
+  "tube_replenishes_charges_only": true,
+  "space_rearm": false,
+  "service_cost": false,
+  "cooldown_from_first_success": true,
+  "retain_cooldown_across_unload": true,
+  "leave_abandons_unlanded": true,
+  "scoop_after_control_loss_only": true
+}

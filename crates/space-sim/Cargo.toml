@@ -1,0 +1,83 @@
+[package]
+name = "infinity-space-sim"
+description = "Infinity cohesive gameplay runtime, space simulation and client protocols"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[lib]
+path = "src/lib.rs"
+
+[features]
+# Runtime unit-test domains; production code does not depend on these.
+# Host consumers disable defaults; select this package to execute its tests.
+default = ["tests-all"]
+tests-all = [
+    "tests-effects", "tests-combat", "tests-ships", "tests-inventory",
+    "tests-skills", "tests-economy", "tests-social", "tests-content",
+    "tests-slash", "tests-services", "tests-space", "tests-lua",
+    "tests-storage", "tests-gateway", "tests-sde", "tests-runtime",
+]
+tests-effects = []
+tests-combat = []
+tests-ships = ["infinity-storage/test-faults"]
+tests-inventory = []
+tests-skills = []
+tests-economy = []
+tests-social = []
+tests-content = []
+tests-slash = []
+tests-services = []
+tests-space = []
+tests-lua = []
+tests-storage = ["infinity-storage/test-faults"]
+tests-gateway = []
+tests-sde = []
+tests-runtime = []
+
+[dependencies]
+marshal = { path = "../marshal" }
+infinity-core = { path = "../core" }
+infinity-sde = { path = "../sde" }
+infinity-dogma = { path = "../dogma" }
+infinity-config = { path = "../config" }
+infinity-content = { path = "../content" }
+infinity-wire = { path = "../wire" }
+infinity-storage = { path = "../storage" }
+infinity-service = { path = "../service" }
+infinity-economy = { path = "../economy" }
+infinity-social = { path = "../social" }
+mlua = { version = "0.12", features = ["lua54", "vendored", "async", "send", "macros", "anyhow"] }
+anyhow.workspace = true
+deadpool-postgres.workspace = true
+futures-util = { workspace = true, features = ["alloc"] }
+tokio.workspace = true
+tokio-postgres.workspace = true
+tracing.workspace = true
+tracing-appender.workspace = true
+flate2 = "1"
+fancy-regex = "0.14.0"
+base64 = "0.22"
+bytes = "1"
+h2 = "0.4"
+http = "1"
+prost = "0.13"
+prost-types = "0.13"
+prost-reflect = { version = "0.14", features = ["text-format"] }
+quick-xml = { version = "0.37", features = ["async-tokio"] }
+rand = { version = "=0.10.3", default-features = false, features = ["std_rng"] }
+rand_distr = "=0.6.0"
+serde.workspace = true
+# Retained content fingerprints require the same exact f64 parsing in every build.
+serde_json = { workspace = true, features = ["float_roundtrip"] }
+sha2.workspace = true
+pbkdf2 = "0.13"
+getrandom = "0.4"
+subtle = "2.6"
+toml = "0.8"
+
+
+[dev-dependencies]
+tracing-subscriber.workspace = true
+infinity-sde = { path = "../sde", features = ["test-support"] }
+tokio = { workspace = true, features = ["test-util"] }

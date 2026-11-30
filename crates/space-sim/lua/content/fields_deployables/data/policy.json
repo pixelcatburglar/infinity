@@ -1,0 +1,44 @@
+{
+    "version": "7-mobile-inhibitors",
+    "source": "authored interdictor probe payload policy",
+    "cynos": {
+        "33476": "fixed_expiry_no_scoop",
+        "57319": "fixed_expiry_no_scoop",
+        "59630": "fixed_expiry_no_scoop"
+    },
+    "payloads": {
+        "548": "warp_field",
+        "4088": "stasis_pulse"
+    },
+    "stasis_collection_id": 27,
+    "tractors": {
+        "33475": "loot", "33700": "loot", "33702": "loot",
+        "56701": "corpse", "75815": "loot", "75816": "loot",
+        "75817": "loot", "76259": "loot", "81951": "loot"
+    },
+    "tractor_rules": {
+        "expiry_destroy_all": true,
+        "interaction_renewal": false,
+        "scoop_ejects_cargo": true,
+        "automatic_salvage": false
+    },
+    "lifecycle": {
+        "supported": true,
+        "interaction_extensions": true,
+        "qualifying": "manual_anchor_lift",
+        "depot": {
+            "expiry_destroy_all": true,
+            "can_lifetime_seconds": 7200,
+            "renewal": "owner_view_or_actual_mutation"
+        },
+        "ordinary": {
+            "jetcan_lifetime_seconds": 7200,
+            "create_cooldown_seconds": 180,
+            "physical_expiry_utc_hour": 11,
+            "secure": {
+                "lifetime_seconds": 2592000,
+                "max_security": 0.7
+            }
+        }
+    }
+}

@@ -11,6 +11,7 @@ condition is also saved on return to the bay. Shields recharge from the saved
 timestamp. A crash can lose condition changes since the last successful save.
 A ship with no condition attributes is at full health.
 
+
 Each attacker's contribution records the damage actually dealt, the attacking
 ship and weapon, and whether the aggression was illegal; once illegal, it stays
 illegal. Activating a weapon without dealing damage gives no contribution. These
@@ -36,8 +37,48 @@ uncertain, reconciliation checks the stored state: a confirmed rollback
 restores the prior condition, while a committed loss is published or retired.
 An inconclusive result remains pending for reconciliation.
 
-This covers ordinary typed damage. Breacher damage over time and its defensive
-module are not implemented.
+This covers ordinary typed damage. Breacher pod boarding damage is flat
+damage over time on the same authority (see [Breacher pods](../effects.md#breacher-pods));
+its defensive module is not implemented.
+
+## Module fuel checkpoints
+
+Supported module cycles pay effective `consumptionType` and
+`consumptionQuantity` from the resident ship. Each module rounds its positive
+requirement up before checked bank aggregation. Every type in the bank must be
+affordable before any stack changes. Ice products prefer the fuel bay, fuel
+blocks prefer the colony-resource hold, and both fall back to cargo; other
+types use cargo. Trade-reserved stacks remain excluded.
+
+Cold ship entry seeds the eligible stack quantities and reservations once.
+Cycles mutate only these quantities, mark them dirty and send ordinary item
+change/removal notices. They perform no SQL, Lua or cold fitting load. A
+refused bill changes no stack and the lifecycle refunds its capacitor debit.
+Membership and the existing quiesce hold fence concurrent departure and manual
+inventory operations.
+The shared hold planner reuses item-indexed resident scratch; accepted changes
+encode directly from borrowed metadata to the cycle's captured notification
+sender, without an intermediate change vector or copied item metadata.
+
+Dirty cargo joins the same system snapshot capture, transaction and exact
+membership acknowledgement as condition, module heat damage and loaded charges.
+An acknowledgement advances the saved baseline without clearing a newer debit.
+Manual split, merge, movement, refit and other held business transactions settle
+the pending bill before using durable quantities, then refresh the eligible
+stacks under that same gate. Failed business operations keep their pending
+debits; the existing post-commit outbox hook distinguishes committed dispatch
+errors without transaction-ID tracking or business replay. Inventory reads
+overlay remaining actor quantities; capacity reads settle their ship first.
+
+Docking, system departure, boarding or ship change, logout, unload and shutdown
+carry the same pending cargo through the shared condition checkpoint. Transfers
+carry the effective quantities even when the prepared fit predates that final
+freeze. Loss settles fuel before constructing the loot, recovery and killmail
+quantities. Whole-item destruction can omit a quantity write for the rows that
+its guarded subtree delete removes in that same transaction. The database
+remains the only authority for item existence and ownership. A crash can lose
+uncheckpointed consumption; this is the ordinary actor snapshot window, not
+zero-loss persistence.
 
 ## SDE and Python modifiers
 

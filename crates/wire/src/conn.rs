@@ -1,12 +1,12 @@
 //! Framed marshal transport and socket ownership for a client session.
-//! Every complete frame write and the closing shutdown share one immutable
-//! timeout; a timeout or write error marks the transport failed and nothing is
-//! marshalled or written afterwards, so no frame can follow a partial write.
+//! Each handshake value or queued batch and the closing shutdown share one
+//! immutable timeout. Frames marshal directly into a reusable length-prefixed
+//! buffer; a failed write is terminal, so nothing follows a partial frame.
 //! The close exception mirrors `carbon/common/script/net/GPSExceptions.py` and
 //! `GPS.py`. No database state or cross-process session coordination lives here.
 //! The default write bound is shared with server configuration; production still passes the configured value.
 
-use crate::framing::{inflate, read_frame, write_frame};
+use crate::framing::{encode_frame, inflate, read_frame};
 use anyhow::{bail, Context, Result};
 use marshal::Value;
 use std::future::Future;
@@ -79,6 +79,7 @@ pub struct Conn {
     pub peer: SocketAddr,
     write_timeout: Duration,
     write_failed: bool,
+    buffer: Vec<u8>,
 }
 
 /// Read one marshalled value; `None` when the peer hung up.
@@ -97,7 +98,7 @@ async fn recv_value<R: AsyncRead + Unpin>(r: &mut R, peer: SocketAddr) -> Result
 
 impl Conn {
     pub fn new(stream: TcpStream, peer: SocketAddr) -> Self {
-        Conn { stream, peer, write_timeout: Duration::from_secs(DEFAULT_CLIENT_WRITE_TIMEOUT_SECS), write_failed: false }
+        Conn { stream, peer, write_timeout: Duration::from_secs(DEFAULT_CLIENT_WRITE_TIMEOUT_SECS), write_failed: false, buffer: Vec::new() }
     }
 
     /// Bind every write to `timeout`; production passes the configured value.
@@ -116,7 +117,11 @@ impl Conn {
             bail!("socket write already failed");
         }
         trace!(target: "infinity_server::conn", peer = %self.peer, ">> {v:?}");
-        let result = write_with_timeout(write_frame(&mut self.stream, &marshal::dumps(v)), self.write_timeout).await;
+        let result = match encode_frame(&mut self.buffer, v) {
+            Ok(()) => write_with_timeout(self.stream.write_all(&self.buffer), self.write_timeout).await,
+            Err(error) => Err(error),
+        };
+        self.buffer.clear();
         if result.is_err() {
             self.write_failed = true;
         }
@@ -139,7 +144,7 @@ impl Conn {
                 }
             }
         });
-        (Writer { half: wr, peer, reader: Some(reader), write_timeout: self.write_timeout, write_failed: self.write_failed }, rx)
+        (Writer { half: wr, peer, reader: Some(reader), write_timeout: self.write_timeout, write_failed: self.write_failed, buffer: self.buffer }, rx)
     }
 }
 
@@ -149,18 +154,34 @@ pub struct Writer {
     reader: Option<JoinHandle<()>>,
     write_timeout: Duration,
     write_failed: bool,
+    buffer: Vec<u8>,
 }
 
 impl Writer {
     pub async fn send(&mut self, v: &Value) -> Result<()> {
-        if self.write_failed {
-            bail!("socket write already failed");
-        }
+        self.queue(v)?;
+        self.flush().await
+    }
+
+    /// Encode one value in order without writing to the socket.
+    pub fn queue(&mut self, v: &Value) -> Result<()> {
+        if self.write_failed { bail!("socket write already failed"); }
         trace!(target: "infinity_server::conn", peer = %self.peer, ">> {v:?}");
-        let result = write_with_timeout(write_frame(&mut self.half, &marshal::dumps(v)), self.write_timeout).await;
-        if result.is_err() {
+        if let Err(error) = encode_frame(&mut self.buffer, v) {
             self.write_failed = true;
+            self.buffer.clear();
+            return Err(error.into());
         }
+        Ok(())
+    }
+
+    /// Write all queued frames with one deadline and one `write_all`.
+    pub async fn flush(&mut self) -> Result<()> {
+        if self.write_failed { bail!("socket write already failed"); }
+        if self.buffer.is_empty() { return Ok(()); }
+        let result = write_with_timeout(self.half.write_all(&self.buffer), self.write_timeout).await;
+        self.buffer.clear();
+        if result.is_err() { self.write_failed = true; }
         result?;
         Ok(())
     }

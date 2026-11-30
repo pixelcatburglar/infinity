@@ -10,67 +10,29 @@ name = "infinity-server"
 path = "src/main.rs"
 
 [features]
-# Test-compilation domains: each gates the test modules under one set of
-# source paths (the domain table lives in docs/development.md). They only
-# select which server test code compiles; production code never depends on
-# them. The default keeps every domain on, so plain builds and CI are
-# unchanged; --no-default-features --features tests-<domain> selects less.
+# Host tests stay in this binary; select infinity-space-sim for runtime domains.
 default = ["tests-all"]
-tests-all = [
-    "tests-effects", "tests-combat", "tests-ships", "tests-inventory",
-    "tests-skills", "tests-economy", "tests-social", "tests-content",
-    "tests-slash", "tests-services", "tests-space", "tests-lua",
-    "tests-storage", "tests-gateway", "tests-sde", "tests-runtime",
-]
-tests-effects = []
-tests-combat = []
-tests-ships = []
-tests-inventory = []
-tests-skills = []
-tests-economy = []
-tests-social = []
-tests-content = []
-tests-slash = []
-tests-services = []
-tests-space = []
-tests-lua = []
-tests-storage = []
-tests-gateway = []
-tests-sde = []
+tests-all = ["tests-runtime"]
 tests-runtime = []
 
 [dependencies]
 marshal = { path = "../marshal" }
 infinity-core = { path = "../core" }
+infinity-space-sim = { path = "../space-sim", default-features = false }
+infinity-config = { path = "../config" }
 infinity-content = { path = "../content" }
 infinity-wire = { path = "../wire" }
-mlua = { version = "0.12", features = ["lua54", "vendored", "async", "send", "macros", "anyhow"] }
+infinity-sde = { path = "../sde" }
+infinity-storage = { path = "../storage" }
+infinity-social = { path = "../social" }
+infinity-service = { path = "../service" }
 anyhow.workspace = true
-deadpool-postgres.workspace = true
 tokio.workspace = true
-tokio-postgres.workspace = true
 tracing.workspace = true
 tracing-appender.workspace = true
 tracing-subscriber.workspace = true
-flate2 = "1"
-fancy-regex = "0.14.0"
-base64 = "0.22"
-bytes = "1"
-h2 = "0.4"
-http = "1"
-prost = "0.13"
-prost-types = "0.13"
-prost-reflect = { version = "0.14", features = ["text-format"] }
-quick-xml = { version = "0.37", features = ["async-tokio"] }
-serde.workspace = true
-serde_json.workspace = true
-serde_path_to_error.workspace = true
-sha2.workspace = true
-toml = "0.8"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
 
-
 [dev-dependencies]
-# Parse native numerical fixture decimals with exact floating-point round trips.
-serde_json = { workspace = true, features = ["float_roundtrip"] }
+# Host connection tests use the real production runtime boundaries.
 tokio = { workspace = true, features = ["test-util"] }

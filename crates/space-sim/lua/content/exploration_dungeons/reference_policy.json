@@ -1,0 +1,9 @@
+{
+  "resource_quantity_when_uncaptured": 1000,
+  "resource_quantity_authority": "reference_author_reconstructed_minimum",
+  "gate_activation_range_m": 2500.0,
+  "procedural_encounter": {"base_distance": 25000.0, "jitter": 8000.0, "vertical": 1200.0, "angle_jitter": 0.18},
+  "procedural_npc": {"default_distance": 20000.0, "spread": 8000.0, "spacing": 2500.0, "maximum_spacing": 12000.0, "minimum_distance": 1000.0},
+  "gate_default_denied_groups": [29, 30, 485, 513, 547, 659, 883, 902, 1538, 4594, 5120],
+  "known_pool_label_mismatch_ids": [3555, 3556, 3557, 3558, 3559, 3560, 3561, 3562, 3563]
+}
