@@ -1,0 +1,28 @@
+[package]
+name = "infinity-social"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dependencies]
+infinity-core = { path = "../core" }
+infinity-config = { path = "../config" }
+infinity-content = { path = "../content" }
+infinity-sde = { path = "../sde" }
+infinity-storage = { path = "../storage" }
+infinity-service = { path = "../service" }
+infinity-economy = { path = "../economy" }
+infinity-dogma = { path = "../dogma" }
+marshal = { path = "../marshal" }
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tokio.workspace = true
+tokio-postgres.workspace = true
+tracing.workspace = true
+flate2 = "1"
+
+[dev-dependencies]
+infinity-sde = { path = "../sde", features = ["test-support"] }
+tokio = { workspace = true, features = ["test-util"] }

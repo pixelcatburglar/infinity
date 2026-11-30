@@ -1,5 +1,5 @@
 //! Data captured from the retail Serenity server by a client of this build
-//! (build 3653293, macho 496), shipped verbatim under `crates/server/retail/`:
+//! (build 3653293, macho 496), shipped verbatim under `crates/space-sim/retail/`:
 //!
 //! * `cdn/`: the content CDN's flatbuffers as the client stored them
 //!   (`cache/Storage/<name>/data.bin`, version from `version.txt`).
@@ -26,9 +26,9 @@ pub struct CdnFile {
 
 pub fn cdn(name: &str) -> Option<CdnFile> {
     let (data, version): (&'static [u8], _) = match name {
-        "achievements" => (include_bytes!("../../server/retail/cdn/achievements.bin"), ACHIEVEMENTS_VERSION),
-        "titles" => (include_bytes!("../../server/retail/cdn/titles.bin"), TITLES_VERSION),
-        "maptags" => (include_bytes!("../../server/retail/cdn/maptags.bin"), MAPTAGS_VERSION),
+        "achievements" => (include_bytes!("../../space-sim/retail/cdn/achievements.bin"), ACHIEVEMENTS_VERSION),
+        "titles" => (include_bytes!("../../space-sim/retail/cdn/titles.bin"), TITLES_VERSION),
+        "maptags" => (include_bytes!("../../space-sim/retail/cdn/maptags.bin"), MAPTAGS_VERSION),
         _ => return None,
     };
     Some(CdnFile { data, version })
@@ -36,15 +36,15 @@ pub fn cdn(name: &str) -> Option<CdnFile> {
 
 /// Cached method call files, by `service.method[.arg]`.
 const CALLS: &[(&str, &[u8])] = &[
-    ("config.GetAverageMarketPrices", include_bytes!("../../server/retail/machonet/config.GetAverageMarketPrices.cache")),
-    ("config.GetBlackListedPlanets", include_bytes!("../../server/retail/machonet/config.GetBlackListedPlanets.cache")),
-    ("config.GetOldStationData", include_bytes!("../../server/retail/machonet/config.GetOldStationData.cache")),
-    ("agentMgr.GetAgents", include_bytes!("../../server/retail/machonet/agentMgr.GetAgents.cache")),
-    ("standingMgr.GetNPCNPCStandings", include_bytes!("../../server/retail/machonet/standingMgr.GetNPCNPCStandings.cache")),
-    ("beyonce.GetFormations", include_bytes!("../../server/retail/machonet/beyonce.GetFormations.cache")),
-    ("map.GetSecurityModifiedSystems", include_bytes!("../../server/retail/machonet/map.GetSecurityModifiedSystems.cache")),
-    ("bannedwords.fetch_regexes.intercepted", include_bytes!("../../server/retail/machonet/bannedwords.fetch_regexes.intercepted.cache")),
-    ("bannedwords.fetch_regexes.blocked", include_bytes!("../../server/retail/machonet/bannedwords.fetch_regexes.blocked.cache")),
+    ("config.GetAverageMarketPrices", include_bytes!("../../space-sim/retail/machonet/config.GetAverageMarketPrices.cache")),
+    ("config.GetBlackListedPlanets", include_bytes!("../../space-sim/retail/machonet/config.GetBlackListedPlanets.cache")),
+    ("config.GetOldStationData", include_bytes!("../../space-sim/retail/machonet/config.GetOldStationData.cache")),
+    ("agentMgr.GetAgents", include_bytes!("../../space-sim/retail/machonet/agentMgr.GetAgents.cache")),
+    ("standingMgr.GetNPCNPCStandings", include_bytes!("../../space-sim/retail/machonet/standingMgr.GetNPCNPCStandings.cache")),
+    ("beyonce.GetFormations", include_bytes!("../../space-sim/retail/machonet/beyonce.GetFormations.cache")),
+    ("map.GetSecurityModifiedSystems", include_bytes!("../../space-sim/retail/machonet/map.GetSecurityModifiedSystems.cache")),
+    ("bannedwords.fetch_regexes.intercepted", include_bytes!("../../space-sim/retail/machonet/bannedwords.fetch_regexes.intercepted.cache")),
+    ("bannedwords.fetch_regexes.blocked", include_bytes!("../../space-sim/retail/machonet/bannedwords.fetch_regexes.blocked.cache")),
 ];
 
 fn calls() -> &'static HashMap<&'static str, Value> {

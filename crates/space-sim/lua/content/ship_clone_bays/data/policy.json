@@ -1,0 +1,14 @@
+{
+  "version": "2",
+  "source": "Server-authored ship clone bay policy",
+  "installation_fee_isk": 900000,
+  "installation_payee": "inviting_captain",
+  "invitation_seconds": 120,
+  "landing_meters": 5000,
+  "recloner": {
+    "selection": "nearest",
+    "tie_break": "carrier_module",
+    "fuel_hold_order": ["fleet_hangar", "cargo"],
+    "break_on_successful_action": true
+  }
+}

@@ -18,13 +18,17 @@ Commands invoked from menus also echo their results in the conversation.
 | `/shutdown <minutes>` | Schedule or replace an in-memory planned shutdown: every online pilot gets the client's native shutdown countdown broadcast, and a character selected after the broadcast still gets it once when it enters the game. Inside `server.shutdown_reject_secs` before the deadline, new logins are refused; at the deadline the server takes the same teardown path as a signal, so under `restart: unless-stopped` it is an announced restart, not a maintenance stop. The plan is lost on restart. |
 | `/shutdown cancel` | Cancel a plan that has not reached its deadline; online pilots get the native cancellation. With no plan it does nothing, and a due or triggering plan cannot be cancelled. |
 | `/shutdown status` | Show whether a plan is scheduled, how much remains, or that it is already triggering. |
-| `/tr [me] <itemID\|characterID\|solarSystemID\|stationID\|celestialID>` | Teleport the active ship. Stations relocate docked or in-space pilots into the hangar in one transaction; systems, celestials, live balls and stored space items land in space beside the target. A trailing `noblock` is accepted and ignored. Docked pilots can only target stations (station-to-space is refused), and an open direct trade blocks the move. Name lookup, coordinates, offsets, bookmarks, agents, structures and moving other pilots are not supported yet. |
+| `/tr [me\|characterID\|entityID] <destination> [offset=x,y,z] [noblock]` | Move your active ship, another online character on their real connection, or a movable dynamic entity in the current system. A bare destination still moves yourself. Destinations include world IDs or names, character IDs or complete names, `me`, agent IDs or names, accessible bookmarks, `pos=x,y,z`, or raw `x y z`. Bare `offset=x,y,z` uses the moved target's sampled position. NPC stations remain true hangar destinations for pilots; dynamic entities accept only same-system space points. Unsupported player structures are refused. |
+| `/dock` | Move yourself to your saved medical-clone home NPC station without changing home or ship. An already-docked request validates the active hull and changes nothing. An unset or invalid home is refused. |
+| `/solar <system name\|ID>` | Move yourself to a real solar system. Names ignore case and normalize punctuation/whitespace; exact names precede unique partial matches. Ambiguous names are refused. Uses the same celestial arrival placement as ID `/tr`. |
+| `/tele <character name\|ID>` | Move yourself to an online character's authoritative NPC station or sampled live ship position. Character names must match completely (quotes accepted). Offline characters are refused; the named character is never pulled to you. |
 | `/wh` | Teleport next to a wormhole (scanned down for you) |
 | `/wh status\|ensure\|random [count]\|clear` (alias `/wormhole`) | Show, make sure there is one, create random, or remove the wormholes of the current system. Destinations never repeat, and each batch is saved in one transaction. |
 | `/scanall` (alias `/sigscan`) | Scan every signature in the current system to 100% |
 | `/sites` (alias `/sigs`) | List the current system's anomalies and signatures with their real site IDs and content classes (wormhole, ore, ice, gas, data, relic, mining, combat, or unrecognized). Signatures also show the site's scan strength: how readily probes resolve it, not your scan progress. Only the first 50 rows are shown. |
 | `/overlayrefresh` | Resend the current system's already-loaded sensor-overlay state to your own client only, telling it to remove sites no longer present. Requires being in space with the system's scan tracker already loaded; it grants no scan authorization, generates or removes no sites, and notifies no other pilot. |
 | `/create <typeID\|name> [qty]` (alias `/createitem`) | Create items in the hangar (docked) or cargo. Quantity defaults to 1; plain quantities use ASCII digits only. Case-insensitive suffixes `k`, `m`, `b`, `t` multiply by 1,000, 1,000,000, 1,000,000,000 and 1,000,000,000,000 respectively; suffixed decimals must yield an exact integer. The result must be positive and at most 9,223,372,036,854,775,807 (signed 64-bit maximum). It is the total requested, even if delivery uses more than one stack. Example: `/create Tritanium 1.5m`. |
+| `/jetcan <typeID\|name> [quantity]` | Move existing items from your current in-space ship's ordinary cargo hold into one new jetcan. Quantity defaults to 1 and must be a positive signed 64-bit integer; quote type names containing spaces. Matching stacks are taken by ascending item ID, splitting only the last stack as needed and preserving item metadata. Other holds, nested containers and other ships never supply cargo. Insufficient, illegal or over-capacity requests roll back completely. Each success creates an independent container with loot rights and an absolute two-hour expiry; it neither reads nor consumes the ordinary player's three-minute Jettison cooldown. |
 | `/setisk <amount>` | Set your character's ISK wallet balance |
 | `/addisk <signed amount>` | Adjust your character's ISK wallet by an exact signed amount; a negative amount subtracts ISK and cannot take the balance below zero. |
 | `/setplex <count>` | Set your account's PLEX vault balance |
@@ -54,7 +58,7 @@ Commands invoked from menus also echo their results in the conversation.
 | `/iteminfo <itemID>` / `/typeinfo <type>` | Show an item, or a type with its attributes |
 | `/entity deploy <count> <typeID>` / `/npc <type\|group> [count] [distance]` | Spawn NPCs, at most `gm.max_spawn_count` per command |
 | `/npcclear [radius\|system]` | Remove GM-spawned NPCs only |
-| `/wreck [type] [distance]` / `/container [type] [distance]` | Create an empty wreck or container |
+| `/wreck [type] [distance]` / `/container [type] [distance]` | `/wreck` creates an empty temporary wreck; `/container` still creates an ordinary persistent container |
 | `/sysjunkclear` | Permanently destroy every live wreck and ordinary container in the session's solar system, including everything stored inside them |
 | `/testclear` | Same, limited to debris whose ball center is within 20 km of your ship in space |
 | `/suicide` | Destroy your own current ship or capsule in space; no arguments. |
@@ -98,6 +102,68 @@ Commands invoked from menus also echo their results in the conversation.
 
 Arguments may be quoted to include spaces. Lists longer than 50 rows show the first 50 and the number left out.
 
+GM transport retains the same hull, fittings, loaded charges, cargo, nested item
+parents and saved damage. In-space moves checkpoint pending actor condition and
+inventory quantities; station departures prepare that same persisted hull,
+without generating an intermediate source-station ball or ordinary undock event.
+Capacitor and rack heat follow the existing runtime condition model; a docked
+ship does not retain a separate persisted capacitor/heat history. Real departure
+cancels direct trade through the ordinary departure authority; station-to-station
+transport still refuses an open trade. No-op home docking does not cancel trade.
+Sessions, presence and system-channel admission change after commit. Space
+departures finish old observer teardown and discard only old scene packets;
+same-system space movement sends a fresh ballpark. GM movement earns no jump
+telemetry or visit credit.
+
+Other-character requests are accepted only by the actual idle connection owner;
+busy, disconnected or replaced connections are refused, not queued behind an
+in-flight RPC. The issuing request waits for that owner's canonical relocation
+outcome, including session, presence and observer changes. Mutually busy GM
+connections cannot wait on each other. A piloted hull ID follows its real owner,
+never a separate ball-only path.
+
+Unpiloted dynamic roots move through the ordinary ordered position action
+without being removed or recreated. Brain, runtime condition, lifecycle, loot
+rights and persistent membership remain on the same root. Persistent positions
+use the existing periodic/final checkpoint, including ordinary containers
+without a separate lifecycle row. Static map objects, structures and foreign
+system sources are refused; entities cannot dock or change systems.
+
+For `/tr`, bare numeric destinations resolve world locations, live entities and
+terminating item ancestry before agents and accessible bookmarks. Use `bm=ID`,
+`bm:ID`, `bookmark=ID` or `bookmark:ID` to select a bookmark directly. A nested
+item follows its current parents to a real station or system; active hulls use
+the current online session and sampled actor position instead of stale saved
+coordinates. Cyclic or dangling item ancestry is refused.
+
+World names use the startup English and Chinese client location labels, with
+their actual orbital indexes, NPC corporation names and station operations.
+World-name matches take precedence over agent names; agents are considered only
+when no world name matches, and ambiguity within either domain is refused.
+Exact normalized names precede unique partial matches; multiple language aliases
+of one ID are one destination. Different IDs are ambiguous even when a gate and
+its destination system share the same name. Use an ID, or `/solar` to limit the
+lookup to solar systems. Incomplete naming metadata or unsupported label tokens
+do not produce invented names; those objects remain addressable by ID. Agent
+station locations come from the mission authority. A space agent requires a
+real registered actor entity; no zero-coordinate location is invented.
+
+All coordinate and offset components must be finite metres. Absolute coordinates
+use the caller's real current system, including while docked. An offset without
+a destination uses the moved target's sampled hull or dynamic-root position;
+an offset after a destination uses that destination's actual space anchor, not
+its safety-clearance arrival point. A docked target or station destination has
+no space anchor and cannot accept an offset. A final `noblock` never bypasses
+admission. Three bare numbers remain self coordinates; prefix a target ID for
+targeted coordinates. Use explicit `me` to disambiguate a live-entity destination
+from a numeric source ID. The legacy stored-cargo destination-plus-offset
+shortcut remains self transport, never a foreign-system dynamic source.
+
+Bookmarks use the issuing GM's personal ownership or shared-folder USE authority,
+including current membership, expiry and valid subfolders. Point bookmarks keep
+their stored coordinates; item bookmarks follow the item's current location.
+Ordinary ship bookmark navigation keeps its existing saved-point semantics.
+
 Loyalty-point and EverMarks commands need only the GM role; no accountant or
 director corporation role is required. `/addlp` and `/setlp` freely name the
 issuer corporation but always adjust the caller's own balance. The six
@@ -120,21 +186,31 @@ private slash feedback is still delivered only while chat is online. Parsed
 arguments are joined with one space and trimmed at the outside; whitespace
 inside quoted arguments is retained.
 
-`/sysjunkclear` and `/testclear` permanently delete whole item trees: the wreck
-or container and every item stored inside it is destroyed, never moved or
-refunded, and there is no way to recover any of it. `/sysjunkclear` uses the
+`/sysjunkclear` and `/testclear` permanently delete whole item trees. A purely
+in-memory wreck destroys the actor root and its children without materializing
+them first. A mixed cleanup claims once and deletes memory only after the
+persistent subtree's existing transaction succeeds. A live or parked claim
+refuses the whole batch; it is not used as proof. A sealed unknown GM delete
+is proved once before any new capture: a committed proof only finishes that
+old scene and transient delta, while a proved rollback releases it and the
+current explicit command captures and authorizes a fresh cleanup. Unrelated
+selected work is left untouched and the command is refused rather than
+reported as cleared. The reported item count is the number of items removed,
+not only the number of database rows. Nothing is moved or refunded, and there
+is no way to recover any of it. There is no expiry, restart restoration or
+replay of a lost notification. `/sysjunkclear` uses the
 session's current solar system and works while docked, but only sees a running
 system: one with no live actor is reported as zero roots and is never loaded, so
 debris in a dormant system stays out of reach. `/testclear` requires the caller
 in space on their ship and counts sampled ball centers within 20 km, boundary
-included. Each run is one all-or-nothing batch: if any selected tree holds an
+included. Each fresh run is one all-or-nothing batch: if any selected tree holds an
 item the client does not allow to be trashed, or the contents changed since the
 command read them, the whole command is refused, nothing is deleted, and the
 reply does not identify the offending object; `/testclear` from another spot can
 still clear around it. Notifications go to each row's real owner. If removal
 from the live scene cannot be confirmed after the database commit, the reply
 says so; the rows are already deleted in that case. Repeating either command is
-safe.
+safe: it proves an old attempt instead of repeating its database deletion.
 
 `/heal` works on your own active ship only. While docked at a station it persists
 the ship's shield, armor and hull condition and clears the damage of every fitted
@@ -398,8 +474,12 @@ discarded merely because no pilot is present. A marked belt or combat-site
 cohort can leave with the actor only when every survivor is strictly stopped,
 with no motion
 segment, collision contact, target, lock, pending death, timer, worker,
-wreck, or positive local auto-repair, including a full-hit-point ship that
+a persistent wreck, or a transient wreck with a claim, an unknown outcome or
+a pending item ID, or positive local auto-repair, including a full-hit-point ship that
 still has that repair. Manual and automatic unloading share that boundary.
+A quiescent unclaimed temporary wreck can itself be discarded. An NPC survivor
+keeps the existing four-category exemption exactly; this does not widen sleep
+or replay.
 The survivors stay in the same process and are restored on the next cold
 load before the cold scene is published; they are not respawned, rewarded,
 or cleared, and a restart still drops them. Every other NPC category

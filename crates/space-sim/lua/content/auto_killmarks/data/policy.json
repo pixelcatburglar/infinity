@@ -1,0 +1,10 @@
+{
+  "version": "1",
+  "excluded_victim_groups": [29, 31, 237],
+  "require_distinct_positive_characters": true,
+  "exclude_equal_positive_corporations": true,
+  "origin": "natural",
+  "lifetime": "durable_until_repack_or_loss",
+  "increment": 1,
+  "at_limit": "preserve"
+}

@@ -16,6 +16,7 @@ concurrency:
 
 env:
   RUSTFLAGS: -D warnings
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
 
 jobs:
   changes:
@@ -47,7 +48,7 @@ jobs:
             while IFS= read -r -d '' path; do
               case "$path" in
                 crates/*.md) ;;
-                crates/*|Cargo.toml|Cargo.lock|rust-toolchain.toml|.github/workflows/*)
+                crates/*|Cargo.toml|Cargo.lock|rust-toolchain.toml|.github/workflows/*|.github/scripts/*)
                   code=true
                   break
                   ;;
@@ -56,18 +57,50 @@ jobs:
           fi
           echo "code=$code" >> "$GITHUB_OUTPUT"
 
-  test-linux:
-    name: test-linux
+  test-linux-shards:
+    name: linux-${{ matrix.shard }}
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.code == 'true') }}
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [workspace, combat-effects, ships-space-runtime, storage-economy-inv-skills-sde, lua-services-slash-social-content-gw]
+    env:
+      CARGO_PROFILE_RELEASE_LTO: "false"
+      CARGO_PROFILE_BENCH_LTO: "false"
+      CARGO_PROFILE_RELEASE_OPT_LEVEL: "1"
+      CARGO_PROFILE_BENCH_OPT_LEVEL: "1"
+      CARGO_BUILD_JOBS: "2"
+      CARGO_INCREMENTAL: "0"
     steps:
       - uses: actions/checkout@v4
       - name: Install pinned toolchain
         run: rustup show
       - uses: Swatinem/rust-cache@779680da715d629ac1d338a641029a2f4372abb5 # v2.8.2
-      - run: cargo build --release --locked --workspace --all-targets
-      - run: cargo test --release --locked --workspace
+        with:
+          shared-key: linux-${{ matrix.shard }}
+      - name: Reserve swap for compiler peaks
+        run: bash .github/scripts/setup-swap.sh
+      - name: Build and test shard
+        run: bash .github/scripts/test-linux-shard.sh "${{ matrix.shard }}"
+
+  test-linux:
+    name: test-linux
+    needs: [changes, test-linux-shards]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require every Linux shard
+        env:
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          CODE_CHANGED: ${{ needs.changes.outputs.code }}
+          SHARDS_RESULT: ${{ needs.test-linux-shards.result }}
+        run: |
+          if [[ "$CHANGES_RESULT" == success && "$CODE_CHANGED" == false ]]; then
+            exit 0
+          fi
+          [[ "$SHARDS_RESULT" == success ]]
 
   build-windows:
     name: build-windows

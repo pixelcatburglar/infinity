@@ -21,4 +21,4 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
 FROM debian:bookworm-slim AS runtime
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/*
 COPY --from=build /out/ /usr/local/bin/
-COPY --from=build /src/crates/server/lua /crates/server/lua
+COPY --from=build /src/crates/space-sim/lua /crates/space-sim/lua

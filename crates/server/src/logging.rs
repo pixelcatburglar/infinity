@@ -11,16 +11,10 @@
 //! supported.
 
 use anyhow::{Context, Result};
-use std::sync::OnceLock;
-use tracing_appender::non_blocking::NonBlocking;
 use tracing_appender::rolling::{RollingFileAppender, Rotation};
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt, EnvFilter};
 
-use crate::config::deployment::LoggingConfig;
-
-static CLIENT_ERRORS: OnceLock<NonBlocking> = OnceLock::new();
-
-pub fn client_errors() -> Option<NonBlocking> { CLIENT_ERRORS.get().cloned() }
+use infinity_config::deployment::LoggingConfig;
 
 pub struct Guards {
     _file: Option<tracing_appender::non_blocking::WorkerGuard>,
@@ -54,7 +48,7 @@ pub fn init(config: &LoggingConfig) -> Result<Guards> {
         };
         let (writer, guard) = tracing_appender::non_blocking(appender("server")?);
         let (client_writer, client_guard) = tracing_appender::non_blocking(appender("client-errors")?);
-        CLIENT_ERRORS.set(client_writer).map_err(|_| anyhow::anyhow!("client error logging already initialized"))?;
+        infinity_space_sim::services::alert::install_client_error_writer(client_writer)?;
         (Some(tracing_subscriber::fmt::layer().with_ansi(false).with_writer(writer)), Some(guard), Some(client_guard))
     };
     tracing_subscriber::registry()

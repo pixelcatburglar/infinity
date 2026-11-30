@@ -1,0 +1,17 @@
+[package]
+name = "infinity-config"
+description = "Infinity operator configuration and immutable game policy"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+infinity-core = { path = "../core" }
+infinity-wire = { path = "../wire" }
+marshal = { path = "../marshal" }
+serde.workspace = true
+serde_path_to_error.workspace = true
+tokio.workspace = true
+tokio-postgres.workspace = true
+toml = "0.8"

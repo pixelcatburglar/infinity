@@ -5,7 +5,7 @@
 - Docker with Compose.
 - The Infinity client, build 3653293, on Windows.
 - PowerShell, to run the helper scripts in `scripts/`.
-- `crates/server/proto/eve_protos.desc`: the protobuf descriptor set extracted from the client.
+- `crates/space-sim/proto/eve_protos.desc`: the protobuf descriptor set extracted from the client.
   - The public gateway decodes the client's messages with it, and the server does not compile without it.
   - It is included in the repository. The extraction tool is not.
 - Optional: a Rust toolchain, for local builds and tests. A local toolchain also lets `patch-client.ps1` build `blue-patch` itself instead of running it from the Docker image.
@@ -309,6 +309,69 @@ including failure cleanup. Use the same PostgreSQL roles and relevant
 backup/restore options intended for the real operation. Never delete the
 retained production post-stop backup as test cleanup, and never promote the
 disposable rehearsal database.
+
+## Retained Lua content-pack upgrade
+
+The retained archive is deployment data, not source or a database cache.
+Configure `[lua] content_pack_dir = "content-pack"` or `LUA_CONTENT_PACK_DIR`
+to a durable local directory. A package is
+`<content-pack>/<lowercase-sha256>.json`; its authenticated bytes include the
+original registration, source, data and any frozen SDE-resolved snapshots.
+Do not commit exported files, overwrite them, or retain only current versions.
+Both enabled and disabled startup need every historical file referenced by the
+database. The separate `content_data_dir` still supplies new compilation inputs.
+
+For a database created by the previous payload-storing server:
+
+1. Stop the old server and block all old writers. Take a complete database
+   backup, retaining its matching server and deployment inputs for rollback.
+   Rehearse on a disposable restored copy first. Do not start the new schema
+   against a nonempty legacy archive before export.
+2. On a deployment host with Python 3 and matching `psql`, select the database
+   through libpq `PG*` settings or a service file (not command-line credentials).
+   Run from the distribution containing the deployment SQL. On Windows, use
+   `py -3` instead of `python3` if required by the Python installation:
+
+   ```sh
+   python3 scripts/lua-content-pack.py --pack-dir <content-pack>
+   ```
+
+   The exporter locks the version table, authenticates **every** historical row
+   with its original length-prefixed SHA256, writes and syncs immutable files,
+   reads them back and compares the complete original bytes and identities.
+   It does not compile against the installed SDE. Export-only leaves the
+   database unchanged. An existing wrong or corrupt file is an error, not an
+   overwrite. Keep the stopped-server backup and the authenticated archive.
+3. Explicitly authorize the schema cutover:
+
+   ```sh
+   python3 scripts/lua-content-pack.py --pack-dir <content-pack> --cutover
+   ```
+
+   This repeats authentication under an `ACCESS EXCLUSIVE` version-table lock,
+   rechecks the entire inventory while still holding that lock, and only then
+   removes registration/source/data columns and commits. No package identity,
+   activation or player fact is updated. Any error closes the transaction
+   without cutover; successfully exported unreferenced files can be reused.
+4. Configure the new server to the **same archive path**, then start it normally
+   with schema-on-start enabled. Fresh and already-cut-over schema application
+   is idempotent. With schema-on-start disabled the startup catalogue still
+   refuses a legacy payload schema with the export instruction.
+   Missing/corrupt/wrong-identity files refuse startup with namespace/version,
+   including when Lua is disabled; restore exact files, never substitute latest.
+5. Keep all retained files and back them up together with the database. New
+   publication syncs temporary file contents, publishes without replacement,
+   and makes the name durable before beginning the database transaction
+   (directory fsync on Unix; `MoveFileExW(MOVEFILE_WRITE_THROUGH)` on Windows).
+   Export/cutover tooling uses the same platform-specific durability operations.
+   Windows authentication flushes files through writable handles. Both the
+   archive directory and its files must be writable by the exporting or
+   publishing process; startup-only historical recovery needs read access.
+
+Rollback means stopping writers and restoring the complete pre-cutover
+database with its old binary, not adding empty payload columns or reversing
+only the schema. Never run old and new writers concurrently. No automatic
+archive garbage collection, remote object store or payload dual-read exists.
 
 ## Ports
 

@@ -1,7 +1,7 @@
 # Lua extensions
 
 The server loads top-level `.lua` files from `lua.scripts_dir` at startup. The
-default is `crates/server/lua`, relative to the server working directory.
+default is `crates/space-sim/lua`, relative to the server working directory.
 `[lua].mod_dirs` defaults to `[]` and adds independent script roots; entries
 must not be empty. The primary root is loaded first, followed by the configured
 roots, with top-level files sorted within each root. Each root uses the same
@@ -36,20 +36,88 @@ Change the authored content version when policy, messages or registration
 changes: retained versions are immutable and reject different bytes under the
 same version and hash. See [setup](setup.md) for publication.
 
-Every authored namespace has an append-only durable activation history. Startup
-and reload store each immutable package and, when its version or fingerprint
-differs from the namespace's latest activation, append its FILETIME publication
-stamp in the same transaction. Repeating the same package adds no row; returning
-to an earlier package adds a new ordered row. A failed transaction leaves the
-old generation live. The database decision commits before the brief in-memory
-generation swap; after a crash in that interval, rebuilding the same files
-reuses the latest activation rather than recording a second publication. Retain
-both package bytes and activation history when backing up or restoring.
+The fields-deployables package version `3-space-cargo` adds typed ordinary
+container rules in its existing lifecycle policy: jetcan lifetime and successful
+creation cooldown in seconds, and the UTC hour of a physical box's strictly
+future expiry boundary. Exact FILETIME arithmetic implements the boundary;
+there is no downtime scheduler or interaction renewal. New producers require
+these fields. Retained probe-only and depot packages remain rebuildable without
+ordinary-container rules; deploying the new source requires publishing a new
+immutable package rather than replacing the old version's bytes.
 
-At startup every stored package and activation is loaded once into one shared
-catalogue, whether or not Lua is enabled; operations resolve packages and
-history from memory and never read the tables again. When Lua is disabled, the
-catalogue still validates retained identities and sovereignty recovery still
+The same namespace's `4-automatic-tractors` package retains the probe, depot
+and ordinary-container rules and adds the nine automatic-tractor target-family
+routes. `tractor_rules` explicitly forbids renewal and automatic salvage,
+requires whole-subtree destruction at expiry, and ejects remaining cargo on
+scoop. The engine validates these closed terminal choices and performs the
+existing lifecycle, motion and inventory transactions. Activation, decay,
+range, towing velocity, capacity and cargo drop percentages remain typed SDE
+data loaded at startup, never Lua polling or copied numeric content. Retained
+older packages rebuild without gaining new tractor behavior; every existing
+deployment continues to use its stored namespace/version. Publish the new
+immutable content version before deploying a tractor; do not overwrite old
+package bytes or re-import the static dataset.
+
+Exploration requires a separate `exploration_dungeons` mod in `lua.mod_dirs`.
+It does not replace the runtime SDE or the ship-adaption bundle. Produce the
+deployment input from a record archive, authored packs and matching runtime
+COPY exports, without executing the source application or connecting to SQL:
+
+```sh
+python3 scripts/convert-dungeon-content.py \
+  --records <records.zip> --packs <author-packs> \
+  --runtime-exports <runtime-exports> --existing-ids <existing-ids.json> \
+  --output <projection>
+python3 scripts/convert-dungeon-content/production.py \
+  --projection <projection> --records <records.zip> \
+  --runtime-exports <runtime-exports> \
+  --policy-source crates/space-sim/lua/content/exploration_dungeons \
+  --npc-pools <npc-pools.json> --npc-profiles <npc-profiles.json> \
+  --output <mod-root>
+```
+
+Both output directories must be new. The projection exits with status 2 when
+it finds compatibility gaps; inspect its reports before publication. The
+production converter explicitly assigns reported gaps to the checked-in
+existing-server author policy, never to a runtime fallback. Review that choice
+for new source inputs. `publication.json` records coverage, input digests and
+the generated version. Keep source records and converted data outside Git.
+Add `<mod-root>` to `lua.mod_dirs` while preserving other roots and the
+authenticated `lua.content_pack_dir` archive. A missing exploration package
+fails enabled Lua startup rather than silently restoring the old generator.
+
+The JSON layout compiles into immutable Rust definitions; only the small
+closed `Compile` input enters Lua. It uses the existing retained-content size
+allowance without raising the ordinary JSON-file or Lua-memory limits.
+Sites keep their published version across reloads and bind previously
+unversioned rows without replacing player facts. Back up the retained archive
+with the database; newer content does not overwrite a site's older definition.
+
+
+
+
+Every authored namespace has an append-only durable activation history. Before
+opening its publication transaction, startup or reload durably writes immutable
+files to `lua.content_pack_dir` (default `content-pack`). Each
+`<lowercase-sha256>.json` file contains its namespace/version/schema/compiler
+identity, original registration/source/data bytes and fingerprint. The digest
+keeps the original format: each of compiler, namespace, version, registration,
+source and data is prefixed with its unsigned 64-bit big-endian byte length.
+Retained resolved snapshots stay inside the authenticated data bytes.
+The database stores only identity/version/schema/compiler/SHA256, plus existing
+activations and player facts. The same transaction appends an activation only
+when the namespace's head differs. Repeating the same package adds no row;
+returning to an earlier package adds a new ordered row. After commit the single
+catalogue is updated, then the generation is swapped. A failed build, file
+publication or transaction leaves the old catalogue and generation live.
+An unreferenced file left by a failed transaction is harmless; do not prune
+historical files referenced by any database identity.
+
+At startup every stored identity and activation is loaded once, and every
+historical file is authenticated against that database identity, whether or
+not Lua is enabled. Entries share immutable bytes and compiled content through
+`Arc`; subsequent package resolution performs no filesystem or SQL access.
+When Lua is disabled, the catalogue still validates retained identities and sovereignty recovery still
 runs, but current content and development indices are unavailable; ordinary
 scheduler, progress and rollover jobs continue. Disabled mode does not compile
 Lua policy semantics, and no VM calls, authored policy pins or script events are
@@ -57,11 +125,30 @@ started. The
 publication step is the only runtime writer: after its transaction commits it
 installs the new packages and appended activations into the catalogue, then
 swaps the generation; a failed commit changes nothing. Packages are validated
-once when they enter the catalogue, so a corrupted stored package or activation
-reference fails startup and must be fixed in the tables before restarting.
+once when they enter the catalogue. Missing, corrupt or wrong-identity files
+fail startup naming the exact namespace/version, even when disabled. Restore
+the matching authenticated file from backup; there is no latest-version or
+database-payload fallback. Frozen adaptation catalogues and other resolved
+snapshots reopen without being reinterpreted against a later SDE. Pure authored
+policies use their retained source and original compiler; activation may still
+validate current SDE references. See [setup](setup.md#retained-lua-content-pack-upgrade)
+for the required legacy payload export and explicit cutover.
+
+The required `auto_killmarks` authored package defines final-blow eligibility,
+victim group exclusions, natural source and physical-hull lifetime rules. A
+loss pins the admitted policy before its transaction and keeps that decision
+across retries and reconciliation. Disabled or unavailable policy allows the
+loss without an award and does not backfill it later. Retain the namespace's
+package decoder and activation history with the database.
+
+The required `ship_loss` package fixes the per-unit drop rule, exclusions and
+absolute debris lifetime. A loss pins its admitted version before settlement;
+retries do not redraw under a later package. Missing or invalid required content
+is not treated as a destroy-everything policy.
+
 Direct edits to the tables outside publication take effect at the next
-restart. The retained adaptation definitions are built without a Lua VM, so
-the ship-adaptation read service answers identically when Lua is disabled.
+restart. Retained adaptation definitions can be built without a Lua VM, but
+the ordinary server requires Lua enabled for its gameplay content policies.
 
 The shipped `ship_adaption_mgr.lua` uses the generic context operations:
 
@@ -569,6 +656,30 @@ multi-step mutation has been dequeued, the execution deadline cannot interrupt
 its transaction and post-commit effects: it finishes before a timeout is
 reported, and the script is not resumed after its deadline.
 
+## Carrier fighter policy
+
+The bundled `fighter_mgr.lua` owns all eleven `fighterMgr` claims, including
+ability activation/deactivation and the per-charge rearm quote. Its read-only
+snapshot and typed `ctx:fighter` operations use the same admitted registry;
+native mutation does not accept a caller-selected content version or effect.
+The bridge authenticates the current character and selected carrier, decodes the
+entire public argument shape before mutation, and returns per-fighter ability
+outcomes. The actor owns slot generations, target/control fences, native effect
+execution and first-success expenditure. Lua does not run per-hit damage or
+periodic ability ticks.
+
+Published carrier definitions retain their original slot, operand and policy
+metadata; retained custody and lifecycle operations use their original package
+authority rather than rereading current content on every tick. Member HP and
+resources use the native checkpoint and receipt paths, not a second Lua store or
+transaction framework. Kamikaze source loss must be proven committed before its
+original once-owned continuation can attempt target damage; later target failure
+does not refund the source, and restart never replays the attack. Its unlimited
+terminal slot gets only native success notifications, not a dead-member charge
+write or a recreated timer. This source routing is not runtime or complete-client
+acceptance. POS-shield launch and ability restrictions are explicitly deferred
+until the real POS-shield implementation; the metadata field is not a live check.
+
 ## Limits and administration
 
 Defaults are 64 MiB VM memory, 1000 ms and 5,000,000 instructions per call,
@@ -597,3 +708,32 @@ Test scripts against representative typed arguments, malformed inputs and resour
 limits, and run the release tests. The persistent store database fixture requires a
 separate initialized PostgreSQL database; see its test for the explicit environment
 variable. Validate player-visible behavior with the real client.
+
+## Organization governance policy
+
+`alliance_governance.lua` registers the required `alliance_governance` package.
+Its `content/alliance_governance/policy.lua` compiles the authored
+`data/policy.json` once per generation into typed Rust values. Requests pin and
+admit before database/economy locks; transactions execute no Lua.
+
+| Content (Lua and JSON) | Engine (Rust) |
+|---|---|
+| Creation and per-corporation maintenance fees, SCC creditor, period and grace durations | Current DB executor/CEO/director authority, precise wallet debit and existing bill claim |
+| One-member strict-majority voting and retain-or-earliest-continuous-member succession | Serialized support changes, membership history, session/chat and space-law publication |
+| Existing CEO personal-share threshold and sanctioned-action window | Existing election and sanction state machines, including unchanged failure/tie semantics |
+| Period defaults (30 days, zero grace) | Unique period ledger, member-count amount snapshot, restart catch-up and resumable all-member/Hub closure |
+
+Defaults are 1,000,000,000 ISK creation, 2,000,000 ISK maintenance per member
+corporation, five percent CEO candidacy shares and seven days for applicable
+sanctioned actions. Changing a package affects subsequent decisions and periods;
+already-issued bill amounts/deadlines and stored action expiries remain facts.
+The first invoice records one immutable membership baseline under alliance
+admission. Later invoices reconstruct their start-time membership from that
+baseline and new admission-serialized events; event floors never roll forward
+on delayed issuance. Legacy employment dates are not rewritten or arbitrarily
+ordered. An existing alliance with no maintenance periods starts billing now,
+not at its historical creation date; a new alliance still issues its first
+invoice in the founding transaction. Physical Hub cleanup and final bill
+cancellation hold the economy guard before organization admission.
+The former `corporations.vote_action_window_secs` setting is removed; delete it
+from deployment configuration rather than leaving a second policy source.

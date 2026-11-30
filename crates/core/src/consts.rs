@@ -7,6 +7,7 @@
 //! not belong here. Shared gateway protocol units are included. This module
 //! provides no data lookup or runtime state.
 pub mod dogma;
+pub mod fighters;
 /// RFC 4122: UUIDs contain 16 bytes.
 pub const UUID_LEN: usize = 16;
 /// Client inventorycommon/const.py `groupSolarSystem`, used in location monikers.
@@ -67,6 +68,9 @@ pub const FLAG_FLEET_HANGAR: i32 = 155;
 pub const FLAG_FRIGATE_ESCAPE_BAY: i32 = 179;
 /// Client inventorycommon/const.py `flagGeneralMiningHold`.
 pub const FLAG_GENERAL_MINING_HOLD: i32 = 134;
+/// Client inventorycommon/const.py `flagHiddenModifers` (original spelling):
+/// hidden tactical ship stance mode items.
+pub const FLAG_HIDDEN_MODIFIERS: i32 = 156;
 /// Client inventorycommon/const.py `flagMobileDepotHold`.
 pub const FLAG_MOBILE_DEPOT_HOLD: i32 = 183;
 /// Client inventorycommon/const.py `flagQuafeBay`.
@@ -193,12 +197,23 @@ pub const GROUP_INTERDICTOR: i32 = 541;
 pub const GROUP_LOGISTICS: i32 = 832;
 /// Client inventorycommon/const.py `groupLogisticsFrigate`.
 pub const GROUP_LOGISTICS_FRIGATE: i32 = 1527;
+/// Client inventorycommon/const.py `groupBiomass`.
+pub const GROUP_BIOMASS: i32 = 14;
 /// Client inventorycommon/const.py `groupMineral`.
 pub const GROUP_MINERAL: i32 = 18;
 /// Client inventorycommon/const.py `groupMiningBarge`.
 pub const GROUP_MINING_BARGE: i32 = 463;
 /// Client inventorycommon/const.py `groupMobileHomes`.
 pub const GROUP_MOBILE_HOMES: i32 = 1246;
+/// SDE invTypes 46329, `typeMoonMiningBeacon`: the Upwell moon-mining beacon
+/// entity a Mobile Homes deploy exclusion measures from.
+pub const TYPE_MOON_MINING_BEACON: i32 = 46329;
+/// SDE invTypes 55914, the Encounter Surveillance System bank entity a
+/// Mobile Homes deploy exclusion measures from.
+pub const TYPE_ESS: i32 = 55914;
+/// SDE invTypes 23, the plain Cargo Container a depot terminal ejects the
+/// surviving subtree into.
+pub const TYPE_CARGO_CONTAINER: i32 = 23;
 /// Client inventorycommon/const.py `groupMoonMaterials`.
 pub const GROUP_MOON_MATERIALS: i32 = 427;
 /// Client inventorycommon/const.py `groupNamedComponents`.
@@ -233,14 +248,8 @@ pub const GROUP_STRUCTURE_E_C_M_SCRIPT: i32 = 1549;
 pub const GROUP_STRUCTURE_FESTIVAL_MISSILE: i32 = 1976;
 /// Client inventorycommon/const.py `groupStructureFlakMissile`.
 pub const GROUP_STRUCTURE_FLAK_MISSILE: i32 = 1547;
-/// Client inventorycommon/const.py `groupStructureHeavyFighter`.
-pub const GROUP_STRUCTURE_HEAVY_FIGHTER: i32 = 4779;
-/// Client inventorycommon/const.py `groupStructureLightFighter`.
-pub const GROUP_STRUCTURE_LIGHT_FIGHTER: i32 = 4777;
 /// Client inventorycommon/const.py `groupStructureMissile`.
 pub const GROUP_STRUCTURE_MISSILE: i32 = 1546;
-/// Client inventorycommon/const.py `groupStructureSupportFighter`.
-pub const GROUP_STRUCTURE_SUPPORT_FIGHTER: i32 = 4778;
 /// Client inventorycommon/const.py `groupStructureWarpDisruptorScript`.
 pub const GROUP_STRUCTURE_WARP_DISRUPTOR_SCRIPT: i32 = 1551;
 /// Client inventorycommon/const.py `groupSurveyProbe`.
@@ -306,6 +315,8 @@ pub const WORMHOLE_SYSTEM_START: i64 = 31_000_000;
 pub const WORMHOLE_SYSTEM_END: i64 = 31_999_999;
 /// `inventorycommon/const.py:45`: first known-space solar system.
 pub const KNOWN_SPACE_SYSTEM_START: i64 = 30_000_000;
+/// `appConst.py:1569`: Zarzakh uses wormhole local and is a hazard system.
+pub const ZARZAKH_SYSTEM_ID: i64 = 30_100_000;
 /// `inventorycommon/const.py:1019`: groupSun.
 pub const GROUP_SUN: i32 = 6;
 /// `inventorycommon/const.py:553`: groupControlTower.
@@ -330,6 +341,11 @@ pub const FILETIME_HOUR: i64 = 60 * FILETIME_MINUTE;
 pub const FILETIME_DAY: i64 = 24 * FILETIME_HOUR;
 /// Server subscription policy: expiry at 2100-12-31, expressed as FILETIME.
 pub const FAR_FUTURE: i64 = 157_766_976_000_000_000;
+/// Client `eve/common/lib/appConst.py:1467` invulnerabilityRecloning: the
+/// tactical recloner arrival damage-immunity window of 60000 ms, expressed in
+/// FILETIME ticks. The persisted arrival deadline is this span from the lethal
+/// instant and is never refreshed.
+pub const RECLONER_ARRIVAL_PROTECTION: i64 = 60 * FILETIME_SECOND;
 // Standard time units.
 /// Standard time unit: seconds in a minute.
 pub const SECONDS_PER_MINUTE: i64 = 60;
@@ -367,6 +383,10 @@ pub const DRONE_STATE_MINING: i32 = 2;
 pub const DRONE_STATE_APPROACHING: i32 = 3;
 /// Client entityConst: departing drone activity.
 pub const DRONE_STATE_DEPARTING: i32 = 4;
+/// Client entityConst STATE_SALVAGING: salvaging drone activity.
+pub const DRONE_STATE_SALVAGING: i32 = 18;
+/// Client `appConst.py` MAX_DRONE_RECONNECTS: one reconnect call's raw batch cap.
+pub const MAX_DRONE_RECONNECTS: usize = 25;
 
 // SDE inventory type, group and category IDs.
 /// SDE invGroups and `inventorycommon/const.py` groupCharacter.
@@ -395,6 +415,9 @@ pub const TYPE_FACTION: i64 = 30;
 pub const TYPE_SOLAR_SYSTEM: i32 = 5;
 /// SDE invTypes: Capsule.
 pub const TYPE_CAPSULE: i32 = 670;
+/// SDE invTypes: the tactical capsuleer recloner mapper, an augmentation that
+/// survives body death through attribute 1890. Client `inventorycommon/const.py:1942`.
+pub const TYPE_RECLONER_MAPPER: i32 = 56733;
 /// Client `inventorycommon/const.py` typeOffice.
 pub const TYPE_OFFICE: i32 = 27;
 /// Client `inventorycommon/const.py` typeAssetSafetyWrap.
@@ -456,8 +479,14 @@ pub const GROUP_SECURE_CARGO_CONTAINER: i32 = 340;
 pub const GROUP_AUDIT_LOG_SECURE_CONTAINER: i32 = 448;
 /// SDE invGroups: Freight Container (groupFreightContainer).
 pub const GROUP_FREIGHT_CONTAINER: i32 = 649;
+/// SDE invGroups: Spew Container (inventorycommon/const.py:groupSpewContainer,
+/// crimewatch/const.py:containerGroupsWithLootRights).
+pub const GROUP_SPEW_CONTAINER: i32 = 1207;
 /// Cargo-container groups recognized by inventory and repair.
 pub const CARGO_CONTAINER_GROUPS: [i32; 4] = [GROUP_CARGO_CONTAINER, GROUP_SECURE_CARGO_CONTAINER, GROUP_AUDIT_LOG_SECURE_CONTAINER, GROUP_FREIGHT_CONTAINER];
+/// crimewatch/const.py:containerGroupsWithLootRights: the exact groups whose
+/// takes evaluate loot rights (not every cargo-container group).
+pub const LOOT_RIGHTS_GROUPS: [i32; 4] = [GROUP_WRECK, GROUP_CARGO_CONTAINER, GROUP_FREIGHT_CONTAINER, GROUP_SPEW_CONTAINER];
 /// SDE invCategories: Owner.
 pub const CATEGORY_OWNER: i32 = 1;
 /// SDE invCategories: Ship.

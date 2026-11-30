@@ -20,3 +20,6 @@ pub const JUMP_LOCKED: &str = "超级武器开火后的禁止跳跃时间尚未�
 /// Refusal while a superweapon firing's no-cloak deadline still runs: the
 /// firing ship's cloak may not activate.
 pub const CLOAK_LOCKED: &str = "超级武器开火后的禁止隐形时间尚未结束，无法启动隐形装置。";
+
+/// Disruptive lances require a genuinely running siege cycle.
+pub const ACTIVE_SIEGE_REQUIRED: &str = "必须先启动会战装备才能发射破坏型长矛。";

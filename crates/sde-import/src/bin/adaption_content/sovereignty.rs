@@ -44,7 +44,7 @@ pub(super) struct ExtractedIndices {
 }
 
 /// One literal in a whitelisted statement.
-enum Lit {
+pub(super) enum Lit {
     Int(i64),
     Float(f64),
     Name(String),
@@ -250,10 +250,17 @@ fn literal(text: &str) -> Result<Lit> {
     Ok(lit)
 }
 
-/// One joined statement: comments removed, bracket continuations merged.
-struct Statement { indent: usize, text: String }
+pub(super) fn panic_literal(text: &str) -> Result<Lit> {
+    let compact: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+    let remainder = compact.replace("dbuff.const.", "");
+    ensure!(!remainder.contains("const."), "unsupported attribute namespace");
+    literal(&compact.replace("dbuff.const.", "const."))
+}
 
-fn statements(text: &str) -> Result<Vec<Statement>> {
+/// One joined statement: comments removed, bracket continuations merged.
+pub(super) struct Statement { pub(super) indent: usize, pub(super) text: String }
+
+pub(super) fn statements(text: &str) -> Result<Vec<Statement>> {
     let mut result = Vec::new();
     let mut current = String::new();
     let mut indent = 0usize;
@@ -285,7 +292,7 @@ fn statements(text: &str) -> Result<Vec<Statement>> {
 fn compact(text: &str) -> String { text.chars().filter(|c| !c.is_whitespace()).collect() }
 
 /// Splits `name = expression` at the first bracket-depth-zero `=`.
-fn assignment(text: &str) -> Option<(&str, &str)> {
+pub(super) fn assignment(text: &str) -> Option<(&str, &str)> {
     let bytes = text.as_bytes();
     let mut depth = 0i64;
     for (index, byte) in bytes.iter().enumerate() {
@@ -416,7 +423,7 @@ fn for_header(text: &str) -> Option<(Vec<String>, &str)> {
 }
 
 /// Reads one fixed source member and records its provenance identity.
-fn member(root: &Path, name: &str, sources: &mut BTreeMap<String, SourceIdentity>) -> Result<String> {
+pub(super) fn member(root: &Path, name: &str, sources: &mut BTreeMap<String, SourceIdentity>) -> Result<String> {
     let path = root.join(name);
     let bytes = input::read_regular(&path).with_context(|| format!("reading {name}"))?;
     let resolved = path.canonicalize()?;

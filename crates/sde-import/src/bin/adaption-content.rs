@@ -3,6 +3,8 @@
 //! file is the matching client's `shipAdaptionSystem/common/const.py`.
 //! Runtime SDE reference closure and
 //! node, task and effect gameplay semantics are not validated here.
+//! Industrial invulnerability can also be extracted from a matching client
+//! source tree with `--panic-source` and an operator-supplied `--client-build`.
 
 mod adaption_content;
 

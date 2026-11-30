@@ -19,6 +19,8 @@
 //! a different wire format requires changing both encoder and decoder.
 //! `Debug` output decodes embedded streams at most `DEBUG_STREAM_DEPTH`
 //! levels along one path and prints `Stream(N bytes)` beyond that.
+//! Owned and shared byte strings have identical Python and wire semantics.
+//! `dumps_into` appends a stream to a caller-owned buffer; `dumps` allocates one.
 
 mod dbrow;
 mod decode;
@@ -27,7 +29,7 @@ pub mod strings;
 
 pub use dbrow::{DbRowDescriptor, DbType};
 pub use decode::loads;
-pub use encode::dumps;
+pub use encode::{dumps, dumps_into};
 
 use std::fmt;
 
@@ -142,7 +144,7 @@ pub mod tag {
 }
 
 /// A decoded Python object.
-#[derive(Clone, PartialEq)]
+#[derive(Clone)]
 pub enum Value {
     None,
     Bool(bool),
@@ -152,6 +154,8 @@ pub enum Value {
     Float(f64),
     /// Python 2 `str` (byte string).
     Bytes(Vec<u8>),
+    /// The same Python 2 byte string, shared without copying its contents.
+    SharedBytes(std::sync::Arc<[u8]>),
     Unicode(String),
     Tuple(Vec<Value>),
     List(Vec<Value>),
@@ -172,6 +176,29 @@ pub enum Value {
     /// `TY_CALLBACK`: the marshal callback's substitute for an object, e.g. a
     /// machoNet bound-object reference (`ObjectCallGPCS.GetObjectID`).
     Callback(Box<Value>),
+}
+
+impl PartialEq for Value {
+    fn eq(&self, other: &Self) -> bool {
+        use Value::*;
+        match (self, other) {
+            (Bytes(_) | SharedBytes(_), Bytes(_) | SharedBytes(_)) => self.as_bytes() == other.as_bytes(),
+            (None, None) => true,
+            (Bool(a), Bool(b)) => a == b,
+            (Int(a), Int(b)) => a == b,
+            (BigLong(a), BigLong(b)) | (SubStream(a), SubStream(b)) => a == b,
+            (Float(a), Float(b)) => a == b,
+            (Unicode(a), Unicode(b)) | (Global(a), Global(b)) => a == b,
+            (Tuple(a), Tuple(b)) | (List(a), List(b)) => a == b,
+            (Dict(a), Dict(b)) => a == b,
+            (Instance(a, b), Instance(c, d)) => a == c && b == d,
+            (Reduce { data: a, list: b, dict: c }, Reduce { data: d, list: e, dict: f })
+            | (NewObj { data: a, list: b, dict: c }, NewObj { data: d, list: e, dict: f }) => a == d && b == e && c == f,
+            (DbRow { descriptor: a, data: b, objects: c }, DbRow { descriptor: d, data: e, objects: f }) => a == d && b == e && c == f,
+            (Callback(a), Callback(b)) => a == b,
+            _ => false,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -263,6 +290,7 @@ impl Value {
     pub fn as_text(&self) -> Option<std::borrow::Cow<'_, str>> {
         match self {
             Value::Bytes(b) => Some(String::from_utf8_lossy(b)),
+            Value::SharedBytes(b) => Some(String::from_utf8_lossy(b)),
             Value::Unicode(s) => Some(s.as_str().into()),
             _ => None,
         }
@@ -270,6 +298,7 @@ impl Value {
     pub fn as_bytes(&self) -> Option<&[u8]> {
         match self {
             Value::Bytes(b) | Value::SubStream(b) => Some(b),
+            Value::SharedBytes(b) => Some(b),
             _ => None,
         }
     }
@@ -338,9 +367,12 @@ impl fmt::Debug for Repr<'_> {
             Value::Int(i) => write!(f, "{i}"),
             Value::BigLong(b) => write!(f, "long(0x{})", b.iter().rev().map(|x| format!("{x:02x}")).collect::<String>()),
             Value::Float(x) => write!(f, "{x:?}"),
-            Value::Bytes(b) => match std::str::from_utf8(b) {
-                Ok(s) if b.iter().all(|c| (0x20..0x7f).contains(c)) => write!(f, "'{s}'"),
-                _ => write!(f, "'{}'", b.escape_ascii()),
+            Value::Bytes(_) | Value::SharedBytes(_) => {
+                let b = self.0.as_bytes().unwrap();
+                match std::str::from_utf8(b) {
+                    Ok(s) if b.iter().all(|c| (0x20..0x7f).contains(c)) => write!(f, "'{s}'"),
+                    _ => write!(f, "'{}'", b.escape_ascii()),
+                }
             },
             Value::Unicode(s) => write!(f, "u{s:?}"),
             Value::Tuple(v) => seq(f, "(", v, ")", depth),

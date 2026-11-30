@@ -266,5 +266,5 @@ async fn handle(mut stream: TcpStream, root: &Path, name: &'static str, peer: st
     }
 }
 
-#[cfg(all(test, any(feature = "tests-runtime", feature = "tests-sde")))]
+#[cfg(all(test, feature = "tests-runtime"))]
 mod tests;

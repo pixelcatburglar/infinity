@@ -8,8 +8,6 @@ The database has four schemas:
 
 The three static schemas are read once, at startup, into memory (`Sde`). The running server never queries them; while it runs it reads and writes `game` only.
 
-Locked parent-row metadata comparisons are pure in-memory predicates and issue no SQL and take no locks. Callers still match item identity, decide ordinary jump-clone eligibility, and keep custody checks and refusal errors. A raw parent-to-parent identity comparison keeps exact jump-clone equality, including both sides absent.
-
 `game.retail_prices` is written and read only during startup; after the captured-price upsert, the complete persisted table, including retained older entries, is loaded into the shared static dataset for all runtime price lookups.
 
 Sovereignty development state and replay checkpoints are stored in
@@ -19,9 +17,40 @@ the original journal and receipts remain the source of facts.
 
 `game.crate_rewards` records one receipt per reward item ID, with the opening character, crate type, destination location and flag, opening FILETIME and nullable first-confirmation FILETIME. Receipts are written in the same transaction as the reward items. They have no foreign key to items and survive a reward item's deletion or merge.
 
+`game.persistent_debris` tracks the current wreck or salvage-container root,
+its original source, report and absolute expiry. Physical cargo stays in
+`game.items` and sharing rights stay in `game.loot_rights`. The loss transaction
+seals its immutable physical outcome in `game.killmails`; lifecycle deletion or
+salvage does not erase that history. Existing servers that do not understand
+these records cannot safely manage active debris.
+
+The mobile-warp-disruptor terminal keeps one lifecycle row in `game.space_item_state` per deployed item. A prepare stores the immutable terminal fact and pending envelope, advances the lifecycle revision to the operation revision and the execution epoch, and creates one `game.jobs` recovery row whose payload is the immutable fact plus that prepared epoch; a later fence advances only the epoch. A proved destination refusal clears the exact pending envelope, advances the revision to operation+1 and the epoch by one, and writes no inventory, health, value or receipt change. A successful Scoop deletes the lifecycle row, inserts one `game.deployable_terminal_receipts` row and moves the item in the same default-durable transaction. A surviving lifecycle row at exactly operation+1 with no pending, together with the original immutable job whose prepared epoch is lower than the row epoch, is the positive abort witness; a NULL pending, a missing job or a larger epoch is never accepted alone as proof. After a later phase, a redeployment (new deployment id), an item move or a deletion that witness is gone and the outcome stays unknown rather than being reconstructed from current rows. Receipt and job bytes are never rewritten by recovery.
+
+A manual Anchor/Lift acceptance settles the deployable's condition, position and lifecycle projection through the shared eligible writer in one `READ COMMITTED` transaction: the acknowledged (`saved`) revision is materialized to the actor's exact current projection and then advanced to operation+1 with the transitional phase, readiness and expiry. The same transaction registers one `deployable-lifecycle/<deployment>/<revision>` row in `game.jobs`. Drop and a manual extension that changes the deadline also register `deployable-lifecycle/expiry/<deployment>/<expires_at>`. Startup repairs a missing phase or expiry job once with `ensure_once`, leaving an existing lease and deadline unchanged. When the phase job is due and the deployment has not expired, it folds the resident actor's in-memory `current` projection to the stable phase and never writes the lifecycle row itself; the next joint checkpoint materializes it. A due expiry, live or cold, uses the same terminal as Scoop: one pending claim, one receipt and one guarded deletion of the root, with no cargo move. A first lethal hit uses that same terminal with kind Destroyed and does not settle ship insurance, a clone or a killmail. Scoop records the deployment owner as the source and the current ship's owner as the destination; execution rechecks both. A clean unclaimed deployment may unload with its system; a claim or a dirty projection still blocks.
+
+The Mobile Homes depot uses the same lifecycle row with `kind` distinguishing it from `mobile_warp_disruptor` and kind-scoped column checks: a depot carries no field radius or anchor delay, and its phases are `deploying`, `active` and `reinforced`. A Drop registers the activation deadline `deployable-lifecycle/<deployment>/0` beside the expiry wakeup. Live folds ride the actor's own millisecond deadline timer; each `reinforced` materialization re-ensures the `deployable-lifecycle/<deployment>/<revision>` job inside the joint-checkpoint transaction as durable recovery only. The fold belongs to its countdown, not its revision, so a renewal that bumps the revision never cancels the deploying or reinforced fold. Renewal of `expires_at` rides the same dirty lifecycle projection and checkpoint as every other deployable change. A reinforcement exit folds through the shared deadline handler: the actor zeroes the shield at the original `phase_ready_at` and the condition revision dirties for the same joint write, while a late cold load re-anchors at that deadline so the shield recharges by real elapsed time. An ejected-cargo can shares the same lifecycle row under `kind` `mobile_depot_container` with the `active` phase and its own expiry wakeup; it owns a second durable deployment id, carries no field or depot behaviour and never spawns another can. The committed terminal's frozen subtree plan (each child line and the can identity) lives in `deployable_terminal_receipts.cargo_evidence` as forensic proof, while the receipt's scalar identity stays the commit proof.
+
+Ordinary jetcans (`jettison_container`) and non-secure physical boxes (`ordinary_container`) share `game.space_item_state`, `game.deployable_terminal_receipts` and the existing lifecycle jobs. Item birth or packaged-unit placement, frozen loot rights, lifecycle and expiry job commit atomically. A jetcan batch never commits an empty newly created can. Whole-box collection guards the original deployment, revision, epoch and deadline, settles pending quantities and subtree custody, records its real Scoop receipt, deletes the lifecycle and rights and cancels its expiry job in the same transaction. It does not scatter contents. Expiry destroys the remaining subtree through the existing terminal owner. Position-version and actor membership checks prevent an old snapshot from reinstating a collected root. The jetcan-create cooldown is live-session state only; neither deadline is renewed by cargo interactions.
+
+
 Repairable recovery uses `game.repairable_recovery_groups`, `game.repairable_recovery_items` and `game.item_service_life`. Physical inventory IDs and recovery group and member business IDs are distinct typed identities. Group and member IDs share `game.repairable_recovery_groups_group_id_seq`, bounded from 10000000000000 through 10049999999999 with `NO CYCLE`. A source item identifies at most one group; an active physical item belongs to at most one recovery member. Historical source and member item references deliberately have no foreign key to `game.items`; a withdrawn member records its replacement inventory ID. Service-life rows instead reference physical items with cascading deletion; an absent row means pristine.
 
 Each member has immutable typed job identity and persisted payment, delivery and withdrawal deadlines managed by `game.jobs`. Due jobs resume after restart without resetting deadlines; RPC time checks and guarded transitions settle races. Fresh and existing databases can apply the schema repeatedly. Before rollback, stop old writers and the job runner and preserve recovery, item, life, wallet and job data; an older server cannot safely manage active custody or reconstruct consumed and recreated items. Do not destructively roll back the schema or discard history to downgrade.
+
+Fighter ability resources are stored per live member and slot in
+`game.fighter_member_ability_states`; `game.fighter_ability_states` contains
+only slot incarnation/revision fences, and the squadron row retains a
+nondecreasing member-incarnation high-water mark. Missing member resources
+are unknown, not full, empty or unlimited. Startup refuses a legacy aggregate
+layout with fighter attachments before removing old columns; its schema
+transaction rolls back without deleting data. Stop old server and scheduler
+writers before cutover. Once canonical resources have been written, use a
+compatible backup and process boundary or fix forward; an aggregate-only
+binary cannot safely reconstruct member history or rewind the high-water.
+The ordinary split and merge guards do not prove that historical untracked
+clones never existed, nor do they close all inventory operations that delete or
+recreate fighter stacks. Treat an absent attachment as pristine only after a
+trusted fresh cutover and closure of all such inventory operations.
 
 Inventory quantity migration widens 15 scalar columns to `bigint`: `quantity`
 in `items`, `market_transactions`, `contract_items`, `store_purchases`,
@@ -46,15 +75,19 @@ after migration; restore a compatible backup instead of narrowing live data.
 
 `game.ship_dirt` stores one FILETIME per physical ship item, initialized once on the first authorized read or on the shared cold-prepare path for a physical hull, and atomically replaced by a reset through either the cleaning RPC or the GM `/dirt` command. Its item foreign key cascades on deletion; ownership changes do not reset it, and the timestamp belongs to the item, not its owner. It is independent of owner-bound bay settings.
 
+`game.items.ship_assembly_id` identifies one assembled physical hull lifetime; it survives docking, boarding, ownership transfer and reload, but repackaging or loss ends it. `game.ship_kill_counts` follows that hull, and an eligible final blow increments it atomically with the victim's loss, without redirecting an old lifetime to a restored item. A recovery group retains the original source lifetime while escrow has no active lifetime; a withdrawn hull receives a new one with its retained history. The maximum bigint count is preserved without blocking loss.
+
+Stop and drain all writers before the assembly cutover, record the known old baseline/schema hash, back up the entire pre-cutover database and ensure the SDE is populated. With `schema_on_start` and the schema guard enabled, a known superseded hash is refused before DDL; unseen older hashes or a disabled guard are not guaranteed to be refused. `schema_on_start=false` requires an already completed compatible cutover. A rollback build must retain the assembly writers and namespace decoder; otherwise stop writers and restore the entire pre-cutover database, including sequence, schema, history and retained content. The new column alone does not prevent an old binary from writing.
+
 `game.ship_skin_licenses` stores dynamic licenses by the composite character and SKIN primary key; `expires_at` is a FILETIME, or NULL for permanent. `game.ship_skin_applications` is keyed by the actual ship item, with an item foreign key and a composite license foreign key, both cascading on deletion. Ownership changes and repackaging clear applications atomically but retain licenses. Ordinary SKIN definitions, license types, full compatible hull lists and regional flags come from static data loaded once at startup.
 
-`game.lua_content_versions` stores immutable published Lua content packages and `game.lua_content_activations` the append-only publication order per namespace. Both tables are read once at startup into the shared content catalogue and written only by the publication step, which stores new packages and appends activations in its transaction before swapping the in-memory generation; at runtime no code path reads either table. Direct edits take effect only at the next startup, and a package row plus its activation rows must be kept together when restoring data.
+`game.lua_content_versions` stores only immutable published Lua package identities (namespace, version, schema version, compiler identity and SHA256); registration, source, data and frozen compiled snapshots live in deployment-owned `lua.content_pack_dir/<sha256>.json` files. `game.lua_content_activations` retains the unchanged append-only publication order. Startup authenticates every historical file against its identity in enabled and disabled modes and holds one shared catalogue; runtime consumers read neither these files nor these tables. Publication makes the file durable before its namespace-locked transaction stores the identity and activation, then installs the catalogue before swapping the generation. Back up and restore the database and complete retained archive together. Existing payload schemas require the explicit authenticated [export/cutover](setup.md#retained-lua-content-pack-upgrade); startup never silently deletes nonempty legacy payloads or falls back to them.
 
 The existing `game.jobs` scheduler keeps the nearest finite SKIN expiry per character; grants, upgrades and removals reschedule it to the nearest finite expiry, and cancel it only when no finite licenses remain. No separate SKIN cache or notice log table is used. The schema can be applied on fresh or existing databases and repeatedly; rollback retains the stored data, but consumed license items are not automatically reissued.
 
 `game.wallet_accounts` gives each owner and wallet key a stable account ID; it holds no balance. `game.market_transactions` stores the buyer's and seller's account IDs (NULL for an NPC side) and the matched order. `game.wallet_journal` records market cash movements and charged direct skill purchases, with their amounts as `numeric(36,2)` and the balance after each as `numeric(37,2)`, in the same transaction as the money. A sale's gross row shows the balance before tax, which can exceed the wallet cap by at most one tax amount, hence the extra digit; character and corporation wallet balances stay `numeric(36,2)` and remain authoritative. Applying the schema fills in account IDs for earlier personal fills without inventing journal rows for them.
 
-`game.npc_bounty_pools` holds one character's open NPC bounty batch, keyed by `(character_id, system_id)` so each source system keeps its own absolute amount and kill count. Checkpoints overwrite values absolutely and arm the batch's `game.jobs` payout row in the same transaction; commits use the durable Default mode. There is no historical backfill. The payout writes one wallet journal row per source system (entry type `refBountyPrizes`, and `refCorporationTaxNpcBounties` for the corporation share), including zero-net rows. The schema applies on fresh or existing databases and repeatedly; a restart replays it as a no-op.
+`game.npc_bounty_pools` holds one character's open NPC bounty batch, keyed by `(character_id, system_id)` so each source system keeps its own absolute amount, total kill count, immutable legacy kill count and new-generation security gain. `legacy_kill_count` is the unpaid count at the one-time generation cutover and is never increased by a later kill. `security_gain_log` is the finite nonnegative log of accepted new gains; NULL means an exact full gain, not an unknown or legacy row. Checkpoints overwrite the complete values absolutely in one statement and arm the batch's `game.jobs` payout row in the same durable transaction. The payout prices the legacy count with its own process rate, combines that with the stored new gain, and writes one security update. There is no historical skill backfill. The payout also writes one wallet journal row per source system (entry type `refBountyPrizes`, and `refCorporationTaxNpcBounties` for the corporation share), including zero-net rows. The migration applies on fresh or existing databases and repeatedly; a repeated start does not reclassify kills accepted after the cutover. A count-only downgrade is not lossless while unpaid new gains remain.
 
 `game.market_orders` and `game.market_order_history` retain the issuer in `char_id`, nullable `corporation_id`, `wallet_key`, and nullable `source_location_id` and `source_flag_id`. Personal and NPC rows use NULL corporation, cash key and no source; corporate rows require an issuer and a valid division key, with both source fields for sells and neither for buys. Ownership checks enforce these shapes. Partial corporation/order and corporation/wallet/order indexes support active queries, and corporation/closed/order indexes support history. Accepted immediate buys receive unique order-sequence IDs and terminal history rows, including their actual remainder.
 
@@ -111,7 +144,7 @@ A sequence `last_value` or corporation row ID above 98999999 blocks the upgrade,
 Lifecycle:
 
 - **First start.** `scripts/db-init.sh` loads `db/<schema>/<table>.sql.gz` into an empty volume. Tables whose foreign keys aren't satisfied yet are retried until everything is loaded.
-- **Every server start.** The server applies `crates/server/sql/game_schema.sql`, loads the captured retail prices, and seeds the NPC market if it is empty. Schema replay never moves an ID sequence backwards. A start that applies the schema also records its hash and build commit in `game.schema_application_history` (see Schema history below). It then reads the static data it uses from `sde`, `sde_native` and `sde_compat` into memory once; after startup the server never queries those schemas, so static data changes take effect at the next start. Scheduled jobs are kept in `game.jobs`: jobs that fell due while the server was down run right after the start, and a job left half-done by a crash runs again once its lease expires, so every job must be safe to repeat.
+- **Every server start.** The server applies `crates/space-sim/sql/game_schema.sql`, loads the captured retail prices, and seeds the NPC market if it is empty. Schema replay never moves an ID sequence backwards. A start that applies the schema also records its hash and build commit in `game.schema_application_history` (see Schema history below). It then reads the static data it uses from `sde`, `sde_native` and `sde_compat` into memory once; after startup the server never queries those schemas, so static data changes take effect at the next start. Scheduled jobs are kept in `game.jobs`: jobs that fell due while the server was down run right after the start, and a job left half-done by a crash runs again once its lease expires, so every job must be safe to repeat.
 - **Reset.** Remove the database volume to start over (`docker compose down`, then `docker volume rm infinity_pgdata`). The next `docker compose up` imports the dumps again.
 - **Rebuild the static data.** Put the static data JSONL bundles (`eve-online-client-static-data-<build>-jsonl` and `eve-online-static-data-<build>-jsonl`) under `./sde/`, run `docker compose run --rm sde-import`, then restart the server.
 - **Refresh the dumps.** `scripts/db-dump.ps1` replaces the folders under `db/` with dumps of the running database.
@@ -134,6 +167,17 @@ corporation member searches (per-clause generated SQL) and regional best-ask
 reads (the generic plan misestimates their input rows). Verified connection
 recycling and the no-statement-retry policy are unchanged.
 
+## Business transactions
+
+New business operations use `db.transaction` for atomic rollback and its
+deadlock/serialization retry, with conditional SQL and uniqueness constraints
+guarding state changes. See the [database rules](../AGENT.md#database).
+`CommitResultLost` test-injection controls are limited to existing isolated
+fixtures and do not establish PostgreSQL wire-acknowledgment loss. The existing
+production terminal receipts, forensic proof and abort witnesses documented
+above are mechanism-specific historical exceptions, not templates for new
+business operations.
+
 ## Commit durability
 
 Ordinary transactions retain PostgreSQL's configured commit policy. The server can opt in individual loss-tolerant transactions by issuing `SET LOCAL synchronous_commit = off` immediately after BEGIN. It does not change global or session settings, and the setting ends with that transaction, including rollback.
@@ -148,10 +192,10 @@ Set `database.loss_tolerant_async_commit = false`, or `DATABASE_LOSS_TOLERANT_AS
 
 ## Integrity checks
 
-`crates/server/sql/integrity_checks.sql` is a standalone operator audit; the server never loads or runs it. Run it by hand against an initialized database:
+`crates/space-sim/sql/integrity_checks.sql` is a standalone operator audit; the server never loads or runs it. Run it by hand against an initialized database:
 
 ```sh
-PGOPTIONS='-c default_transaction_read_only=on -c statement_timeout=5000' psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f crates/server/sql/integrity_checks.sql
+PGOPTIONS='-c default_transaction_read_only=on -c statement_timeout=5000' psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -f crates/space-sim/sql/integrity_checks.sql
 ```
 
 Each of the ten independent SELECTs reports one invariant: item locations in the player band missing a real item or durable trade parent, item location cycles through real items, item owners absent from every player and static identity set, item quantities outside the singleton and plastic-wrap shapes, `module_charges`, `weapon_banks` and `insurance` rows whose ship item is gone, entity scheduler jobs whose closed-set name target no longer exists, live characters with a missing or foreign-owned selected ship, and live characters with no solar system.

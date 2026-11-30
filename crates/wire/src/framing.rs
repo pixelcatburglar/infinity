@@ -82,6 +82,20 @@ pub async fn read_frame<R: AsyncRead + Unpin>(r: &mut R) -> io::Result<Option<Fr
     Ok(Some(Frame { payload }))
 }
 
+/// Append one marshal frame directly to the reusable transport buffer.
+pub(crate) fn encode_frame(buf: &mut Vec<u8>, value: &marshal::Value) -> io::Result<()> {
+    let start = buf.len();
+    buf.resize(start + HEADER_BYTES, 0);
+    marshal::dumps_into(buf, value);
+    let len = buf.len() - start - HEADER_BYTES;
+    if len > SIZE_MASK as usize {
+        buf.truncate(start);
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "packet too large"));
+    }
+    buf[start..start + HEADER_BYTES].copy_from_slice(&(len as u32).to_le_bytes());
+    Ok(())
+}
+
 pub async fn write_frame<W: AsyncWrite + Unpin>(w: &mut W, payload: &[u8]) -> io::Result<()> {
     if payload.len() > SIZE_MASK as usize {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "packet too large"));

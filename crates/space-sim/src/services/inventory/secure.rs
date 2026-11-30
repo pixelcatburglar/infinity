@@ -1,0 +1,203 @@
+//! Secure cargo-container password policy for `invCacheContainer` and Scoop.
+//! Credentials and session grants live in `game.secure_containers` and
+//! `game.secure_container_access`. Every inventory ancestry uses this policy;
+//! audit-log containers and POS passage passwords are deliberately excluded.
+use {crate::{client::Client}, infinity_storage::{dao::items::{secure_containers as store, parent_locks::{LockRequest, LockStrength}}, Executor}}; use infinity_service::call::{Call, CallError, CallResult, db_err, user_error, notify_error}; use infinity_service::identity::Identity;
+use infinity_core::{consts::{GROUP_SECURE_CARGO_CONTAINER, FLAG_CARGO}, messages};
+use marshal::Value;
+use sha2::Sha256;
+use subtle::ConstantTimeEq;
+use super::{access::Container, reachability::{Endpoint, Reachability}};
+
+/// Client appConst SCCPasswordTypeGeneral / SCCPasswordTypeConfig.
+pub(crate) const GENERAL: i64 = 1;
+pub(crate) const CONFIGURATION: i64 = 2;
+/// Client menuFunctions.AskNewContainerPassword bounds, in Unicode characters.
+const MIN_LENGTH: usize = 3;
+const MAX_LENGTH: usize = 16;
+/// PBKDF2-HMAC-SHA256, OWASP password-storage recommendation.
+const ITERATIONS: u32 = 600_000;
+/// Version 1: PBKDF2-HMAC-SHA256/600000 with a 128-bit salt.
+const FORMAT: u8 = 1;
+const HASH: usize = 32;
+const SALT: usize = 16;
+
+pub(crate) fn secure_type(sde: &infinity_sde::Sde, type_id: i32) -> bool {
+    sde.types.get(type_id).and_then(|row| row.group_id) == Some(GROUP_SECURE_CARGO_CONTAINER)
+}
+
+/// Client dogma.const attributeAnchoringDelay and attributeAnchoringSecurityLevelMax.
+const ATTR_ANCHORING_DELAY: i32 = 556;
+const ATTR_ANCHORING_SECURITY_MAX: i32 = 1032;
+
+pub(crate) fn anchor_delay(sde: &infinity_sde::Sde, type_id: i32) -> Result<i64, CallError> {
+    if !secure_type(sde, type_id) { return Ok(0); }
+    let delay = sde.types.get(type_id).and_then(|ty| ty.attribute(ATTR_ANCHORING_DELAY))
+        .or_else(|| sde.dogma.attribute(ATTR_ANCHORING_DELAY).and_then(|attribute| attribute.default_value))
+        .filter(|value| value.is_finite() && *value > 0.0 && *value <= i64::MAX as f64).ok_or_else(refused)?;
+    Ok(delay.ceil() as i64)
+}
+
+pub(crate) fn anchoring_allowed(sde: &infinity_sde::Sde, type_id: i32, system: i64, policy_maximum: f64) -> bool {
+    let Some(security) = sde.map.system(system).and_then(|row| row.security) else { return false; };
+    let maximum = sde.types.get(type_id).and_then(|ty| ty.attribute(ATTR_ANCHORING_SECURITY_MAX))
+        .unwrap_or(policy_maximum);
+    security.is_finite() && maximum.is_finite() && security <= maximum
+}
+
+/// Packaged units cannot carry contents or previously configured protection.
+/// Only their first assembly/deployment establishes a known passwordless row.
+pub(crate) async fn prepare_deployment(ex: &(impl Executor + ?Sized), item: i64, owner: i64,
+    packaged: bool, character: i64, session: i64) -> Result<(), CallError> {
+    if packaged { store::initialize(ex, item).await.map_err(db_err) }
+    else { check(ex, item, owner, character, Some(session), GENERAL).await }
+}
+fn refused() -> CallError { notify_error(messages::ITEM_NOT_AT_ORIGINAL_LOCATION) }
+fn required(which: i64) -> CallError {
+    user_error(if which == CONFIGURATION { messages::MSG_SC_CONFIG_PASSWORD_REQUIRED } else { messages::MSG_SC_GENERAL_PASSWORD_REQUIRED }, vec![])
+}
+fn credential(row: &store::Protection, which: i64) -> Option<&[u8]> {
+    if which == GENERAL { row.general.as_deref() } else { row.configuration.as_deref() }
+}
+
+fn derive(password: &str, salt: &[u8]) -> [u8; HASH] {
+    let mut output = [0; HASH];
+    pbkdf2::pbkdf2_hmac::<Sha256>(password.as_bytes(), salt, ITERATIONS, &mut output);
+    output
+}
+async fn hash(password: String) -> Result<Vec<u8>, CallError> {
+    tokio::task::spawn_blocking(move || -> anyhow::Result<Vec<u8>> {
+        let mut salt = [0; SALT];
+        getrandom::fill(&mut salt).map_err(|error| anyhow::anyhow!("secure credential salt: {error}"))?;
+        let mut encoded = Vec::with_capacity(1 + SALT + HASH);
+        encoded.push(FORMAT);
+        encoded.extend_from_slice(&salt);
+        encoded.extend_from_slice(&derive(&password, &salt));
+        Ok(encoded)
+    }).await.map_err(|error| CallError::Internal(error.into()))?.map_err(CallError::Internal)
+}
+async fn verify(password: String, encoded: Vec<u8>) -> Result<bool, CallError> {
+    if !(MIN_LENGTH..=MAX_LENGTH).contains(&password.chars().count())
+        || encoded.len() != 1 + SALT + HASH || encoded[0] != FORMAT { return Ok(false); }
+    tokio::task::spawn_blocking(move || {
+        let actual = derive(&password, &encoded[1..1 + SALT]);
+        bool::from(actual.as_slice().ct_eq(&encoded[1 + SALT..]))
+    }).await.map_err(|error| CallError::Internal(error.into()))
+}
+
+/// Fresh credential revision and owner bind every admission; a missing record
+/// refuses even a caller who owns the box. The launch/setter owns initialization.
+pub(crate) async fn check(ex: &(impl Executor + ?Sized), item: i64, owner: i64, character: i64, session: Option<i64>, which: i64) -> Result<(), CallError> {
+    let row = store::get(ex, item).await.map_err(db_err)?.ok_or_else(|| required(which))?;
+    let Some(encoded) = credential(&row, which) else { return Ok(()); };
+    if encoded.len() != 1 + SALT + HASH || encoded[0] != FORMAT { return Err(required(which)); }
+    let session = session.ok_or_else(|| required(which))?;
+    if !store::admitted(ex, item, character, session, owner, which, row.revision).await.map_err(db_err)? { return Err(required(which)); }
+    Ok(())
+}
+
+/// Scoop's optional credential enters the same revision-bound authority, but
+/// its retry message is the one consumed by menusvc.RealScoop.
+pub(crate) async fn scoop(c: &Client, item: i64, password: Option<String>) -> Result<(), CallError> {
+    let result = async {
+        if let Some(password) = password { enter(c, item, GENERAL, password).await?; }
+        let owner = owner(&c.db, item).await?;
+        check(&c.db, item, owner, c.session.int("charid").unwrap_or(0), Some(c.session.sid), GENERAL).await
+    }.await;
+    result.map_err(|error| match error { CallError::User { .. } => user_error(messages::MSG_SHP_SCOOP_SECURE_CC, vec![]), other => other })
+}
+
+async fn enter(c: &Client, item: i64, which: i64, password: String) -> Result<(), CallError> {
+    let row = store::get(&c.db, item).await.map_err(db_err)?.ok_or_else(|| required(which))?;
+    let encoded = credential(&row, which).ok_or_else(|| required(which))?.to_vec();
+    if !verify(password, encoded).await? { return Err(required(which)); }
+    let character = c.session.int("charid").ok_or_else(refused)?;
+    let session = c.session.sid;
+    c.db.transaction(|tx, _: &mut crate::db::outbox::Outbox| {
+        let row = row.clone();
+        Box::pin(async move {
+            let actual = store::get(tx, item).await.map_err(db_err)?.ok_or_else(|| required(which))?;
+            if actual.revision != row.revision { return Err(required(which)); }
+            let owner = owner(tx, item).await?;
+            store::grant(tx, item, character, session, owner, which, row.revision).await.map_err(db_err)
+        })
+    }, |(), _| async { Ok(()) }).await
+}
+
+async fn owner(ex: &(impl Executor + ?Sized), item: i64) -> Result<i64, CallError> {
+    infinity_storage::dao::items::loading::load_items(ex, infinity_storage::dao::items::loading::ItemQuery::Id(item)).await.map_err(db_err)?
+        .into_iter().next().map(|row| row.owner_id).ok_or_else(refused)
+}
+
+pub(super) async fn rpc(c: &Client, call: &Call<'_>, container: &Container) -> CallResult {
+    let Container::Item(bound) = container else { return Err(refused()) };
+    let which = call.args.first().and_then(Value::as_int).filter(|kind| matches!(*kind, GENERAL | CONFIGURATION)).ok_or_else(refused)?;
+    let identity = Identity::from_session(&c.session);
+    let rows = infinity_storage::dao::items::deliveries::ancestry_many(&c.db, &[*bound]).await.map_err(db_err)?;
+    let mut candidates = Vec::new();
+    for row in &rows {
+        if secure_type(&c.sde, row.ancestor.type_id) && (which == GENERAL || row.ancestor.item_id == *bound) {
+            candidates.push(&row.ancestor);
+        }
+    }
+    let mut target = candidates.first().copied().ok_or_else(refused)?;
+    // The client retries the original nested inventory, not the protecting
+    // ancestor. Resolve the first unmet general gate on that same lineage.
+    if call.method == "EnterPassword" && which == GENERAL {
+        for candidate in candidates {
+            if check(&c.db, candidate.item_id, candidate.owner_id, identity.char_id, Some(c.session.sid), which).await.is_err() { target = candidate; break; }
+        }
+    }
+    let endpoint = Endpoint { location: *bound, flag: FLAG_CARGO };
+    let mut reach = Reachability::capture(&identity, &c.db, &c.world, identity.system_id, &[endpoint]).await?;
+    reach.password_endpoint();
+    reach.check(&c.db, &c.sde, endpoint).await?;
+    let item = target.item_id;
+    match call.method {
+        "EnterPassword" if call.args.len() == 2 => {
+            let password = call.args[1].as_text().ok_or_else(refused)?.into_owned();
+            enter(c, item, which, password).await?;
+            Ok(Value::None)
+        }
+        "HasExistingPasswordSet" | "SetPassword" => {
+            // An absent protection row is unknown, including for the owner.
+            // Only creation of a new packaged unit establishes initial state.
+            if target.owner_id != identity.char_id || item != *bound { return Err(refused()); }
+            if call.method == "HasExistingPasswordSet" && call.args.len() != 1 { return Err(refused()); }
+            let new_hash = if call.method == "SetPassword" {
+                if call.args.len() != 3 { return Err(refused()); }
+                let new = call.args[2].as_text().ok_or_else(refused)?.into_owned();
+                if !(MIN_LENGTH..=MAX_LENGTH).contains(&new.chars().count()) { return Err(refused()); }
+                Some(hash(new).await?)
+            } else { None };
+            let old = call.args.get(1).and_then(Value::as_text).map(|value| value.into_owned());
+            let before = store::get(&c.db, item).await.map_err(db_err)?.ok_or_else(|| required(which))?;
+            if call.method == "SetPassword" && which == GENERAL
+                && before.configuration.is_some() {
+                check(&c.db, item, target.owner_id, identity.char_id, Some(c.session.sid), CONFIGURATION).await?;
+            }
+            if let Some(encoded) = credential(&before, which) {
+                if new_hash.is_some() && !verify(old.ok_or_else(|| required(which))?, encoded.to_vec()).await? { return Err(required(which)); }
+            }
+            let session = c.session.sid;
+            let sde = c.sde.clone();
+            c.db.transaction(|tx, _: &mut crate::db::outbox::Outbox| {
+                let before = before.clone(); let new_hash = new_hash.clone(); let reach = reach.clone(); let sde = sde.clone();
+                Box::pin(async move {
+                    let requests = [LockRequest { item_id: item, strength: LockStrength::Update }];
+                    let locks = infinity_service::items::custody::lock_items(tx, &sde, &requests, &[]).await?;
+                    if locks.row(item).is_none_or(|row| row.owner_id != identity.char_id) { return Err(refused()); }
+                    reach.check(tx, &sde, endpoint).await?;
+                    let row = store::get(tx, item).await.map_err(db_err)?.ok_or_else(refused)?;
+                    if before.revision != row.revision { return Err(required(which)); }
+                    if let Some(encoded) = new_hash {
+                        if !store::set(tx, item, row.revision, which, &encoded).await.map_err(db_err)? { return Err(required(which)); }
+                        store::grant(tx, item, identity.char_id, session, identity.char_id, which, row.revision + 1).await.map_err(db_err)?;
+                        Ok(Value::None)
+                    } else { Ok(Value::Bool(credential(&row, which).is_some())) }
+                })
+            }, |value, _| async move { Ok(value) }).await
+        }
+        _ => Err(refused()),
+    }
+}

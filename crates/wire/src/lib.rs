@@ -6,3 +6,4 @@
 pub mod conn;
 pub mod framing;
 pub mod macho;
+pub mod protocol;

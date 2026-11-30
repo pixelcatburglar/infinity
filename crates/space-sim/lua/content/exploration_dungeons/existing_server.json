@@ -1,0 +1,44 @@
+{
+  "provenance": "existing_server_authoring",
+  "npc_classes": [["Frigate", "Frigate", "Frigate", "Destroyer"], ["Frigate", "Frigate", "Destroyer", "Cruiser", "Cruiser"], ["Destroyer", "Cruiser", "Cruiser", "BattleCruiser", "BattleCruiser"], ["Cruiser", "BattleCruiser", "BattleCruiser", "Battleship", "Battleship"], ["BattleCruiser", "Battleship", "Battleship", "Battleship", "Battleship", "Cruiser"]],
+  "npc_prefixes": {"500010": "Asteroid Guristas", "500011": "Asteroid Angel Cartel", "500012": "Asteroid Blood Raiders", "500019": "Asteroid Sansha's Nation", "500020": "Asteroid Serpentis"},
+  "npc_default_prefix": "Asteroid Rogue Drone",
+  "npc_default_corporation": 1000127,
+  "sleeper_tiers": [["Deadspace Sleeper Emergent Sentinel", "Deadspace Sleeper Emergent Defender", "Deadspace Sleeper Emergent Patroller"], ["Deadspace Sleeper Awakened Sentinel", "Deadspace Sleeper Awakened Defender", "Deadspace Sleeper Awakened Patroller"], ["Deadspace Sleeper Sleepless Sentinel", "Deadspace Sleeper Sleepless Defender", "Deadspace Sleeper Sleepless Patroller"]],
+  "container_prefixes": {"500010": "Guristas", "500011": "Angel", "500012": "Blood", "500019": "Sansha", "500020": "Serpentis"},
+  "container_default_prefix": "Sleeper",
+  "container_group": 1207,
+  "container_copies": [3, 6],
+  "container_distance": [2000.0, 20000.0],
+  "container_vertical": 0.3,
+  "container_radius": 300.0,
+  "container_skills": {"data": 21718, "relic": 13278},
+  "loot_values": [1500000.0, 4000000.0, 10000000.0, 20000000.0],
+  "loot_stacks": [2, 4],
+  "loot_factor": [0.5, 1.5],
+  "loot_quantity_limit": 500,
+  "loot_groups": {"data": [333, 728, 729, 730, 731, 733, 734, 735, 979, 1304], "sleeper_data": [880, 732, 333], "relic": [754], "sleeper_relic": [966, 964]},
+  "resource_placement": {"ore": {"distance": [3000.0, 43000.0], "radius_base": [0.0, 0.0], "radius_scale": 150.0}, "ice": {"distance": [3000.0, 43000.0], "radius_base": [6000.0, 6000.0], "radius_scale": 30.0}, "gas": {"distance": [3000.0, 63000.0], "radius_base": [12000.0, 22000.0], "radius_scale": 0.0}},
+  "resource_vertical": 0.3,
+  "resource_radius_limits": [800.0, 25000.0],
+  "minimum_unit_volume": 0.01,
+  "resource_selections": {
+    "ore": [
+      {"security": [-2.0, 2.0], "classes": [1, 2, 3, 4, 5, 6], "groups": ["Gneiss", "Dark Ochre", "Spodumain", "Crokite", "Bistot", "Arkonor", "Hemorphite", "Hedbergite"]},
+      {"security": [-2.0, 0.0], "classes": [7, 8, 9], "groups": ["Gneiss", "Dark Ochre", "Spodumain", "Crokite", "Bistot", "Arkonor", "Hemorphite", "Hedbergite"]},
+      {"security": [0.0, 0.45], "classes": [7, 8, 9], "groups": ["Kernite", "Omber", "Jaspet", "Hemorphite", "Hedbergite", "Plagioclase"]},
+      {"security": [0.45, 0.7], "classes": [7, 8, 9], "groups": ["Veldspar", "Scordite", "Pyroxeres", "Plagioclase", "Omber", "Kernite"]},
+      {"security": [0.7, 2.0], "classes": [7, 8, 9], "groups": ["Veldspar", "Scordite", "Pyroxeres"]}
+    ],
+    "ice": [
+      {"security": [-2.0, 0.0], "classes": [], "types": ["Krystallos", "Glare Crust", "Dark Glitter", "Gelidus"]},
+      {"security": [0.0, 0.45], "classes": [], "types": ["Glare Crust", "Dark Glitter", "Gelidus", "Blue Ice", "Clear Icicle"]},
+      {"security": [0.45, 2.0], "classes": [], "types": ["Clear Icicle", "Glacial Mass", "Blue Ice", "White Glaze"]}
+    ],
+    "gas": [
+      {"security": [-2.0, 2.0], "classes": [1, 2, 3, 4, 5, 6], "types": ["Fullerite-C50", "Fullerite-C60", "Fullerite-C70", "Fullerite-C72", "Fullerite-C84", "Fullerite-C28", "Fullerite-C32", "Fullerite-C320", "Fullerite-C540"]},
+      {"security": [-2.0, 0.45], "classes": [7, 8, 9], "types": ["Amber Cytoserocin", "Golden Cytoserocin", "Viridian Cytoserocin", "Celadon Cytoserocin", "Lime Cytoserocin", "Vermillion Cytoserocin", "Azure Cytoserocin"]},
+      {"security": [0.45, 2.0], "classes": [7, 8, 9], "types": ["Amber Mykoserocin", "Golden Mykoserocin", "Viridian Mykoserocin", "Celadon Mykoserocin", "Lime Mykoserocin"]}
+    ]
+  }
+}

@@ -26,7 +26,13 @@ pub fn gm_announcement(text: &str) -> String { format!("系统通告：{text}") 
 pub fn gm_announce_queued(targets: i64) -> String { format!("已向 {targets} 个在线角色发起通告。") }
 
 /// Teleport command help.
-pub const GM_HELP_TELEPORT: &str = "/tr [me] <itemID|characterID|solarSystemID|stationID|celestialID> — 传送";
+pub const GM_HELP_TELEPORT: &str = "/tr [me|角色ID|实体ID] <目的地ID或名称|me|bm=书签ID|pos=x,y,z|x y z|offset=x,y,z> [offset=x,y,z] [noblock]：传送角色或当前星系动态实体，坐标单位为米";
+/// Home-station transport help and usage.
+pub const GM_HELP_DOCK: &str = "/dock — 将自己传送到医疗克隆母站";
+/// Named solar-system transport help and usage.
+pub const GM_HELP_SOLAR: &str = "/solar <星系名称或ID> — 将自己传送到星系";
+/// Online-character destination help and usage.
+pub const GM_HELP_TELE: &str = "/tele <角色名称或ID> — 将自己传送到在线角色所在地";
 /// Wormhole command help.
 pub const GM_HELP_WORMHOLE: &str = "/wh [status|ensure|random|clear] — 虫洞操作；无参数时前往虫洞";
 /// Scan-all command help.
@@ -51,6 +57,12 @@ pub const GM_OVERLAY_REFRESHED: &str = "已重发当前星系扫描覆盖层状�
 pub const GM_HELP_CREATE: &str = "/create <typeID|name> [qty] — 创建到机库（停靠时）或货舱；数量支持不区分大小写的 k/m/b/t 后缀，小数结果须为整数";
 /// Create-item command help.
 pub const GM_HELP_CREATE_ITEM: &str = "/createitem <typeID|name> [qty] — 同 /create；数量支持不区分大小写的 k/m/b/t 后缀，小数结果须为整数";
+/// Cargo-only quantity launch, independent of ordinary Jettison cooldown.
+pub const GM_HELP_JETCAN: &str = "/jetcan <类型ID|类型名> [数量] — 从本人当前飞船货舱抛出到新货柜；默认1，2小时到期，无玩家创建冷却";
+pub const GM_JETCAN_USAGE: &str = "用法：/jetcan <类型ID|类型名> [数量]；数量必须是正的64位整数，默认为1。";
+pub fn gm_jettisoned(quantity: i64, name: &str, can: i64) -> String {
+    format!("已将 {quantity} × {name} 抛出到新货柜 {can}，2小时后到期。")
+}
 /// Set ISK command help.
 pub const GM_HELP_SET_ISK: &str = "/setisk <amount> — set your wallet";
 /// Add ISK command help.
@@ -70,7 +82,7 @@ pub fn clone_grade_changed(user: i64, grade: &str) -> String {
     format!("已将账号 {user} 的克隆等级设置为 {grade}。")
 }
 /// Teleport command usage error.
-pub const GM_TELEPORT_USAGE: &str = "用法：/tr [me] <itemID|characterID|solarSystemID|stationID|celestialID>";
+pub const GM_TELEPORT_USAGE: &str = "用法：/tr [me|角色ID|实体ID] <目的地ID或名称|me|bm=书签ID|pos=x,y,z|x y z|offset=x,y,z> [offset=x,y,z] [noblock]；坐标必须是有限米数";
 /// Create command usage error.
 pub const GM_CREATE_USAGE: &str = "用法：/create <typeID|name> [qty]；数量支持不区分大小写的 k/m/b/t 后缀，小数结果须为整数";
 /// Invalid quantity for item creation.
@@ -97,8 +109,6 @@ pub const GM_HEAL_MODULES_ONLY: &str = "已提交全部已装配模块的损伤�
 pub const GM_ROLE_REQUIRED: &str = "you are not a GM";
 /// Unknown item type.
 pub fn gm_unknown_type(arg: &str) -> String { format!("no such type: {arg}") }
-/// Invalid destination ID.
-pub fn gm_invalid_id(dest: &str) -> String { format!("not an ID: {dest}") }
 /// Teleport result.
 pub fn gm_teleported(id: i64) -> String { format!("teleported to {id}") }
 /// Unknown solar system.
@@ -117,6 +127,30 @@ pub const GM_TRANSPORT_NO_SHIP: &str = "没有可移动的当前飞船。";
 pub const GM_TRANSPORT_CONFLICT: &str = "角色或飞船状态已变化，传送取消。";
 /// An open direct trade must be closed before relocating.
 pub const GM_TRANSPORT_TRADE_OPEN: &str = "存在未结束的交易，请先结束交易后再传送。";
+/// The character has no saved medical-clone home station.
+pub const GM_TRANSPORT_NO_HOME: &str = "尚未设置医疗克隆母站。";
+/// A system name matches several systems.
+pub const GM_TRANSPORT_AMBIGUOUS_SYSTEM: &str = "星系名称不唯一，请使用完整名称或ID。";
+/// No system matches the supplied ID or name.
+pub const GM_TRANSPORT_SYSTEM_NOT_FOUND: &str = "未找到该星系。";
+/// `/tele` never falls back to an offline character's saved coordinates.
+pub const GM_TRANSPORT_TARGET_OFFLINE: &str = "未找到在线目标角色。";
+/// A forwarded target has no idle owner accepting movement.
+pub const GM_TRANSPORT_TARGET_UNAVAILABLE: &str = "目标连接不可用或正在忙碌，传送取消。";
+/// Runtime entities cannot be docked or moved between systems.
+pub const GM_TRANSPORT_ENTITY_REFUSED: &str = "目标不是当前星系可移动的动态实体，或目的地不在同一星系空间内。";
+/// Successful self transport, including unnamed point destinations.
+pub const GM_TRANSPORT_COMPLETED: &str = "已传送至目的地。";
+/// Offsets require a genuine sampled or resolved space anchor.
+pub const GM_TRANSPORT_NO_ANCHOR: &str = "站内目的地没有空间锚点，不能应用偏移。";
+/// Unsupported structures must never resolve to adjacent space.
+pub const GM_TRANSPORT_STRUCTURE_UNSUPPORTED: &str = "尚不支持传送至玩家建筑。";
+/// Agent locations cannot be invented from a default zero vector.
+pub const GM_TRANSPORT_AGENT_NO_LOCATION: &str = "该代理人没有可用的权威站点或空间位置。";
+/// A destination name must identify exactly one object.
+pub const GM_TRANSPORT_AMBIGUOUS_DESTINATION: &str = "目的地名称不唯一，请使用完整名称或ID。";
+/// No world, character or agent name matches.
+pub const GM_TRANSPORT_DESTINATION_NOT_FOUND: &str = "未找到该目的地。";
 /// Created item result.
 pub fn gm_created_item(qty: i64, name: &str, type_id: i32) -> String { format!("created {qty} x {name} ({type_id})") }
 /// Updated ISK balance, with a client projection when clamped.
@@ -488,7 +522,9 @@ fn safety_name(level: i64) -> &'static str {
 }
 /// `/cwatch` status reply; `deadlines` holds the six timer deadlines in
 /// weapons, PvP, NPC, criminal, suspect and disapproval order, `None` for off.
-pub fn gm_cwatch_status(character: i64, deadlines: [Option<i64>; 6], safety: i64) -> String {
+/// `loot_pending` reports the obligation's real state (sealed or executing);
+/// it never clears it.
+pub fn gm_cwatch_status(character: i64, deadlines: [Option<i64>; 6], safety: i64, loot_pending: Option<(String, bool)>) -> String {
     const NAMES: [&str; 6] = ["武器", "PvP", "NPC", "罪犯", "嫌犯", "不认可"];
     let mut text = format!("角色 {character} 的 Crimewatch 状态：");
     for (name, deadline) in NAMES.iter().zip(deadlines) {
@@ -502,13 +538,16 @@ pub fn gm_cwatch_status(character: i64, deadlines: [Option<i64>; 6], safety: i64
         }
     }
     text.push_str(&format!("\n安全设置：{}（{safety}）", safety_name(safety)));
+    if let Some((source, sealed)) = &loot_pending {
+        text.push_str(&format!("\n取货结算：{}（{source}）", if *sealed { "待证明" } else { "进行中" }));
+    }
     text
 }
-/// `/cwatch safety` result: the server pushes nothing and enforces nothing
-/// extra, so the client refreshes its display at the next login, ship swap or
-/// system change.
+/// `/cwatch safety` result: the server stores the preference and enforces
+/// it on newly admitted actions. The client still refreshes its own display
+/// at the next login, ship swap or system change.
 pub fn gm_cwatch_safety_saved(level: i64) -> String {
-    format!("安全设置已保存为 {}；服务器不主动推送，也不新增任何安全执法，客户端将在下次登录、换船或切换星系时刷新显示。", safety_name(level))
+    format!("安全设置已保存为 {}；服务器不主动推送，客户端将在下次登录、换船或切换星系时刷新显示。新的行动按已确认的安全设置执行。", safety_name(level))
 }
 /// `/cwatch clear` result: timers off, a still-pending CONCORD response
 /// cancelled; safety, security status, engagements and kill rights are kept.
@@ -734,7 +773,7 @@ pub fn gm_system_preload(total: i64, originally_loaded: i64, newly_loaded: i64, 
     let state = if failed == 0 && unprocessed == 0 { "星系预加载批次已完成" } else { "星系预加载批次未全部成功" };
     format!("{state}：目标 {total}，开批时已加载 {originally_loaded}，本批期间变为已加载 {newly_loaded}，失败 {failed}，未处理 {unprocessed}。“本批期间变为已加载”包括其他并发请求先加载完成的星系。")
 }
-// Planned shutdown administration (crates/server/src/shutdown.rs).
+// Planned shutdown administration (crates/space-sim/src/shutdown.rs).
 /// Shutdown command help and usage.
 pub const GM_HELP_SHUTDOWN: &str = "/shutdown <分钟>|cancel|status — 安排、取消或查询计划停服";
 pub const GM_SHUTDOWN_USAGE: &str = "用法：/shutdown <分钟>|cancel|status";
