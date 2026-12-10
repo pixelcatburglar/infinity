@@ -5,6 +5,7 @@ mod finder;
 mod watchlist;
 mod reconnect;
 mod reconnect_protocol;
+mod setup;
 
 #[test]
 fn initialization_requires_creator_and_is_single_use() {

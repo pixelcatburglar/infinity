@@ -28,8 +28,10 @@ pub async fn assemble_sources(ex: &(impl Executor + ?Sized), sources: &BTreeMap<
     Ok(true)
 }
 pub async fn insert_assembled(ex: &(impl Executor + ?Sized), item: &Item, owner: i64, name: &Option<String>) -> Result<i64, Error> {
-    Ok(ItemId::from_row(&ex.query_one("INSERT INTO game.items (type_id, owner_id, location_id, flag_id, quantity, singleton, name)
-                             VALUES ($1, $2, $3, $4, 1, true, $5) RETURNING item_id", &[&item.type_id, &owner, &item.location_id, &item.flag_id, name]).await?).item_id)
+    let new = ItemId::from_row(&ex.query_one("INSERT INTO game.items (type_id, owner_id, location_id, flag_id, quantity, singleton, name)
+                             VALUES ($1, $2, $3, $4, 1, true, $5) RETURNING item_id", &[&item.type_id, &owner, &item.location_id, &item.flag_id, name]).await?).item_id;
+    super::soul_bound::copy_binding(ex, item.item_id, new).await?;
+    Ok(new)
 }
 /// Read direct children before the caller classifies and locks the complete set.
 pub async fn children(ex: &(impl Executor + ?Sized), parent: i64) -> Result<Vec<i64>, Error> {

@@ -1,4 +1,4 @@
-//! Account clone-grade authority. Subscription commerce and full Alpha restrictions are not implemented.
+//! Account clone-grade authority and Alpha training/fitting transitions; no subscription commerce.
 //! Client query semantics follow `omega/client/clone_grade_svc.py`; authority,
 //! audit and durable deadlines use `game.account_clone_grades`,
 //! `game.account_clone_grade_audit` and `game.jobs`.
@@ -11,6 +11,7 @@ use infinity_service::call::{Call, CallResult};
 
 pub(crate) mod management;
 pub mod deadlines;
+mod training;
 
 pub(crate) async fn dispatch(c: &mut Client, call: &Call<'_>) -> Option<CallResult> {
     match call.service {

@@ -2,7 +2,7 @@ use super::*;
 use crate::space::{WarpState, MODE_GOTO, MODE_STOP};
 
 fn locator(category: &str, position: infinity_core::vector::V3, direction: infinity_core::vector::V3) -> DirectionalLocator {
-    DirectionalLocator { category: category.into(), position, direction }
+    DirectionalLocator { name: None, category: category.into(), position, direction }
 }
 
 fn ball(max_vel: f32) -> Ball {

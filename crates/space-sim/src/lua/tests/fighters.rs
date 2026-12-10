@@ -30,7 +30,7 @@ async fn dispatched_snapshot_returns_own_empty_hull_tuple() {
         client.login.user_id = character.account;
         assert_eq!(client.session.int("charid"), Some(character.character));
         let empty = Value::Dict(vec![]);
-        let call = Call { service: "fighterMgr", method: "GetFightersForShip", args: &[], kwargs: &empty, bound: false, bind_params: None };
+        let call = Call { request: None, service: "fighterMgr", method: "GetFightersForShip", args: &[], kwargs: &empty, bound: false, bind_params: None };
         let snapshot = dispatch_host(&mut client, &call, &host).await.expect("fighter snapshot is claimed").unwrap();
         let Value::Tuple(parts) = snapshot else { panic!("fighter snapshot must be a tuple") };
         assert_eq!(parts.len(), 3);

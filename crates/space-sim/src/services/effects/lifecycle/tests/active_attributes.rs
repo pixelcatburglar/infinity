@@ -1,6 +1,7 @@
 //! Permanent regression: a real fitted-module active transition publishes the
 //! changed effective attributes to the pilot on `OnModuleAttributeChanges`.
 use super::*;
+use crate::services::effects::tests::active_flow::{macs, ordered};
 use crate::client::Client;
 use crate::services::{combat::{self, targeting_charges::loaded}, effects::tests::fixture, slash, tests::fixture::{cleanup_ship, create_ship, ShipItemSpec, ShipLocation}}; use infinity_service::call::Call; use infinity_service::identity::Identity;
 use infinity_storage::dao::items::{combat as item_combat, dogma as item_dogma};
@@ -14,18 +15,6 @@ const FX_TC: i32 = 4559; const FX_HARDENER: i32 = 5230; const MAX_GROUP: i32 = 7
 const RESONANCES: [i32; 4] = [ATTR_SHIELD_EM_DAMAGE_RESONANCE, ATTR_SHIELD_THERMAL_DAMAGE_RESONANCE, ATTR_SHIELD_KINETIC_DAMAGE_RESONANCE, ATTR_SHIELD_EXPLOSIVE_DAMAGE_RESONANCE];
 const TURRET_ATTRS: [i32; 3] = [ATTR_MAX_RANGE, ATTR_FALLOFF, ATTR_TRACKING_SPEED];
 
-/// `(item, attribute, old, new)` rows this event window published to `owner`.
-fn macs(ev: &[(String, Vec<Value>)], owner: i64) -> Vec<(i64, i64, f64, f64)> {
-    ev.iter().filter(|(n, _)| n == "OnModuleAttributeChanges").flat_map(|(_, a)| a.first().and_then(Value::items).unwrap_or(&[]).iter()
-        .filter_map(move |r| { let f = r.items()?;
-            if f.first() != Some(&Value::str("OnModuleAttributeChange")) || f.get(1) != Some(&Value::Int(owner)) { return None; }
-            Some((f.get(2)?.as_int()?, f.get(3)?.as_int()?, f.get(6)?.as_float()?, f.get(5)?.as_float()?)) })).collect()
-}
-/// The (item, effect, start) `OnGodmaShipEffect` precedes the first MAC event.
-fn ordered(ev: &[(String, Vec<Value>)], item: i64, effect: i64, start: i64) -> bool {
-    let g = ev.iter().position(|(n, a)| n == "OnGodmaShipEffect" && a.first() == Some(&Value::Int(item)) && a.get(1).and_then(Value::as_int) == Some(effect) && a.get(3).and_then(Value::as_int) == Some(start));
-    g.zip(ev.iter().position(|(n, _)| n == "OnModuleAttributeChanges")).is_some_and(|(g, m)| g < m)
-}
 /// A published turret type's turret effect name.
 fn turret_fx(sde: &infinity_sde::Sde, t: i32) -> String {
     let id = sde.types.get(t).expect("turret type").effects().iter().map(|e| e.effect_id)
@@ -77,6 +66,10 @@ async fn active_transitions_publish_effective_attribute_rows() {
     fixture::admit(&db, &client.world, system, fixture::ball(target, HULL, f.character, None, target_x)).await;
     let world = client.world.clone();
     let result = crate::tests::catch_scenario(async {
+        crate::services::crimewatch::control::set_safety(&db, &world, f.character,
+            crate::services::crimewatch::control::SafetyLevel::Full).await.expect("confirm safety before firing");
+        crate::services::tests::fixture::bind_cold(&world, system, HULL,
+            &[(f.character, f.ship), (f.character, target)]).await;
         let drain = |rx: &mut tokio::sync::mpsc::UnboundedReceiver<(String, Vec<Value>)>| std::iter::from_fn(|| rx.try_recv().ok()).collect::<Vec<_>>();
         let act = |m: i64, n: &str, t: Value| vec![Value::Int(m), Value::str(n), t, Value::Int(100)];
         let dec = |m: i64, n: &str| vec![Value::Int(m), Value::str(n)];
@@ -89,13 +82,13 @@ async fn active_transitions_publish_effective_attribute_rows() {
                     || crate::space::dist(pos, other.position_at(s.now_ms())) > f64::from(b.radius) + f64::from(other.radius))
             })
         }).await.expect("fixture geometry"), "fixture positions must match DB and not overlap");
-        fixture::dogma_call(&mut client, "AddTarget", &[Value::Int(target)]).await.ok().expect("target request");
+        fixture::dogma_call(&mut client, "AddTarget", &[Value::Int(target)]).await.expect("target request");
         tokio::time::timeout(std::time::Duration::from_secs(60), async { while !combat::targeting_charges::targets_of(f.character).contains(&target) { assert!(world.after(system, 200).await); } }).await.expect("target lock");
-        fixture::module_online(&client, f.ship, hardener, false).await.ok().expect("offline hardener");
-        fixture::module_online(&client, f.ship, hardener, true).await.ok().expect("online hardener");
+        fixture::module_online(&client, f.ship, hardener, false).await.expect("offline hardener");
+        fixture::module_online(&client, f.ship, hardener, true).await.expect("online hardener");
         assert!(world.after(system, 300).await);
         let _ = drain(&mut rx);
-        fixture::dogma_call(&mut client, "Activate", &act(module_id, &fx_name(FX_TC), Value::None)).await.ok().expect("activate TC");
+        fixture::dogma_call(&mut client, "Activate", &act(module_id, &fx_name(FX_TC), Value::None)).await.expect("activate TC");
         assert!(world.after(system, 300).await);
         let on = drain(&mut rx); let on_rows = rows(&on);
         let baseline = |g: i64, a: i32| on_rows.iter().find(|r| r.0 == g && r.1 == i64::from(a)).expect("missing TC start row").2;
@@ -103,10 +96,10 @@ async fn active_transitions_publish_effective_attribute_rows() {
             let hits: Vec<_> = on_rows.iter().filter(|r| r.0 == *g && r.1 == i64::from(a)).collect();
             assert!(hits.len() == 1 && hits[0].3 > hits[0].2, "TC start row for gun {g} attr {a}: {hits:?}"); } }
         assert!(ordered(&on, module_id, i64::from(FX_TC), 1), "start GSF must precede the delta");
-        fixture::dogma_call(&mut client, "Activate", &act(module_id, &fx_name(FX_TC), Value::None)).await.ok().expect("repeat activate");
+        fixture::dogma_call(&mut client, "Activate", &act(module_id, &fx_name(FX_TC), Value::None)).await.expect("repeat activate");
         assert!(world.after(system, 200).await);
         assert!(rows(&drain(&mut rx)).is_empty(), "same-state activate republished rows");
-        fixture::dogma_call(&mut client, "Activate", &act(guns[0], &turret_fx(&sde, GUN), Value::Int(target))).await.ok().expect("activate bank");
+        fixture::dogma_call(&mut client, "Activate", &act(guns[0], &turret_fx(&sde, GUN), Value::Int(target))).await.expect("activate bank");
         let mut cycling: Vec<(String, Vec<Value>)> = Vec::new();
         // Each member still consumes one charge per volley; those quantity rows
         // bound the round inside which one grouped volley publishes one report.
@@ -127,7 +120,7 @@ async fn active_transitions_publish_effective_attribute_rows() {
             || !a.first().is_some_and(|p| p.get("target") == Some(&Value::Int(target)))
             || a[0].get("isBanked") == Some(&Value::Bool(true))), "banked volley reported unbanked");
         assert!(!rows(&cycling).iter().any(|r| guns.contains(&r.0) && TURRET_ATTRS.contains(&(r.1 as i32))), "repeat cycles republished attributes");
-        fixture::dogma_call(&mut client, "Deactivate", &dec(module_id, &fx_name(FX_TC))).await.ok().expect("deactivate TC");
+        fixture::dogma_call(&mut client, "Deactivate", &dec(module_id, &fx_name(FX_TC))).await.expect("deactivate TC");
         retired(module_id).await.expect("TC retired");
         let off = drain(&mut rx); let off_rows = rows(&off);
         for g in &guns { for a in TURRET_ATTRS {
@@ -136,9 +129,9 @@ async fn active_transitions_publish_effective_attribute_rows() {
         assert!(ordered(&off, module_id, i64::from(FX_TC), 0), "stop GSF must precede the delta");
         assert_eq!(fixture::fitted_attr(&mut client, guns[0], ATTR_TRACKING_SPEED).await, baseline(guns[0], ATTR_TRACKING_SPEED), "stopped ShipGetInfo baseline");
         // The 29001 script zeroes range and falloff: only tracking changes.
-        combat::targeting_charges::load_ammo_core(&mut client, f.ship, vec![module_id], vec![script], Some(f.ship)).await.ok().expect("load script");
-        tokio::time::timeout(std::time::Duration::from_secs(60), async { while loaded(&db, f.ship, FLAG_MED_SLOT_FIRST).await.ok().flatten() != Some((SCRIPT, 1)) { assert!(world.after(system, 200).await); } }).await.expect("script loaded");
-        fixture::dogma_call(&mut client, "Activate", &act(module_id, &fx_name(FX_TC), Value::None)).await.ok().expect("activate scripted TC");
+        combat::targeting_charges::load_ammo_core(&mut client, f.ship, vec![module_id], vec![script], Some(f.ship)).await.expect("load script");
+        tokio::time::timeout(std::time::Duration::from_secs(60), async { while loaded(&db, f.ship, FLAG_MED_SLOT_FIRST).await.ok().flatten() != Some((SCRIPT, 1, None)) || state().reloading.contains_key(&module_id) { assert!(world.after(system, 200).await); } }).await.expect("script loaded");
+        fixture::dogma_call(&mut client, "Activate", &act(module_id, &fx_name(FX_TC), Value::None)).await.expect("activate scripted TC");
         assert!(world.after(system, 300).await);
         let sc_rows = rows(&drain(&mut rx));
         for g in &guns {
@@ -147,19 +140,19 @@ async fn active_transitions_publish_effective_attribute_rows() {
             for a in [ATTR_MAX_RANGE, ATTR_FALLOFF] { assert!(!sc_rows.iter().any(|r| r.0 == *g && r.1 == i64::from(a)), "scripted TC still moved {a}"); } }
         assert_eq!(fixture::fitted_attr(&mut client, guns[0], ATTR_TRACKING_SPEED).await, sc_rows.iter().find(|r| r.0 == guns[0] && r.1 == i64::from(ATTR_TRACKING_SPEED)).unwrap().3, "ShipGetInfo prime disagrees");
         // The 5230 hardener moves the ship's four shield resonances.
-        fixture::dogma_call(&mut client, "Activate", &act(hardener, &fx_name(FX_HARDENER), Value::None)).await.ok().expect("activate hardener");
+        fixture::dogma_call(&mut client, "Activate", &act(hardener, &fx_name(FX_HARDENER), Value::None)).await.expect("activate hardener");
         assert!(world.after(system, 300).await);
         let hd_rows = rows(&drain(&mut rx));
         for a in RESONANCES { let hits: Vec<_> = hd_rows.iter().filter(|r| r.0 == f.ship && r.1 == i64::from(a)).collect();
             assert_eq!(hits.len(), 1); assert!(hits[0].3 < hits[0].2, "hardener did not lower resonance {a}"); }
         // The live scanResolution override is the positive channel control.
         for line in [format!("/dogma ship {ATTR_SCAN_RESOLUTION} 4000"), format!("/dogma ship {ATTR_CPU_OUTPUT} 1000001000")] {
-            let c = Call { service: "slash", method: "SlashCmd", args: &[Value::str(&line)], kwargs: &Value::Dict(vec![]), bound: false, bind_params: None };
+            let c = Call { request: None, service: "slash", method: "SlashCmd", args: &[Value::str(&line)], kwargs: &Value::Dict(vec![]), bound: false, bind_params: None };
             slash::dispatch(&mut client, &c).await.unwrap().unwrap(); }
         assert!(world.after(system, 200).await);
         assert_eq!(rows(&drain(&mut rx)).iter().filter(|r| r.0 == f.ship && r.1 == i64::from(ATTR_SCAN_RESOLUTION)).count(), 1, "scanResolution positive control");
         // Real dock and undock resurrect no activation; a fresh one publishes again.
-        for (m, n) in [(module_id, fx_name(FX_TC)), (hardener, fx_name(FX_HARDENER)), (guns[0], turret_fx(&sde, GUN))] { fixture::dogma_call(&mut client, "Deactivate", &dec(m, &n)).await.ok().expect("deactivate"); }
+        for (m, n) in [(module_id, fx_name(FX_TC)), (hardener, fx_name(FX_HARDENER)), (guns[0], turret_fx(&sde, GUN))] { fixture::dogma_call(&mut client, "Deactivate", &dec(m, &n)).await.expect("deactivate"); }
         tokio::time::timeout(std::time::Duration::from_secs(60), async { while !state().active.is_empty() { assert!(world.after(system, 200).await); } }).await.expect("retirements");
         let end_rows = rows(&drain(&mut rx));
         for a in RESONANCES { let hits: Vec<_> = end_rows.iter().filter(|r| r.0 == f.ship && r.1 == i64::from(a)).collect();
@@ -174,15 +167,16 @@ async fn active_transitions_publish_effective_attribute_rows() {
         let change = crate::services::ship::dock(&in_space, &db, &world, Some(system), station, None::<&mut Client>).await.expect("dock");
         client.change_session(change.updates);
         let undocked = crate::services::ship::ship::undock(&docked, &db, &world, &client.sde, None, None).await.expect("undock");
-        client.change_session(undocked.change.updates); drop(undocked.economy);
+        client.change_session(undocked.change.updates); drop(undocked.ship_guard); drop(undocked.economy);
         let _ = drain(&mut rx);
         assert_eq!(fixture::fitted_attr(&mut client, guns[0], ATTR_TRACKING_SPEED).await, baseline(guns[0], ATTR_TRACKING_SPEED), "undock resurrected the bonus");
-        fixture::dogma_call(&mut client, "Activate", &act(module_id, &fx_name(FX_TC), Value::None)).await.ok().expect("reactivate TC");
+        fixture::dogma_call(&mut client, "Activate", &act(module_id, &fx_name(FX_TC), Value::None)).await.expect("reactivate TC");
         assert!(world.after(system, 300).await);
         let re_rows = rows(&drain(&mut rx));
         let hits: Vec<_> = re_rows.iter().filter(|r| r.0 == guns[0] && r.1 == i64::from(ATTR_TRACKING_SPEED)).collect();
         assert_eq!(hits.len(), 1); assert!(hits[0].3 > hits[0].2, "post-undock activation did not publish");
     }).await;
+    crate::services::crimewatch::control::clear(&db, &world, f.character).await.unwrap();
     combat::reset(&client);
     { let mut st = state(); for m in guns.iter().chain([module_id, hardener].iter()) { if let Some(a) = st.active.remove(m) { a.stop.store(true, Ordering::Relaxed); } st.activation_generation.remove(m); st.reloading.remove(m); } }
     world.remove_ball(system, f.ship).await; world.remove_ball(system, target).await;

@@ -28,7 +28,7 @@ fn emit(seq: &mut usize, id: &str, symbol: &str, payload: &Value, ctx: &Context,
 }
 async fn rpc(c: &mut crate::client::Client, seq: &mut usize, id: &str, service: &str, method: &str, args: &[Value], bind: Option<&Value>, ctx: &Context) -> Value {
     let kwargs = Value::None;
-    let call = Call { service, method, args, kwargs: &kwargs, bound: bind.is_some(), bind_params: bind };
+    let call = Call { request: None, service, method, args, kwargs: &kwargs, bound: bind.is_some(), bind_params: bind };
     let value = match services::dispatch(c, &call).await {
         Ok(value) => value,
         Err(CallError::User { msg, dict }) => panic!("unexpected user refusal {msg}: {dict:?}"),
@@ -92,7 +92,7 @@ async fn corporation_assets_client_capture() {
     let job: i64 = db.query_one("INSERT INTO game.industry_jobs (installer_id,owner_id,activity_id,blueprint_id,blueprint_type_id,blueprint_copy,facility_id,solar_system_id,runs,cost,time_seconds,start_date,end_date,status) VALUES ($1,$2,1,$3,$4,false,$5,$6,1,0,1,0,1,$7) RETURNING job_id", &[&actor.character, &corp, &original, &bp_type, &station, &system, &infinity_core::consts::INDUSTRY_JOB_STATUS_INSTALLED]).await.unwrap().get("job_id");
     let ctx = Context { office, items: Some((stack, original, copy, nested, job, bp_type, can_type)), ..initial };
     let denied = [Value::Int(corp + 1)]; let kwargs = Value::None;
-    let call = Call { service: "officeManager", method: "GetPriceQuote", args: &denied, kwargs: &kwargs, bound: true, bind_params: Some(&station_bind) };
+    let call = Call { request: None, service: "officeManager", method: "GetPriceQuote", args: &denied, kwargs: &kwargs, bound: true, bind_params: Some(&station_bind) };
     if let Err(CallError::User { msg, dict }) = services::dispatch(&mut client, &call).await { emit(&mut seq, "office-quote-refusal", "officeManager::GetPriceQuote::error", &infinity_service::values::user_error(&msg, dict), &ctx, None, None); } else { panic!("expected quote refusal"); }
     rpc(&mut client, &mut seq, "assets-office-locations", "corpmgr", "GetAssetInventory", &[Value::Int(corp), Value::str("offices")], None, &ctx).await;
     let detail = rpc(&mut client, &mut seq, "assets-office-detail", "corpmgr", "GetAssetInventoryForLocation", &[Value::Int(corp), Value::Int(station), Value::str("offices")], None, &ctx).await; let Value::Reduce { data, .. } = detail else { panic!("expected asset rowset") }; assert_eq!(data.items().unwrap()[1].items().unwrap()[1].items().unwrap().len(), 4);

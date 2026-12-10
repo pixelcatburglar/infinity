@@ -6,7 +6,7 @@ use infinity_storage::dao::sovereignty::capture::CaptureRow;
 fn row() -> CaptureRow {
     CaptureRow {
         target_item_id: 1, system_id: 1, ownership_epoch: 1,
-        controlling_team: None, scoring_team: None, defender_team: 0,
+        controlling_team: None, scoring_team: None, defender_team: infinity_core::consts::OWNER_UNOWNED,
         score: 0.0, rate: 0.0, blocked: false, score_sim_time: 0,
         checkpoint_wall_time: 0, revision: 0, capture_time_seconds: 10.0,
         defensive_regen_rate: 0.0, checkpoint_interval_ms: 1,

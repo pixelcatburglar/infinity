@@ -12,11 +12,17 @@ use infinity_sde::Sde;
 use infinity_config::lua::LuaConfig;
 use super::{content::{self, adaption::Definitions, CanonicalPackage, CanonicalPackages, Package, PinnedPolicy}, registry::Registry, reload::{HostUnavailable, MissingRetainedPackage}};
 
-/// One stored package: the shared row, the VM-free adaptation build and the
-/// enabled VM layer's pin, each built at most once.
+/// One authenticated package row, VM-free mechanical projections and the enabled
+/// VM pin. Publication replaces mechanical handles with the pin's canonical Arcs.
 struct Entry {
     row: Arc<content::pack::PackageData>,
     adaption: Option<Arc<Definitions>>,
+    sov_resources: Option<Arc<content::sov_infrastructure::Definitions>>,
+    skyhooks: Option<Arc<content::skyhooks::Policy>>,
+    sov_upgrades: Option<Arc<content::sov_upgrades::Definitions>>,
+    mercenary_dens: Option<Arc<content::mercenary_dens::Policy>>,
+    mercenary_activities: Option<Arc<content::mercenary_activities::Policy>>,
+    abyssal: Option<Arc<content::abyssal::model::CompiledAbyssContent>>,
     policy: Option<PinnedPolicy>,
 }
 
@@ -53,8 +59,18 @@ impl Catalogue {
             } else {
                 None
             };
+            let sov_resources = if row.namespace == content::sov_infrastructure::NAMESPACE { Some(Arc::new(content::sov_infrastructure::decode_retained(&row, config)?)) } else { None };
+            let skyhooks = if row.namespace == content::skyhooks::NAMESPACE { Some(Arc::new(content::skyhooks::decode_retained(&row, config)?)) } else { None };
+            if row.namespace == content::workforce::NAMESPACE { content::workforce::decode_retained(&row, config)?; }
+            let sov_upgrades = if row.namespace == content::sov_upgrades::NAMESPACE { Some(Arc::new(content::sov_upgrades::decode_retained(&row, config)?)) } else { None };
+            let mercenary_dens = if row.namespace == content::mercenary_dens::NAMESPACE { Some(Arc::new(content::mercenary_dens::decode_retained(&row, config)?)) } else { None };
+            let mercenary_activities = if row.namespace == content::mercenary_activities::NAMESPACE { Some(Arc::new(content::mercenary_activities::decode_retained(&row, config)?)) } else { None };
+            let abyssal = if row.namespace == content::abyssal::NAMESPACE {
+                content::verify_row(&row, config.data_file_limit_bytes)?;
+                Some(Arc::new(serde_json::from_slice(&row.data).with_context(|| format!("retained Abyss package {identity}"))?))
+            } else { None };
             namespaces.entry(row.namespace.clone()).or_default()
-                .packages.insert(row.version.clone(), Entry { row: Arc::new(row), adaption, policy: None });
+                .packages.insert(row.version.clone(), Entry { row: Arc::new(row), adaption, sov_resources, skyhooks, sov_upgrades, mercenary_dens, mercenary_activities, abyssal, policy: None });
         }
         let mut groups: HashMap<String, Vec<ActivationRow>> = HashMap::new();
         for row in activations {
@@ -95,6 +111,48 @@ impl Catalogue {
             .ok_or_else(|| missing(namespace, version))?;
         entry.adaption.clone()
             .ok_or_else(|| db_err(anyhow::anyhow!("retained package {namespace}/{version} is not adaptation content")))
+    }
+
+    /// Exact retained identity, or the final durable activation when disabled.
+    /// No VM execution, disk fallback or selection from a skyhook row is involved.
+    pub(crate) fn sov_resources(&self, version: Option<&str>) -> Result<Arc<content::sov_infrastructure::Definitions>, CallError> {
+        let namespaces = self.lock();
+        let group = namespaces.get(content::sov_infrastructure::NAMESPACE).ok_or_else(|| CallError::Internal(HostUnavailable.into()))?;
+        let version = version.or_else(|| group.history.last().map(|row| row.version.as_str())).ok_or_else(|| CallError::Internal(HostUnavailable.into()))?;
+        group.packages.get(version).and_then(|entry| entry.sov_resources.clone()).ok_or_else(|| missing(content::sov_infrastructure::NAMESPACE, version))
+    }
+    pub(crate) fn skyhooks(&self, version: Option<&str>) -> Result<Arc<content::skyhooks::Policy>, CallError> {
+        let namespaces = self.lock();
+        let group = namespaces.get(content::skyhooks::NAMESPACE).ok_or_else(|| CallError::Internal(HostUnavailable.into()))?;
+        let version = version.or_else(|| group.history.last().map(|row| row.version.as_str())).ok_or_else(|| CallError::Internal(HostUnavailable.into()))?;
+        group.packages.get(version).and_then(|entry| entry.skyhooks.clone()).ok_or_else(|| missing(content::skyhooks::NAMESPACE, version))
+    }
+    pub(crate) fn sov_upgrades(&self, version: Option<&str>) -> Result<Arc<content::sov_upgrades::Definitions>, CallError> {
+        let namespaces = self.lock();
+        let group = namespaces.get(content::sov_upgrades::NAMESPACE).ok_or_else(|| CallError::Internal(HostUnavailable.into()))?;
+        let version = version.or_else(|| group.history.last().map(|row| row.version.as_str())).ok_or_else(|| CallError::Internal(HostUnavailable.into()))?;
+        group.packages.get(version).and_then(|entry| entry.sov_upgrades.clone()).ok_or_else(|| missing(content::sov_upgrades::NAMESPACE, version))
+    }
+    pub(crate) fn mercenary_dens(&self, version: Option<&str>) -> Result<Arc<content::mercenary_dens::Policy>, CallError> {
+        let namespaces = self.lock();
+        let group = namespaces.get(content::mercenary_dens::NAMESPACE).ok_or_else(|| CallError::Internal(HostUnavailable.into()))?;
+        let version = version.or_else(|| group.history.last().map(|row| row.version.as_str())).ok_or_else(|| CallError::Internal(HostUnavailable.into()))?;
+        group.packages.get(version).and_then(|entry| entry.mercenary_dens.clone()).ok_or_else(|| missing(content::mercenary_dens::NAMESPACE, version))
+    }
+    pub(crate) fn mercenary_activities(&self, version: Option<&str>) -> Result<Arc<content::mercenary_activities::Policy>, CallError> {
+        let namespaces = self.lock();
+        let group = namespaces.get(content::mercenary_activities::NAMESPACE).ok_or_else(|| CallError::Internal(HostUnavailable.into()))?;
+        let version = version.or_else(|| group.history.last().map(|row| row.version.as_str())).ok_or_else(|| CallError::Internal(HostUnavailable.into()))?;
+        group.packages.get(version).and_then(|entry| entry.mercenary_activities.clone()).ok_or_else(|| missing(content::mercenary_activities::NAMESPACE, version))
+    }
+    pub(crate) fn abyssal(&self, version: &str, digest: &str) -> Result<Arc<content::abyssal::model::CompiledAbyssContent>, CallError> {
+        let namespaces = self.lock();
+        let group = namespaces.get(content::abyssal::NAMESPACE).ok_or_else(|| CallError::Internal(HostUnavailable.into()))?;
+        let entry = group.packages.get(version).ok_or_else(|| missing(content::abyssal::NAMESPACE, version))?;
+        if infinity_core::hash::sha256_hex(&entry.row.fingerprint) != digest {
+            return Err(missing(content::abyssal::NAMESPACE, version));
+        }
+        entry.abyssal.clone().ok_or_else(|| missing(content::abyssal::NAMESPACE, version))
     }
 
     /// The VM-layer pin of a retained package; unavailable until the enabled
@@ -157,17 +215,30 @@ impl Catalogue {
             Arc::make_mut(&mut entry.history).push(row);
         }
         for package in current {
+            let pin = PinnedPolicy::pin_retained(registry.clone(), package.clone());
             namespaces.entry(package.namespace().to_owned()).or_default()
                 .packages.insert(package.version().to_owned(), Entry {
                     row: package.row.clone(),
                     adaption: package.adaption().cloned(),
-                    policy: Some(PinnedPolicy::pin_retained(registry.clone(), package)),
+                    sov_resources: pin.sov_infrastructure().cloned(),
+                    skyhooks: pin.skyhooks().cloned(),
+                    sov_upgrades: pin.sov_upgrades().cloned(),
+                    mercenary_dens: pin.mercenary_dens().cloned(),
+                    mercenary_activities: pin.mercenary_activities().cloned(),
+                    abyssal: pin.abyssal().cloned(),
+                    policy: Some(pin),
                 });
         }
         for policy in prepared {
             let entry = namespaces.get_mut(policy.namespace())
                 .and_then(|group| group.packages.get_mut(policy.version()))
                 .ok_or_else(|| anyhow::anyhow!("retained authored policy {}/{} not found", policy.namespace(), policy.version()))?;
+            entry.sov_resources = policy.sov_infrastructure().cloned();
+            entry.skyhooks = policy.skyhooks().cloned();
+            entry.sov_upgrades = policy.sov_upgrades().cloned();
+            entry.mercenary_dens = policy.mercenary_dens().cloned();
+            entry.mercenary_activities = policy.mercenary_activities().cloned();
+            entry.abyssal = policy.abyssal().cloned();
             entry.policy = Some(policy);
         }
         for namespace in namespaces.values_mut() {

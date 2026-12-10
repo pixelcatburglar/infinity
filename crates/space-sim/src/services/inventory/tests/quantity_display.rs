@@ -7,7 +7,7 @@ use super::*;
 /// registered for it.
 async fn bound_params(client: &mut Client, method: &str, args: &[Value]) -> Value {
     let kwargs = Value::Dict(vec![]);
-    let bound = crate::services::dispatch(client, &Call { service: "invbroker", method, args, kwargs: &kwargs, bound: false, bind_params: None }).await.unwrap();
+    let bound = crate::services::dispatch(client, &Call { request: None, service: "invbroker", method, args, kwargs: &kwargs, bound: false, bind_params: None }).await.unwrap();
     let Value::Callback(callback) = bound else { panic!("expected bound moniker") };
     let oid = marshal::loads(callback.as_bytes().unwrap()).unwrap().items().unwrap()[0].as_text().unwrap().into_owned();
     client.bound.get(&oid).expect("registered bind").1.clone()
@@ -38,7 +38,7 @@ async fn inventory_rpc_projects_display_cap_without_changing_stored_quantities()
         let kwargs = Value::Dict(vec![]);
         let ship_params = bound_params(&mut client, "GetInventoryFromId", &[Value::Int(ship)]).await;
         let list_args = [Value::Int(i64::from(FLAG_CARGO))];
-        let list = crate::services::dispatch(&mut client, &Call { service: INVENTORY, method: "List", args: &list_args, kwargs: &kwargs, bound: true, bind_params: Some(&ship_params) }).await.unwrap();
+        let list = crate::services::dispatch(&mut client, &Call { request: None, service: INVENTORY, method: "List", args: &list_args, kwargs: &kwargs, bound: true, bind_params: Some(&ship_params) }).await.unwrap();
         let rows = marshal::loads(&marshal::dumps(&list)).unwrap().items().unwrap().to_vec();
         assert_eq!(rows.len(), 1);
         let descriptor = infinity_service::values::item_descriptor();
@@ -48,7 +48,7 @@ async fn inventory_rpc_projects_display_cap_without_changing_stored_quantities()
         let hangar_params = bound_params(&mut client, "GetInventory", &[Value::Int(CONTAINER_HANGAR)]).await;
         let add_args = [Value::Int(stack), Value::Int(ship)];
         let add_kwargs = Value::dict([("flag", Value::Int(i64::from(FLAG_HANGAR))), ("qty", Value::Int(CAP))]);
-        let moved = crate::services::dispatch(&mut client, &Call { service: INVENTORY, method: "Add", args: &add_args, kwargs: &add_kwargs, bound: true, bind_params: Some(&hangar_params) }).await.unwrap().as_int().unwrap();
+        let moved = crate::services::dispatch(&mut client, &Call { request: None, service: INVENTORY, method: "Add", args: &add_args, kwargs: &add_kwargs, bound: true, bind_params: Some(&hangar_params) }).await.unwrap().as_int().unwrap();
         assert_ne!(moved, stack);
         let source = load_items(&db, &client.sde, ItemQuery::Id(stack)).await.unwrap().pop().unwrap();
         let created = load_items(&db, &client.sde, ItemQuery::Id(moved)).await.unwrap().pop().unwrap();

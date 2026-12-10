@@ -5,7 +5,7 @@
 //! Sent, Corporation and Alliance, then the character's own labels (game.mail_labels) at the
 //! higher bits. The client keeps headers and bodies cached and syncs by message ID; bodies
 //! travel zlib-compressed. The operator configures the maximum mail title length.
-//! Mail reaches corporation members and persistent mailing-list members.
+//! Mail reaches current corporation/alliance members and persistent mailing-list members.
 //!
 //! Notifications (game.notifications) are what other systems post for a character
 //! (`notify`): a type, a sender and YAML data the client's formatter for that type reads.

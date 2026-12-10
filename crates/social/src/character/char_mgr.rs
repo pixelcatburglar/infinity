@@ -1,8 +1,34 @@
-//! Character public information, assets, private notes and personal contacts for `charMgr`.
-//! Mirrors `addressbookService.py`; uses character, item, contact and block DAOs and SDE.
-//! Live service-life damage reads remain with the host inventory bridge.
-//! Contact labels and other unmodelled answers are not managed here.
+//! Character public and private information, combat history, assets, notes and contacts for `charMgr`.
+//! Mirrors `addressbookService.py`, `ccSvc.py`, `bioPanel.py`, `notepad.py` and `infosvc.py`.
+//! Uses character descriptions, owner notes, organizations, killmails, items and contacts.
+//! Live service-life damage reads remain with the host; personal labels use shared definitions.
 use super::*;
+use infinity_core::messages::character_profile as messages;
+use infinity_service::call::notify_error;
+use infinity_storage::dao::characters::biography;
+
+/// bioPanel.py MAXBIOLENGTH; EditPlainTextCore defaults countWithTags=True,
+/// so serialized formatting tags count too, in Python 2 Unicode (UTF-16) units.
+const MAX_BIO_LENGTH: usize = 2500;
+
+async fn description<C: TransactionContext<R::Outbox>, R: CharacterRuntime>(c: &Context<'_, C, R>, args: &[Value]) -> CallResult {
+    if args.len() != 1 { return Err(notify_error(messages::INVALID_PROFILE_INPUT)); }
+    let id = args[0].as_int().filter(|id| *id > 0)
+        .ok_or_else(|| notify_error(messages::INVALID_PROFILE_INPUT))?;
+    Ok(biography::get(c.db, id).await.map_err(db_err)?.map(Value::unicode).unwrap_or(Value::None))
+}
+
+async fn set_description<C: TransactionContext<R::Outbox>, R: CharacterRuntime>(c: &Context<'_, C, R>, args: &[Value]) -> CallResult {
+    if args.len() != 1 { return Err(notify_error(messages::INVALID_PROFILE_INPUT)); }
+    let description = args[0].as_text().ok_or_else(|| notify_error(messages::INVALID_PROFILE_INPUT))?;
+    if description.encode_utf16().count() > MAX_BIO_LENGTH { return Err(notify_error(messages::BIO_TOO_LONG)); }
+    let owner = char_id(c);
+    let user = c.user_id;
+    if owner <= 0 || user <= 0 || !biography::set(c.db, owner, user, &description).await.map_err(db_err)? {
+        return Err(notify_error(messages::CHARACTER_NOT_OWNED));
+    }
+    Ok(Value::None)
+}
 
 async fn public_info<C: TransactionContext<R::Outbox>, R: CharacterRuntime>(c: &Context<'_, C, R>, id: i64) -> Result<Value, CallError> {
     let r = infinity_storage::dao::characters::social::public_info(c.db, id, FILETIME_SECOND, FILETIME_UNIX_EPOCH).await.map_err(db_err)?;
@@ -21,7 +47,7 @@ async fn public_info<C: TransactionContext<R::Outbox>, R: CharacterRuntime>(c: &
         ("gender", Value::Int(r.gender_id as i64)),
         ("createDateTime", Value::Int(r.created)),
         ("startDateTime", Value::Int(r.created)),
-        ("description", Value::unicode("")),
+        ("description", Value::unicode(r.description)),
         ("title", Value::unicode("")),
         ("militiaFactionID", Value::None),
     ]))
@@ -57,7 +83,19 @@ async fn home_station_row<C: TransactionContext<R::Outbox>, R: CharacterRuntime>
 pub(super) async fn dispatch<C: TransactionContext<R::Outbox>, R: CharacterRuntime>(c: &Context<'_, C, R>, call: &Call<'_>) -> Option<CallResult> {
     let me = char_id(c);
     Some(match (call.service, call.method) {
-        ("charMgr", "GetContactList") => contacts::list(c, call.args).await,
+        ("charMgr", "GetCharacterDescription") => description(c, call.args).await,
+        ("charMgr", "SetCharacterDescription") => set_description(c, call.args).await,
+        ("charMgr", "GetOwnerNoteLabels") => owner_notes::labels(c, call.args).await,
+        ("charMgr", "AddOwnerNote") => owner_notes::add(c, call.args).await,
+        ("charMgr", "EditOwnerNote") => owner_notes::edit(c, call.args).await,
+        ("charMgr", "GetOwnerNote") => owner_notes::get(c, call.args).await,
+        ("charMgr", "RemoveOwnerNote") => owner_notes::remove(c, call.args).await,
+        ("charMgr", "GetCharacterCreationDate") => profile::creation_date(c, call.args).await,
+        ("charMgr", "GetPrivateInfo") => profile::private_info(c, call.args).await,
+        ("charMgr", "GetOrganizationInfoForCharacters") => profile::organizations(c, call.args).await,
+        ("charMgr", "GetRecentShipKillsAndLosses") => profile::recent_kills_and_losses(c, call.args).await,
+        ("charMgr", "GetContactList") => contact_labels::list(c, call.args).await,
+        ("charMgr", "GetLabels" | "CreateLabel" | "EditLabel" | "DeleteLabel" | "AssignLabels" | "RemoveLabels") => contact_labels::execute(c, call).await,
         ("charMgr", "AddContact") => contacts::add_edit(c, call.args, false).await,
         ("charMgr", "EditContact") => contacts::add_edit(c, call.args, true).await,
         ("charMgr", "EditContactsRelationshipID") => contacts::batch(c, call.args, contacts::Batch::Relationship).await,

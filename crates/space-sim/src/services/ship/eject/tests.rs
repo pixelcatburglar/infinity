@@ -35,7 +35,7 @@ async fn call(f: &mut Fixture, method: &str, args: &[Value]) -> CallResult {
     let kwargs = Value::None;
     let params = Value::tuple([Value::Int(f.system), Value::Int(GROUP_SOLAR_SYSTEM)]);
     // Keep the full service router's future out of the scenario's poll frame.
-    Box::pin(crate::services::dispatch(&mut f.client, &Call {
+    Box::pin(crate::services::dispatch(&mut f.client, &Call { request: None,
         service: "ship", method, args, kwargs: &kwargs, bound: true, bind_params: Some(&params),
     })).await
 }

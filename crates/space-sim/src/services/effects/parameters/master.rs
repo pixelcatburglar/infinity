@@ -94,8 +94,8 @@ pub(super) fn master_packet(fit: &Fit, cycle: &Cycle, duration_ms: f64, probes: 
             let pin = panic.cloned().or_else(|| cycle.inputs.panic.clone()).ok_or_else(|| CallError::Internal(anyhow::anyhow!("industrial invulnerability captured without admitted pin")))?;
             MasterPacket::Panic(super::super::active_cycle::panic_packet(&fit.dogma, master, pin))
         }
-        EffectKind::Modifiers | EffectKind::MicroJumpDrive | EffectKind::MicroJumpField
-            if super::super::active_cycle::tracked(cycle.effect.id) =>
+        EffectKind::Modifiers | EffectKind::MicroJumpDrive | EffectKind::MicroJumpField | EffectKind::Missile
+            if super::super::active_cycle::tracked(fit.dogma.sde(), cycle.modules[0].type_id, cycle.effect.id) =>
         {
             // The energizer is the only burn consumer reaching this arm; every
             // other tracked effect shares the delay-only capture.

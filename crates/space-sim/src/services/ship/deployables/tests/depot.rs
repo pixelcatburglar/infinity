@@ -273,14 +273,14 @@ async fn active_depot_reinforces_once_and_cold_exit_reanchors() {
             }
         };
         let first = expiry(&world).await;
-        let opened = crate::services::dispatch(&mut client, &infinity_service::call::Call {
+        let opened = crate::services::dispatch(&mut client, &infinity_service::call::Call { request: None,
             service: crate::services::inventory::INVENTORY, method: "List", args: &[], kwargs: &kwargs,
             bound: true, bind_params: Some(&bound),
         }).await.unwrap();
         assert!(opened.items().is_some(), "the owner opens the live depot");
         let renewed = expiry(&world).await;
         assert!(renewed > first, "a proven open renews the expiry");
-        crate::services::dispatch(&mut client, &infinity_service::call::Call {
+        crate::services::dispatch(&mut client, &infinity_service::call::Call { request: None,
             service: crate::services::inventory::INVENTORY, method: "GetCapacity", args: &[], kwargs: &kwargs,
             bound: true, bind_params: Some(&bound),
         }).await.unwrap();
@@ -291,21 +291,21 @@ async fn active_depot_reinforces_once_and_cold_exit_reanchors() {
         let cargo_id: i64 = db.query_one("INSERT INTO game.items (type_id, owner_id, location_id, flag_id, quantity, singleton) VALUES ($1,$2,$3,$4,4,false) RETURNING item_id",
             &[&cargo_type, &owner, &ship, &FLAG_CARGO]).await.unwrap().get("item_id");
         let flag_cargo = Value::dict([("flag", Value::Int(i64::from(FLAG_CARGO)))]);
-        let moved = crate::services::dispatch(&mut client, &infinity_service::call::Call {
+        let moved = crate::services::dispatch(&mut client, &infinity_service::call::Call { request: None,
             service: crate::services::inventory::INVENTORY, method: "Add",
             args: &[Value::Int(cargo_id), Value::Int(ship)], kwargs: &flag_cargo,
             bound: true, bind_params: Some(&bound),
         }).await.unwrap();
         let moved_id = moved.as_int().expect("a committed add lands in the depot bay");
         assert!(expiry(&world).await > renewed, "a committed mutation renews the expiry");
-        let contents = crate::services::dispatch(&mut client, &infinity_service::call::Call {
+        let contents = crate::services::dispatch(&mut client, &infinity_service::call::Call { request: None,
             service: "invbroker", method: "GetContainerContents",
             args: &[Value::Int(item), Value::Int(system)], kwargs: &kwargs,
             bound: true, bind_params: Some(&Value::tuple([Value::Int(system), Value::Int(i64::from(infinity_core::consts::GROUP_SOLAR_SYSTEM))])),
         }).await.unwrap();
         assert!(contents.items().is_some_and(|rows| !rows.is_empty()), "broker contents sees the committed add");
         let ship_bound = Value::tuple([Value::Int(ship)]);
-        let back = crate::services::dispatch(&mut client, &infinity_service::call::Call {
+        let back = crate::services::dispatch(&mut client, &infinity_service::call::Call { request: None,
             service: crate::services::inventory::INVENTORY, method: "Add",
             args: &[Value::Int(moved_id), Value::Int(item)], kwargs: &flag_cargo,
             bound: true, bind_params: Some(&ship_bound),
@@ -340,7 +340,7 @@ async fn active_depot_reinforces_once_and_cold_exit_reanchors() {
         let module_id: i64 = db.query_one("INSERT INTO game.items (type_id, owner_id, location_id, flag_id, quantity, singleton) VALUES ($1,$2,$3,$4,1,true) RETURNING item_id",
             &[&module_type, &owner, &ship, &FLAG_CARGO]).await.unwrap().get("item_id");
         let before_refit = expiry(&world).await;
-        let refit = crate::services::dispatch(&mut client, &infinity_service::call::Call {
+        let refit = crate::services::dispatch(&mut client, &infinity_service::call::Call { request: None,
             service: crate::services::inventory::INVENTORY, method: "Add",
             args: &[Value::Int(module_id), Value::Int(ship)], kwargs: &Value::dict([("flag", Value::Int(0))]),
             bound: true, bind_params: Some(&ship_bound),
@@ -364,13 +364,13 @@ async fn active_depot_reinforces_once_and_cold_exit_reanchors() {
         assert_eq!(still, ready_at, "the original deadline is never extended");
         // Reinforced rules on the same chain: open and take still work while
         // adds and refits refuse.
-        let reopened = crate::services::dispatch(&mut client, &infinity_service::call::Call {
+        let reopened = crate::services::dispatch(&mut client, &infinity_service::call::Call { request: None,
             service: crate::services::inventory::INVENTORY, method: "List", args: &[], kwargs: &kwargs,
             bound: true, bind_params: Some(&bound),
         }).await;
         assert!(reopened.is_ok(), "a reinforced depot still opens for its owner");
         let baseline = world.with(system, move |s| s.deployable(item).map(|row| (row.current.revision, row.current.expires_at))).await.unwrap().unwrap();
-        let refused_add = crate::services::dispatch(&mut client, &infinity_service::call::Call {
+        let refused_add = crate::services::dispatch(&mut client, &infinity_service::call::Call { request: None,
             service: crate::services::inventory::INVENTORY, method: "Add",
             args: &[Value::Int(moved_id), Value::Int(ship)], kwargs: &flag_cargo,
             bound: true, bind_params: Some(&bound),
@@ -378,7 +378,7 @@ async fn active_depot_reinforces_once_and_cold_exit_reanchors() {
         assert!(refused_add.is_err(), "a reinforced depot refuses adds");
         let module_two: i64 = db.query_one("INSERT INTO game.items (type_id, owner_id, location_id, flag_id, quantity, singleton) VALUES ($1,$2,$3,$4,1,true) RETURNING item_id",
             &[&module_type, &owner, &ship, &FLAG_CARGO]).await.unwrap().get("item_id");
-        let refused_refit = crate::services::dispatch(&mut client, &infinity_service::call::Call {
+        let refused_refit = crate::services::dispatch(&mut client, &infinity_service::call::Call { request: None,
             service: crate::services::inventory::INVENTORY, method: "Add",
             args: &[Value::Int(module_two), Value::Int(ship)], kwargs: &Value::dict([("flag", Value::Int(0))]),
             bound: true, bind_params: Some(&ship_bound),
@@ -504,7 +504,7 @@ async fn special_hold_scoop(attribute: i32, flag: i32, method: &'static str, rej
                 assert_eq!(child_before, (item, 0, owner, false, 5));
                 depot_cargo = Some((child, child_before));
                 let cargo = cargo_snapshot(&db, ship).await;
-                let call = infinity_service::call::Call { service: "ship", method: "ScoopToMobileDepotHold", args: &args, kwargs: &kwargs, bound: true, bind_params: Some(&params) };
+                let call = infinity_service::call::Call { request: None, service: "ship", method: "ScoopToMobileDepotHold", args: &args, kwargs: &kwargs, bound: true, bind_params: Some(&params) };
                 let error = super::ship::dispatch(&mut client, &call).await.unwrap().expect_err("missing depot hold must refuse");
                 assert!(matches!(&error, infinity_service::call::CallError::User { .. }), "expected user refusal, got {error:?}");
                 assert_eq!(super::row(&db, child).await, child_before);
@@ -517,7 +517,7 @@ async fn special_hold_scoop(attribute: i32, flag: i32, method: &'static str, rej
                 let after_cargo = cargo_snapshot(&db, ship).await;
                 assert_eq!(after_cargo, cargo);
             }
-            let call = infinity_service::call::Call { service: "ship", method, args: &args, kwargs: &kwargs, bound: true, bind_params: Some(&params) };
+            let call = infinity_service::call::Call { request: None, service: "ship", method, args: &args, kwargs: &kwargs, bound: true, bind_params: Some(&params) };
             super::ship::dispatch(&mut client, &call).await.unwrap().unwrap();
             assert_eq!(super::row(&db, item).await, (ship, flag, original.2, original.3, original.4));
             assert_eq!(original.2, owner);

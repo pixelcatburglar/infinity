@@ -8,6 +8,11 @@ use crate::services::{effects::{self, EffectKind, JammingType, registry::{self, 
 use infinity_dogma::Key;
 use crate::space::{World, drone::{DroneAction, DroneEffects, DroneOrder, DronePhase, DroneSnapshot, DroneSpec, DroneView}};
 
+/// SDE entityCruiseSpeed, the drone's on-station speed.
+const ATTR_ENTITY_CRUISE_SPEED: i32 = 508;
+/// SDE entityChaseMaxDistance, the fast-propulsion entry distance.
+const ATTR_ENTITY_CHASE_MAX_DISTANCE: i32 = 665;
+
 fn supported(kind: EffectKind) -> bool {
     matches!(kind, EffectKind::Turret | EffectKind::Missile | EffectKind::Mining | EffectKind::Salvage | EffectKind::RemoteRepair { .. }
         | EffectKind::Neutralizer | EffectKind::Ecm
@@ -46,6 +51,8 @@ pub(crate) fn spec(fit: &infinity_dogma::Evaluator, key: Key, type_id: i32) -> R
         max_target_range: fit.value(key, ATTR_MAX_TARGET_RANGE),
         optimal_range,
         orbit_range: fit.value(key, ATTR_ENTITY_FLY_RANGE),
+        cruise_speed: fit.value(key, ATTR_ENTITY_CRUISE_SPEED),
+        chase_distance: fit.value(key, ATTR_ENTITY_CHASE_MAX_DISTANCE),
         duration_ms,
         effect_id: effect.filter(|_| duration_ms.is_finite() && duration_ms >= 1.0).map(|effect| effect.id as i32),
     })

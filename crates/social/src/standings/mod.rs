@@ -12,6 +12,8 @@ pub mod loyalty;
 pub mod gm;
 pub mod standing_mgr;
 pub mod lp_svc;
+pub mod policy;
+mod corporation;
 
 /// Client standings convention: absolute standing limit.
 pub const STANDING_LIMIT: f64 = 10.0;

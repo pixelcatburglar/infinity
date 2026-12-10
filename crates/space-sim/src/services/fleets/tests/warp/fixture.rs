@@ -30,7 +30,7 @@ pub(super) async fn train(db: &Db, character: i64, formation: i32, coordination:
     infinity_storage::dao::skills::training::set_level(db, character, COORDINATION_SKILL, coordination, 0).await.unwrap();
 }
 pub(super) async fn dispatch(c: &mut Client, service: &str, method: &str, args: &[Value], kwargs: &Value, bind: Option<&Value>) -> CallResult {
-    crate::services::dispatch(c, &Call { service, method, args, kwargs, bound: bind.is_some(), bind_params: bind }).await
+    crate::services::dispatch(c, &Call { request: None, service, method, args, kwargs, bound: bind.is_some(), bind_params: bind }).await
 }
 pub(super) fn user_error(result: CallResult, text: &str) {
     let Err(CallError::User { msg, dict }) = result else { panic!("expected user error, got {result:?}") };

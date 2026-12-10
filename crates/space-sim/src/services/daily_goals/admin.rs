@@ -1,6 +1,7 @@
-//! Authorized, idempotent QA progress for the client goal messenger.
-//! Uses account roles and persisted daily-goal audit receipts; no session role
-//! or client-supplied authority grants access.
+//! Authorized QA progress, regeneration and unpaid-right expiration.
+//! Uses account roles, real sessions, the QA allowlist and persisted audit receipts;
+//! no session role or client-supplied authority grants access.
+pub(crate) mod closure;
 use std::sync::Arc;
 use infinity_core::consts::UUID_LEN;
 use infinity_storage::dao::daily_goals::receipts::AuditRow;

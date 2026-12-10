@@ -7,7 +7,7 @@ fn platform_tools_exact_ownership_and_browser_replies() {
         ("faceverifyMgr", "FaceVerifySucceed", vec![Value::str("fixture-aeid"), Value::str("fixture-reference"), Value::str("fixture-ticket")]),
         ("webviewAuthService", "GetWebviewForwardToken", vec![Value::str("ceve-mahjong-server")]),
     ] {
-        let call = Call { service, method, args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+        let call = Call { request: None, service, method, args: &args, kwargs: &kwargs, bound: false, bind_params: None };
         assert!(crate::services::lua_fixed_claimed(&call));
         let Err(infinity_service::call::CallError::User { msg, dict }) = root(&call).unwrap() else { panic!("expected refusal for {service}.{method}") };
         assert_eq!(msg, infinity_core::messages::MSG_CUSTOM_NOTIFY);
@@ -34,7 +34,7 @@ fn platform_tools_exact_ownership_and_browser_replies() {
         ("faceverifyMgr", "Unknown"), ("webviewAuthService", "Unknown"),
         ("faceverifyMgr", "FaceVerifySuccess"), ("webviewAuthService", "GetWebviewForwardTokens"),
     ] {
-        let call = Call { service, method, args: &[], kwargs: &kwargs, bound: false, bind_params: None };
+        let call = Call { request: None, service, method, args: &[], kwargs: &kwargs, bound: false, bind_params: None };
         assert!(root(&call).is_none(), "{service}.{method}");
         assert!(!crate::services::lua_fixed_claimed(&call), "{service}.{method}");
     }
@@ -42,7 +42,7 @@ fn platform_tools_exact_ownership_and_browser_replies() {
         ("GetFlaggedSitesHash", Value::str("d751713988987e9331980363e24189ce")),
         ("GetFlaggedSitesList", Value::list([])),
     ] {
-        let call = Call { service: "browserLockdownSvc", method, args: &[], kwargs: &kwargs, bound: false, bind_params: None };
+        let call = Call { request: None, service: "browserLockdownSvc", method, args: &[], kwargs: &kwargs, bound: false, bind_params: None };
         assert_eq!(universe(&call).unwrap().unwrap(), expected);
     }
 }

@@ -35,7 +35,7 @@ async fn keeper_boundary_dispatch_preserves_fixture_state() {
             ];
             for (service, method, args, expected, message) in cases {
                 let is_bound = service == "beyonce";
-                let call = Call { service, method, args: &args, kwargs: &kwargs, bound: is_bound, bind_params: if is_bound { Some(&system) } else { None } };
+                let call = Call { request: None, service, method, args: &args, kwargs: &kwargs, bound: is_bound, bind_params: if is_bound { Some(&system) } else { None } };
                 match (dispatch(&mut client, &call).await, expected) {
                     (Ok(value), Some(expected)) => {
                         assert_eq!(value, expected, "{service}.{method}");

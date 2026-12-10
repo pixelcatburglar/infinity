@@ -1,6 +1,8 @@
 //! Access-group RPC authorization and durable audit regressions.
 #[path = "tests/permissions.rs"]
 mod permissions;
+#[path = "tests/corporation.rs"]
+mod corporation;
 
 use crate::{client::Client, db::Db}; use infinity_service::call::{Call, CallError};
 use marshal::Value;
@@ -12,7 +14,7 @@ const PUBLIC: i64 = 0;
 
 async fn rpc(c: &mut Client, method: &str, args: &[Value]) -> Result<Value, CallError> {
     let kwargs = Value::Dict(vec![]);
-    crate::services::dispatch(c, &Call { service: "ownerGroupManager", method, args, kwargs: &kwargs, bound: false, bind_params: None }).await
+    crate::services::dispatch(c, &Call { request: None, service: "ownerGroupManager", method, args, kwargs: &kwargs, bound: false, bind_params: None }).await
 }
 
 fn ids(ids: &[i64]) -> Value { Value::list(ids.iter().copied().map(Value::Int)) }

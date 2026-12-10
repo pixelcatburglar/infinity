@@ -46,7 +46,7 @@ async fn created_module_reloads_into_fit_and_consumes_last_mutator() {
         client.session.apply(vec![("charid", Value::Int(f.owner)), ("shipid", Value::Int(f.ship))]);
         let args = [Value::Int(result)];
         let kwargs = Value::Dict(vec![]);
-        let call = infinity_service::call::Call { service: "dogmaIM", method: "ItemGetInfo", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+        let call = infinity_service::call::Call { request: None, service: "dogmaIM", method: "ItemGetInfo", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
         let info = crate::services::dogma::dispatch(&mut client, &call).await.ok().unwrap();
         let Value::Dict(attributes) = infinity_service::values::value_field(&info, "attributes").unwrap() else { panic!("item attributes are not a dictionary") };
         assert!(attributes.contains(&(Value::Int(i64::from(mutated)), Value::Float(persisted[&mutated]))));

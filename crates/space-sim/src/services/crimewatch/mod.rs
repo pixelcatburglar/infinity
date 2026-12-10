@@ -54,9 +54,19 @@
 //! inside the committing finish, and a take whose commit stays unproven keeps
 //! the character's single pending obligation until one explicit proof
 //! (`GetClientStates`, a safety write or the next risky take) settles it.
+//! Duel invitations are session/location-bound, expire on the client's offer
+//! deadline, and accept into this same engagement authority after the accepted
+//! fact commits. Refusal, expiry and reconnect never create a fact. Engagement
+//! workers follow extensions, remove both legal-attack entries on expiry and
+//! notify both parties; reconnect restores only still-live memory engagements.
+//! Faction police use a separate, transient actor pursuit: low security or
+//! effective empire standing summons real group-182 NPCs after a warning.
+//! Admission and committed scalar notices evaluate once; departure, cloak,
+//! warp and lost locks recycle the officers without criminal flags or DB polling.
 pub(crate) mod control;
 mod corp_registry;
 mod crimewatch;
+mod duels;
 pub(crate) mod killmails;
 pub(crate) mod asset_report;
 pub(crate) mod timers;
@@ -64,9 +74,12 @@ pub(crate) mod safety;
 pub(crate) mod assistance;
 pub(crate) mod consequences;
 pub(crate) mod law;
+pub(crate) mod aggression;
 pub(crate) mod loot;
 pub(crate) mod loot_completion;
 mod war_statistic_mgr;
+pub(crate) mod safe_logoff;
+pub(crate) mod police;
 
 use infinity_service::call::{db_err, Call, CallError, CallResult};
 use killmails::killmails;
@@ -275,11 +288,36 @@ pub(crate) fn weapons_activate(world: &Arc<World>, character: i64) {
         timers::natural_deadline(control::TimerKind::Weapons, filetime_now()), true);
 }
 
+/// Start only the player-interaction timer for an admitted structure theft link.
+pub(crate) fn pvp_activate(world: &Arc<World>, character: i64) {
+    timers::activate(world, character, control::TimerKind::Pvp,
+        timers::natural_deadline(control::TimerKind::Pvp, filetime_now()), true);
+}
+
+/// The same resident schedule is evaluated for player hulls and corporation-owned assets.
+fn friendly_fire_legal(source: &crate::space::combat::law::OwnerKind, target: &crate::space::combat::law::OwnerKind, now: i64) -> bool {
+    use crate::space::combat::law::OwnerKind;
+    let OwnerKind::Character { corporation, .. } = source else { return false; };
+    let (victim_corporation, settings) = match target {
+        OwnerKind::Character { corporation, friendly_fire, .. } | OwnerKind::PlayerCorporation { corporation, friendly_fire, .. } => (corporation, friendly_fire),
+        _ => return false,
+    };
+    corporation == victim_corporation && infinity_service::corporation::is_player_corp(*corporation) && settings.effective(now)
+}
+
 
 /// Classify an admission without changing timers or engagements.
 pub(crate) async fn classify(db: &Db, world: &Arc<World>, system: i64, attacker: i64, victim: i64) -> Result<bool, CallError> {
     if attacker == victim { return Ok(false); }
     let now = filetime_now();
+    let friendly = world.with(system, move |s| {
+        let inputs = |character| {
+            let ship = s.pilot_ball(character)?;
+            s.current_law_owner(ship.id)
+        };
+        inputs(attacker).zip(inputs(victim)).is_some_and(|(source, target)| friendly_fire_legal(source, target, now))
+    }).await.unwrap_or(false);
+    if friendly { return Ok(false); }
     let policy = &infinity_config::game().crimewatch;
     let system_sec = system_security(world, system);
     let victim_sec = security_status(db, victim).await?;
@@ -293,13 +331,13 @@ pub(crate) async fn classify(db: &Db, world: &Arc<World>, system: i64, attacker:
 pub(crate) fn admit(source: &crate::space::combat::law::LawInputs, target: &crate::space::combat::law::LawInputs, now: i64, system_security: f64, effect: i64) -> Result<Option<crate::lua::events::combat::AcceptedOwner>, crate::space::combat_facts::Refusal> {
     let crate::space::combat::law::OwnerKind::Character { character, corporation, alliance, .. } = &source.owner else { return Ok(None); };
     if effect <= 0 { return Err(crate::space::combat_facts::Refusal::SafetyUnavailable); }
+    if friendly_fire_legal(&source.owner, &target.owner, now) { return Ok(None); }
     let source_ids = [*character, *corporation, alliance.unwrap_or(0)];
     let (owner, target_ids, security, target_character) = match &target.owner {
         crate::space::combat::law::OwnerKind::Character { character: victim, corporation: victim_corporation, alliance: victim_alliance, security, .. } if *victim > 0 && victim != character => {
             (crate::lua::events::combat::AcceptedOwner::Character { character: *victim, expiry: Some(now.saturating_add(infinity_config::game().bounty.kill_right_lifetime_days.saturating_mul(infinity_core::consts::FILETIME_DAY))) }, [*victim, *victim_corporation, victim_alliance.unwrap_or(0)], security.confirmed(), Some(*victim))
         }
-        crate::space::combat::law::OwnerKind::PlayerCorporation { corporation: victim_corporation, alliance: victim_alliance, friendly_fire, .. } if *victim_corporation > 0 => {
-            if *corporation == *victim_corporation && *friendly_fire { return Ok(None); }
+        crate::space::combat::law::OwnerKind::PlayerCorporation { corporation: victim_corporation, alliance: victim_alliance, .. } if *victim_corporation > 0 => {
             (crate::lua::events::combat::AcceptedOwner::Corporation { corporation: *victim_corporation }, [0, *victim_corporation, victim_alliance.unwrap_or(0)], None, None)
         }
         _ => return Ok(None),
@@ -329,7 +367,7 @@ pub(crate) async fn apply_engagement(db: &Db, world: &Arc<World>, system: i64, a
     let engagement = infinity_core::time::filetime_deadline_from_seconds_saturating(now, policy.engagement_secs);
     let mut spawns = [None; 4];
     let mut spawn_count = 0usize;
-    let (became_criminal, ticket) = {
+    let (became_criminal, ticket, engagement_spawn) = {
         let mut st = state();
         let became = illegal && st.pilots.get(&attacker).is_none_or(|pilot| pilot.criminal_until <= now);
         let mut write = |st: &mut State, char_id: i64, kind: control::TimerKind, deadline: i64| {
@@ -344,13 +382,11 @@ pub(crate) async fn apply_engagement(db: &Db, world: &Arc<World>, system: i64, a
         write(&mut st, attacker, control::TimerKind::Pvp, pvp);
         if illegal { write(&mut st, attacker, control::TimerKind::Criminal, until); }
         write(&mut st, victim, control::TimerKind::Pvp, pvp);
-        st.engagements.insert((victim, attacker), engagement);
-        st.engagements.insert((attacker, victim), engagement);
-        world.notify_pilot(attacker, "OnCrimewatchEngagementCreated", vec![Value::Int(victim), Value::Int(engagement)]);
-        world.notify_pilot(victim, "OnCrimewatchEngagementCreated", vec![Value::Int(attacker), Value::Int(engagement)]);
+        let engagement_spawn = duels::begin(&mut st, world, attacker, victim, engagement, now);
         let ticket = if illegal { reserve_concord(&mut st, policy.concord_enabled, system_sec, policy.highsec_threshold, attacker).map(PendingConcord) } else { None };
-        (became, ticket)
+        (became, ticket, engagement_spawn)
     };
+    if engagement_spawn { duels::spawn_engagement(world, attacker, victim); }
     for (char_id, kind, generation) in spawns.into_iter().flatten() { timers::spawn_expiry(world, char_id, kind, generation); }
     if became_criminal { timers::announce_flag(world, attacker, None).await; }
     if let Some(ticket) = ticket { dispatch_concord(world.clone(), system, ticket, system_sec); }
@@ -382,9 +418,8 @@ fn concord_ticket_current(ticket: ConcordTicket) -> bool {
 }
 
 /// Whether an outstanding CONCORD response ticket is bound for `character`.
-/// The reserved ticket is the only pursuit authority: suspect, criminal or
-/// security status alone say nothing about an inbound response, and no
-/// faction-police producer exists to consult.
+/// The reserved ticket is the only CONCORD authority; faction police have an
+/// independent actor-owned lifecycle and never reserve this response.
 pub(crate) fn concord_pursuit(character: i64) -> bool {
     state().concord.contains_key(&character)
 }

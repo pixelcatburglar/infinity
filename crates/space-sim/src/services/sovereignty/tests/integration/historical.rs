@@ -49,7 +49,7 @@ async fn cleanup_extra(ids: Extra) {
 
 async fn rpc(client: &mut crate::client::Client, service: &str, method: &str, args: &[Value]) -> Value {
     let kwargs = Value::None;
-    let call = Call { service, method, args, kwargs: &kwargs, bound: false, bind_params: None };
+    let call = Call { request: None, service, method, args, kwargs: &kwargs, bound: false, bind_params: None };
     services::dispatch(client, &call).await.unwrap()
 }
 

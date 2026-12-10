@@ -8,6 +8,8 @@ use infinity_service::call::db_err;
 use marshal::Value;
 
 mod runtime;
+mod settings;
+pub(crate) mod profile_updates;
 #[cfg(all(test, feature = "tests-services"))]
 #[path = "repair_svc/tests.rs"] mod repair_tests;
 pub(super) mod home_station;
@@ -17,10 +19,15 @@ mod station;
 #[path = "creation/tests.rs"] mod creation_tests;
 #[cfg(all(test, feature = "tests-services"))]
 #[path = "contacts/tests.rs"] mod contacts_tests;
+#[cfg(all(test, feature = "tests-services"))]
+#[path = "read_models/tests.rs"] mod read_models_tests;
+#[cfg(all(test, feature = "tests-services"))]
+#[path = "tests/profile/mod.rs"] mod profile_tests;
 
 fn char_id(c: &Client) -> i64 { c.session.int("charid").unwrap_or(0) }
 
 pub async fn dispatch(c: &mut Client, call: &Call<'_>) -> Option<CallResult> {
+    if let Some(result) = settings::dispatch(c, call).await { return Some(result); }
     if let Some(result) = home_station::dispatch(c, call).await { return Some(result); }
     if let Some(result) = station::dispatch(c, call).await { return Some(result); }
     if (call.service, call.method) == ("charMgr", "ListServiceLifeDamage") {
@@ -41,5 +48,25 @@ pub async fn dispatch(c: &mut Client, call: &Call<'_>) -> Option<CallResult> {
     let context = infinity_social::character::runtime::Context {
         db: &c.db, sde: &c.sde, session: &c.session, runtime: &*c.world, user_id: c.login.user_id,
     };
+    if (call.service, call.method) == ("charMgr", "Rename") {
+        let name = match call.args {
+            [name] => name.as_text(),
+            _ => None,
+        };
+        let Some(name) = name else {
+            return Some(Err(infinity_service::call::notify_error(
+                infinity_core::messages::character_profile::INVALID_PROFILE_INPUT,
+            )));
+        };
+        let observers = c.world.online_pilots();
+        let result = infinity_social::character::rename::rename(&context, &name, &observers).await;
+        return Some(match result {
+            Ok(update) => {
+                profile_updates::apply(c, &update);
+                Ok(Value::None)
+            }
+            Err(error) => Err(error),
+        });
+    }
     infinity_social::character::dispatch(&context, call).await
 }

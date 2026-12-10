@@ -23,6 +23,13 @@ pub fn gm_rows_truncated(count: usize) -> String { format!("另有 {count} 行�
 pub const GM_HELP_ANNOUNCE: &str = "/announce <message> — 向所有在线角色发送系统通告";
 pub const GM_ANNOUNCE_USAGE: &str = "用法：/announce <message>";
 pub fn gm_announcement(text: &str) -> String { format!("系统通告：{text}") }
+
+/// Daily-goal QA commands require persisted QA authority and the isolated allowlist.
+pub const GM_HELP_DAILY_GOALS: &str = "/dailygoals regen | expire <uuid> — 测试账号重建每日目标或作废未发权益";
+pub const GM_DAILY_GOALS_USAGE: &str = "用法：/dailygoals regen 或 /dailygoals expire <uuid>";
+pub const GM_DAILY_GOALS_DENIED: &str = "每日目标管理需要已授权的在线测试账号。";
+pub const GM_DAILY_GOALS_REGENERATED: &str = "每日目标已重建；历史奖励及支付记录保持不变。";
+pub const GM_DAILY_GOALS_EXPIRED: &str = "目标未发权益已处理；已到账资产保持不变。";
 pub fn gm_announce_queued(targets: i64) -> String { format!("已向 {targets} 个在线角色发起通告。") }
 
 /// Teleport command help.
@@ -744,6 +751,7 @@ pub const GM_ALLSKINS_USAGE: &str = "用法：/allskins [me|角色ID|\"完整角
 pub fn gm_all_skins_done(character: i64, changed: i64, already_permanent: i64) -> String {
     format!("角色 {character}：已永久授予或升级 {changed} 个 SKIN，已永久拥有 {already_permanent} 个（跳过）。")
 }
+pub mod character_profile;
 
 // Solar-system preloading.
 /// Current-system preload command help.

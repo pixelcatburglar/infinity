@@ -27,8 +27,9 @@ pub async fn insert_taken_slice(ex: &(impl Executor + ?Sized), item: &GameItem) 
     let row = ex.query_one(
         "INSERT INTO game.items (item_id, type_id, owner_id, location_id, flag_id, quantity, singleton, custom_info) \
          VALUES ($1, $2, $3, $4, $5, $6, false, $7) \
-         RETURNING item_id, type_id, owner_id, location_id, flag_id, quantity, singleton, custom_info",
-        &[&item.item_id, &item.type_id, &item.owner_id, &item.location_id, &item.flag_id, &item.quantity, &item.custom_info]).await?;
+         RETURNING item_id, type_id, owner_id, location_id, flag_id, quantity, singleton, custom_info, $8::bigint AS binding_owner",
+        &[&item.item_id, &item.type_id, &item.owner_id, &item.location_id, &item.flag_id, &item.quantity, &item.custom_info, &item.binding_owner]).await?;
+    if let Some(owner) = item.binding_owner { super::soul_bound::bind(ex, item.item_id, owner).await?; }
     Ok(GameItem::from_row(&row))
 }
 

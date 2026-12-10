@@ -3,10 +3,13 @@
 //! this family: the scripted activation resolves to the script's own projected
 //! effect first. The first accepted cycle raises the actor's field at the
 //! source ball once; later cycles run the ordinary lifecycle without rearming
-//! it. Field geometry, alignment cancellation and landing interception live in
-//! the system actor; the transient field is nowhere persisted. Launched
-//! interdiction probes raise their own fields through the same actor
-//! authority; mobile warp disruptors are not supported.
+//! it. Field geometry, alignment cancellation and in-flight landing interception
+//! live in the system actor; the transient field is nowhere persisted. Launched
+//! probes and mobile warp disruptors share that actor authority.
+//! The client's five Python modifier rows run through the ordinary resident Fit
+//! active transition and attribute-delta publisher; focused scripts exclude
+//! them. Fitted Burst Jammers and Higgs rigs remove immunity through their
+//! passive SDE modifier, not through a special activation exception.
 //! Effect animations are published through the system's ordered scene channel.
 use crate::services::effects::projection::ProjectionSource;
 use super::behaviors::Activation;

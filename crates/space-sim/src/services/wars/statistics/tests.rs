@@ -68,7 +68,7 @@ fn class_and_owner_filters_are_strict_and_use_immutable_side() {
 
 #[test]
 fn report_roundtrip_keeps_unknown_alliances_and_requested_war() {
-    let report = roundtrip(&killmail_value(row(1, 8, 9, 1.0).killmail, Some(7)));
+    let report = roundtrip(&infinity_service::killmails::killmail_value(row(1, 8, 9, 1.0).killmail, Some(7)));
     assert_eq!(keyval_field(&report, "victimAllianceID"), &Value::None);
     assert_eq!(keyval_field(&report, "finalAllianceID"), &Value::None);
     assert_eq!(keyval_field(&report, "warID"), &Value::Int(7));
@@ -80,7 +80,7 @@ fn bound_identity_is_not_taken_from_method_arguments() {
     let bind = Value::tuple([Value::Int(7)]);
     let args = [Value::Int(99)];
     let kwargs = Value::None;
-    let call = Call { service: "warStatisticMgr", method: "GetBaseInfo", args: &args, kwargs: &kwargs, bound: true, bind_params: Some(&bind) };
+    let call = Call { request: None, service: "warStatisticMgr", method: "GetBaseInfo", args: &args, kwargs: &kwargs, bound: true, bind_params: Some(&bind) };
     assert_eq!(bound_id(&call).unwrap(), 7);
     let bool_bind = Value::Bool(true);
     assert!(bound_id(&Call { bind_params: Some(&bool_bind), ..call }).is_err());

@@ -5,6 +5,8 @@
 //! Effect animations are published through the system's ordered scene channel.
 //! Activation captures only fitted scalars and returns one owned future; dynamic
 //! checks run when admission awaits it, without copying the resident evaluator.
+//! Defender launchers are untargeted point defense: admission validates source
+//! and loaded ammunition; the paid cycle selects a real hostile bomb.
 use std::future::Future;
 use crate::services::effects::projection::ProjectionSource;
 use super::parameters::{direct_damage_weapon, MasterPacket, MemberInputs, MemberPacket};
@@ -70,7 +72,8 @@ async fn remote_repair(cx: &Ctx, cycle: &mut Cycle, layer: usize) -> Result<Cycl
             || crate::space::combat::assistance_blocked(s, target) { return false; }
         let category = sde.types.get(victim.type_id).and_then(|t| t.category_id);
         if category != Some(CATEGORY_SHIP) && !(category == Some(infinity_core::consts::CATEGORY_ENTITY) && s.is_npc(target))
-            && !(category == Some(infinity_core::consts::CATEGORY_DRONE) && s.drone(target).is_some()) { return false; }
+            && !(category == Some(infinity_core::consts::CATEGORY_DRONE) && s.drone(target).is_some())
+            && !(s.mercenary_den(target).is_some() && !s.mercenary_den_immune(target)) { return false; }
         let gap = (crate::space::dist(ship.pos, victim.pos) - f64::from(ship.radius) - f64::from(victim.radius)).max(0.0);
         range::range_multiplier(gap, optimal, falloff) > 0.0
     };
@@ -311,7 +314,7 @@ pub(super) async fn on_cycle_start(cx: &Ctx, cycle: &mut Cycle, charged: bool) -
         CapTransfer | Neutralizer | Nosferatu | CapBooster => {
             capacitor::start(cx, cycle).await
         },
-        Mining => Ok(mining::start(cx, cycle)),
+        Mining => Ok(mining::start(cx, cycle).await),
         Projected { .. } => {
             let target = cycle.target.unwrap_or(0);
             if !targets_of(cx.char_id).contains(&target) { return Ok(super::lifecycle::target_loss(cycle).await); }
@@ -480,6 +483,20 @@ pub(super) fn on_activate(cx: &Ctx, fit: &Fit, activation: &Activation) -> std::
     }
     use EffectKind::*;
     match activation.effect.kind {
+        Missile if fit.dogma.sde().types.get(activation.module.type_id).is_some_and(|ty|
+            ty.group_id == Some(defenders::GROUP_MISSILE_LAUNCHER_DEFENDER)) => {
+            // Point defense acquires its bomb inside the paid cycle, not from
+            // the pilot's locked targets. Source and charge gates still apply.
+            let (cx, module) = (cx.clone(), activation.module.clone());
+            Box::pin(async move {
+                let ship = cx.ship_id;
+                if cx.world.with(cx.system_id, move |s|
+                    s.ball(ship).is_some_and(|ball| ball.mode == MODE_WARP)).await.unwrap_or(false) {
+                    return Err(user_error(messages::MSG_DENIED_ACTIVATE_IN_WARP, vec![]));
+                }
+                require_loaded_charge(&cx, &module).await
+            })
+        }
         Turret | Missile => {
             let whitelist = fit.dogma.value(Key::Module(activation.module.id), ATTR_VALID_TARGET_WHITELIST);
             let direct = direct_damage_weapon(&fit.dogma, &activation.module, &activation.effect);

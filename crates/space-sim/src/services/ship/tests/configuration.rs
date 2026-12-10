@@ -24,7 +24,7 @@ async fn rpc(c: &mut Client, method: &str, args: &[Value], _ship: i64) -> CallRe
     let station = c.session.int("stationid");
     let location = station.or_else(|| c.session.int("solarsystemid")).unwrap();
     let bind = Value::tuple([Value::Int(location), Value::Int(if station.is_some() { 15 } else { 5 })]);
-    let call = Call { service: "ship", method, args, kwargs: &Value::None, bound: true, bind_params: Some(&bind) };
+    let call = Call { request: None, service: "ship", method, args, kwargs: &Value::None, bound: true, bind_params: Some(&bind) };
     crate::services::dispatch(c, &call).await
 }
 
@@ -110,7 +110,7 @@ async fn exercise(scenario: Scenario) {
                 assert_readable(rpc(&mut c, "ConfigureShip", &[Value::dict([(KEYS[0], Value::Bool(false)), ("unknown", Value::Bool(true))])], current).await);
                 let bad_bind = Value::tuple([Value::Int(remote_station), Value::Int(15)]);
                 let args = [Value::dict([(KEYS[0], Value::Bool(false))])];
-                let call = Call { service: "ship", method: "ConfigureShip", args: &args, kwargs: &Value::None, bound: true, bind_params: Some(&bad_bind) };
+                let call = Call { request: None, service: "ship", method: "ConfigureShip", args: &args, kwargs: &Value::None, bound: true, bind_params: Some(&bad_bind) };
                 assert_readable(crate::services::dispatch(&mut c, &call).await);
                 c.session.apply(vec![("shipid", Value::Int(local))]);
                 assert_readable(rpc(&mut c, "ConfigureShip", &args, local).await);

@@ -1,0 +1,5 @@
+// Captured CDN format; newer client CHTI readers consume the same first two slots.
+table Title { id:string (required); localized_name:string (required); internal_name:string; }
+table TitleData { titles:[Title] (required); }
+root_type TitleData;
+file_identifier "TITL";

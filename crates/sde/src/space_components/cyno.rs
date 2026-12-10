@@ -43,8 +43,17 @@ pub(super) fn definition(ty: &crate::types::TypeData, data: &Value) -> anyhow::R
         && ty.category_id == Some(infinity_core::consts::CATEGORY_DEPLOYABLE), "unsupported mobile cynosural type");
     ensure!(data.get(if inhibitor { "cynoInhibitor" } else { "cynoBeaconGenerator" }).is_some()
         && data.get("scoop").is_none(), "mobile cynosural components");
+    ensure!(!flag(data.get("deploy").context("missing deploy")?, "flagAsSuspectWhenDeployed")?, "unexpected suspect beacon");
+    let mut row = deployment(data)?;
+    row.inhibition_range_m = if inhibitor { Some(number(data.get("cynoInhibitor").context("missing cynoInhibitor")?, "range")?) } else { None };
+    ensure!(row.inhibition_range_m.is_none_or(|range| range.is_finite() && range > 0.0), "invalid inhibition range");
+    Ok(row)
+}
+
+/// Shared deploy/activate/decay profile; feature consumers enforce its real gates.
+pub(super) fn deployment(data: &Value) -> anyhow::Result<CynoDefinition> {
     let deploy = data.get("deploy").context("missing deploy")?;
-    for key in ["launchForOwnCorp", "requiresAlliance", "disallowInVoidSpace", "isForPlayerOwnableSpace", "flagAsSuspectWhenDeployed"] {
+    for key in ["launchForOwnCorp", "requiresAlliance", "disallowInVoidSpace", "isForPlayerOwnableSpace"] {
         ensure!(!flag(deploy, key)?, "unsupported beacon deployment gate {key}");
     }
     let decay = data.get("decay").context("missing decay")?;
@@ -57,7 +66,7 @@ pub(super) fn definition(ty: &crate::types::TypeData, data: &Value) -> anyhow::R
         ess_m: deploy.get("minDistanceFromESS").map(|_| number(deploy, "minDistanceFromESS")).transpose()?.unwrap_or(0.0),
         stargate_m: deploy.get("minDistanceFromStargatesAndStations").map(|_| number(deploy, "minDistanceFromStargatesAndStations")).transpose()?.unwrap_or(0.0),
         station_m: deploy.get("minDistanceFromStargatesAndStations").map(|_| number(deploy, "minDistanceFromStargatesAndStations")).transpose()?.unwrap_or(0.0),
-        inhibition_range_m: if inhibitor { Some(number(data.get("cynoInhibitor").context("missing cynoInhibitor")?, "range")?) } else { None },
+        inhibition_range_m: None,
         max_security: number(deploy, "maxSecurityLevel")?,
         activate_seconds: integer(data.get("activate").context("missing activate")?, "durationSeconds")?,
         decay_seconds: integer(decay, "durationSeconds")?,
@@ -75,7 +84,7 @@ pub(super) fn definition(ty: &crate::types::TypeData, data: &Value) -> anyhow::R
     Ok(row)
 }
 
-fn flag(value: &Value, key: &str) -> anyhow::Result<bool> {
+pub(super) fn flag(value: &Value, key: &str) -> anyhow::Result<bool> {
     let value = integer(value, key)?;
     ensure!(matches!(value, 0 | 1), "invalid component flag {key}");
     Ok(value == 1)

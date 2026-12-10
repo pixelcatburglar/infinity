@@ -33,7 +33,7 @@ mod ship_stance;
 mod multi_add;
 
 pub(super) fn item(id: i64, quantity: i64) -> Item {
-    Item { item_id: id, type_id: 1, owner_id: 1, location_id: 1, flag_id: 1, quantity, singleton: false, group_id: 1, category_id: 1, custom_info: None }
+    Item { item_id: id, type_id: 1, owner_id: 1, location_id: 1, flag_id: 1, quantity, singleton: false, group_id: 1, category_id: 1, custom_info: None, binding_owner: None }
 }
 
 pub(super) async fn prepared_move<X: Send>(
@@ -183,7 +183,7 @@ async fn charge_unload_and_module_move_roll_back_together() {
         let id = infinity_storage::dao::items::transfers::insert(&test_db, module_type, owner, ship, FLAG_FITTING_FIRST, 1).await.expect("module");
         let flag = FLAG_FITTING_FIRST;
         let charge_quantity = 2;
-        infinity_storage::dao::items::combat::apply_loads(&test_db, ship, &[(id, flag, charge_type, charge_quantity, 0)]).await.expect("charge");
+        assert!(infinity_storage::dao::items::combat::apply_loads(&test_db, ship, &[(id, flag, charge_type, charge_quantity, 0, None)]).await.expect("charge"));
         let (mut client, connection) = tokio_postgres::connect(&config.url, tokio_postgres::NoTls).await.expect("connect");
         tokio::spawn(async move { connection.await.expect("connection"); });
         let tx = client.transaction().await.expect("transaction");
@@ -191,7 +191,7 @@ async fn charge_unload_and_module_move_roll_back_together() {
         let mut outbox: Outbox = Outbox::default();
         use infinity_storage::dao::items::{deliveries, parent_locks::{LockRequest, LockStrength}};
         let destination = Destination::owned(owner, ship, FLAG_CARGO);
-        let mut deposit = crate::services::items::DepositPreparation::capture(&tx, &sde, &destination, charge_type).await.unwrap();
+        let mut deposit = crate::services::items::DepositPreparation::capture(&tx, &sde, &destination, charge_type, None).await.unwrap();
         let ancestry = deliveries::ancestry(&tx, ship).await.unwrap();
         let mut requests = infinity_service::items::custody::parent_requests(&sde, ancestry.iter().map(|row| (row.item_id, row.type_id)), LockStrength::Update, LockStrength::Share).unwrap();
         requests.push(LockRequest { item_id: id, strength: LockStrength::Update });

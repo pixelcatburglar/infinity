@@ -80,7 +80,7 @@ async fn bulk_buy_wire_validation_precedes_economic_writes() {
         for (range, min_volume) in [(i64::MAX, 1), (RANGE_STATION, 0), (RANGE_STATION, 2)] {
             let args = [Value::Int(f.at.id), Value::Int(i64::from(f.type_id)), Value::Float(100000.0), Value::Int(1), Value::Int(range), Value::Int(min_volume), Value::Int(0), Value::Bool(false), Value::None];
             let kwargs = Value::None;
-            let call = Call { service: "marketProxy", method: "PlaceBuyOrder", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+            let call = Call { request: None, service: "marketProxy", method: "PlaceBuyOrder", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
             assert!(matches!(crate::services::market::dispatch(&mut buyer, &call).await.unwrap(), Err(CallError::User { .. })));
             assert_eq!(f.fingerprint(&test_db).await, before);
         }

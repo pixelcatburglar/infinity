@@ -96,6 +96,8 @@ impl AccountsConfig {
 #[derive(Clone, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct CharactersConfig {
+    /// Server policy: enable the client character-renaming feature.
+    pub rename_enabled: bool,
     /// Server starting balance policy in services/charsel.rs.
     pub starting_isk: f64,
     /// Minimum length in server character-name validation.
@@ -113,6 +115,7 @@ pub struct CharactersConfig {
 impl Default for CharactersConfig {
     fn default() -> Self {
         Self {
+            rename_enabled: true,
             starting_isk: 5000000.0,
             name_min_len: 3,
             name_max_len: 37,

@@ -1,6 +1,6 @@
-//! Shareholder dividend receipts for the corporation UI in
-//! `eve/client/script/ui/services/corporation`. Uses share holdings and dividend tables;
-//! wallet changes, authorization, transactions and member dividends are not handled here.
+//! Dividend receipts and current member snapshots for the corporation UI in
+//! `eve/client/script/ui/services/corporation`. Uses characters, shares and dividend tables;
+//! wallet changes, authorization and transactions remain caller-owned.
 use crate::Executor;
 
 pub struct Allocation { pub holder_id: i64, pub amount: f64, pub corporation: bool }
@@ -17,8 +17,8 @@ impl AllocationResult {
 pub async fn receipt_exists(ex: &(impl Executor + ?Sized), op: i64) -> Result<bool, crate::Error> {
     Ok(ex.query_opt("SELECT 1 FROM game.corp_dividends WHERE operation_id=$1", &[&op]).await?.is_some())
 }
-pub async fn claim(ex: &(impl Executor + ?Sized), op: i64, issuer: i64, key: i32, requested: f64, actor: i64, now: i64) -> Result<bool, crate::Error> {
-    Ok(ex.execute("INSERT INTO game.corp_dividends (operation_id, corporation_id, division, requested, actor_id, created) VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (operation_id) DO NOTHING", &[&op, &issuer, &key, &requested, &actor, &now]).await? != 0)
+pub async fn claim(ex: &(impl Executor + ?Sized), op: i64, issuer: i64, key: i32, requested: f64, actor: i64, now: i64, pay_shareholders: bool) -> Result<bool, crate::Error> {
+    Ok(ex.execute("INSERT INTO game.corp_dividends (operation_id, corporation_id, division, requested, actor_id, created, pay_shareholders) VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (operation_id) DO NOTHING", &[&op, &issuer, &key, &requested, &actor, &now, &pay_shareholders]).await? != 0)
 }
 pub async fn allocate(ex: &(impl Executor + ?Sized), op: i64, issuer: i64, requested: f64) -> Result<Option<Vec<Allocation>>, crate::Error> {
     // numeric(36,2) has 34 integer digits; wallet float8 values must round-trip exactly.
@@ -28,4 +28,29 @@ pub async fn allocate(ex: &(impl Executor + ?Sized), op: i64, issuer: i64, reque
 }
 pub async fn distributed(ex: &(impl Executor + ?Sized), op: i64) -> Result<f64, crate::Error> {
     Ok(Amount::from_row(&ex.query_one("UPDATE game.corp_dividends SET distributed = (SELECT COALESCE(sum(amount),0) FROM game.corp_dividend_recipients WHERE operation_id=$1) WHERE operation_id=$1 RETURNING distributed::float8 AS value", &[&op]).await?).value)
+}
+
+pub struct MemberSnapshot {
+    pub character_ids: Vec<i64>,
+    pub requested: String,
+}
+impl MemberSnapshot {
+    fn from_row(row: &tokio_postgres::Row) -> Self {
+        Self { character_ids: row.get("character_ids"), requested: row.get("requested") }
+    }
+}
+
+/// Truncate the original decimal request, never round it up before integer division.
+pub async fn members(ex: &(impl Executor + ?Sized), issuer: i64, requested: f64) -> Result<MemberSnapshot, crate::Error> {
+    Ok(MemberSnapshot::from_row(&ex.query_one("SELECT ARRAY(SELECT character_id FROM game.characters WHERE corporation_id=$1 AND NOT deleted ORDER BY character_id) AS character_ids, trunc(($2::float8)::numeric, 2)::text AS requested", &[&issuer, &requested]).await?))
+}
+
+pub async fn record_member(ex: &(impl Executor + ?Sized), op: i64, member: i64, amount: infinity_core::isk::IskAmount) -> Result<(), crate::Error> {
+    ex.execute("INSERT INTO game.corp_dividend_recipients (operation_id,holder_id,shares,amount) VALUES ($1,$2,1,$3::text::numeric)", &[&op, &member, &amount.decimal()]).await?;
+    Ok(())
+}
+
+pub async fn record_distributed(ex: &(impl Executor + ?Sized), op: i64, amount: infinity_core::isk::IskAmount) -> Result<(), crate::Error> {
+    ex.execute("UPDATE game.corp_dividends SET distributed=$2::text::numeric WHERE operation_id=$1", &[&op, &amount.decimal()]).await?;
+    Ok(())
 }

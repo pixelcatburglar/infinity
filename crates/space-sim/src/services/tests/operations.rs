@@ -27,12 +27,12 @@ async fn operations_dispatch_preserves_fixture_state() {
         // client does not request start_site or unblock its first active task.
         for (method, expected) in [("get_character_progress", Value::Dict(vec![])), ("get_active_category_id", Value::None), ("can_character_play_the_tutorial", Value::Bool(false))] {
             let args = if method == "can_character_play_the_tutorial" { vec![Value::Int(owner.character)] } else { vec![] };
-            let call = Call { service: "operationsManager", method, args: &args, kwargs: &empty, bound: false, bind_params: None };
+            let call = Call { request: None, service: "operationsManager", method, args: &args, kwargs: &empty, bound: false, bind_params: None };
             assert_eq!(dispatch(&mut client, &call).await.unwrap(), expected);
             assert_eq!(crate::dao::tests::reward_snapshot(&test_db, owner.account).await.unwrap(), rewards_owner);
             assert_eq!(crate::dao::tests::reward_snapshot(&test_db, foreign.account).await.unwrap(), rewards_foreign);
         }
-        let air = Call { service: "air_npe", method: "is_air_npe_enabled", args: &[], kwargs: &empty, bound: false, bind_params: None };
+        let air = Call { request: None, service: "air_npe", method: "is_air_npe_enabled", args: &[], kwargs: &empty, bound: false, bind_params: None };
         assert_eq!(dispatch(&mut client, &air).await.unwrap(), Value::Bool(false));
         assert_eq!(crate::dao::tests::reward_snapshot(&test_db, owner.account).await.unwrap(), rewards_owner);
         assert_eq!(crate::dao::tests::reward_snapshot(&test_db, foreign.account).await.unwrap(), rewards_foreign);
@@ -64,7 +64,7 @@ async fn operations_dispatch_preserves_fixture_state() {
             for (method, args, expected) in cases {
                 let event_kwargs = Value::dict([("extra_data", Value::dict([("character_id", c.clone()), ("item_id", i.clone())])), ("amount", Value::Int(1))]);
                 let kwargs = if method == "process_client_event" { &event_kwargs } else { &empty };
-                let call = Call { service: "operationsManager", method, args: &args, kwargs, bound: false, bind_params: None };
+                let call = Call { request: None, service: "operationsManager", method, args: &args, kwargs, bound: false, bind_params: None };
                 match (dispatch(&mut client, &call).await, expected) {
                     (Ok(value), Some(expected)) => {
                         assert_eq!(value, expected, "{method}");

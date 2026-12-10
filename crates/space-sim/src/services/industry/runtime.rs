@@ -33,7 +33,7 @@ impl<E: Send> IndustryRuntime<Outbox<E>> for Runtime {
     fn deposit_product(ex: &(impl Executor + ?Sized), sde: &Arc<Sde>, outbox: &mut Outbox<E>, j: &Job, type_id: i32, quantity: i64, locks: &LockedItems<'_>) -> impl Future<Output = Result<(), CallError>> + Send {
         async move {
             let destination = inventory::destination::Destination::owned(j.owner, j.output_location, j.output_flag);
-            let mut preparation = items::DepositPreparation::capture(ex, sde, &destination, type_id).await?;
+            let mut preparation = items::DepositPreparation::capture(ex, sde, &destination, type_id, j.soul_bound_owner).await?;
             items::deposit_prepared(ex, sde, outbox, &mut preparation, quantity, infinity_core::consts::LOCATION_JUNKYARD, Some(locks), None, Default::default(), inventory::hold_storage::CapacitySource::Current).await?;
             Ok(())
         }
@@ -48,5 +48,8 @@ impl<E: Send> ManufacturingEvents for Outbox<E> {
     }
     fn manufacturing_delivered(&mut self, char_id: i64, installer_id: i64, job_id: i64, owner_id: i64, owner_is_corporation: bool, product_type: i32, quantity: i64, facility_id: i64, output_location_id: i64, occurred_at: i64, context: FactContext) {
         self.event_from(SourceKey::new("ManufacturingDelivered", job_id), GameEvent::ManufacturingDelivered { char_id, installer_id, job_id, owner_id, owner_is_corporation, product_type, quantity, facility_id, output_location_id, occurred_at, context });
+    }
+    fn industry_job_completed(&mut self, char_id: i64, delivered_by: i64, job_id: i64, owner_id: i64, activity_id: i32, successful_runs: i64, outputs: Vec<infinity_service::facts::IndustryOutput>, occurred_at: i64, context: FactContext) {
+        self.event_from(SourceKey::new("IndustryJobCompleted", job_id), GameEvent::IndustryJobCompleted { char_id, delivered_by, job_id, owner_id, activity_id, successful_runs, outputs, occurred_at, context });
     }
 }

@@ -38,6 +38,9 @@ impl System {
         if let Some(pilot) = self.pilots.get_mut(&character) { pilot.npc_ignored = ignored; }
         self.set_owned_drone_npc_ignored(character, ignored);
         if ignored { self.retire_npc_targets_for(character); }
+        if let Some(ship) = self.pilot_ball(character).map(|ball| ball.id) {
+            crate::services::crimewatch::police::visibility(self, ship);
+        }
     }
 }
 

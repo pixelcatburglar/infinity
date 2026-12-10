@@ -11,6 +11,10 @@ use infinity_core::consts::{dogma::ATTR_ACTIVATION_BLOCKED, dogma::ATTR_ACTIVATI
 use infinity_core::consts::{CATEGORY_DRONE, CATEGORY_ENTITY, CATEGORY_SHIP, dogma::ATTR_MISSILE_ENTITY_VELOCITY_MULTIPLIER, dogma::ATTR_MISSILE_ENTITY_FLIGHT_TIME_MULTIPLIER, dogma::ATTR_MISSILE_ENTITY_AOE_VELOCITY_MULTIPLIER, dogma::ATTR_MISSILE_ENTITY_AOE_CLOUD_SIZE_MULTIPLIER, dogma::ATTR_TRACKING_SPEED};
 use infinity_core::consts::{dogma::ATTR_CPU, dogma::ATTR_CPU_LOAD, dogma::ATTR_POWER, dogma::ATTR_POWER_LOAD, dogma::ATTR_SLOTS, dogma::ATTR_TURRET_SLOTS_LEFT, dogma::ATTR_LAUNCHER_SLOTS_LEFT, dogma::ATTR_UPGRADE_COST, dogma::ATTR_UPGRADE_LOAD, dogma::ATTR_UPGRADE_SLOTS_LEFT};
 use infinity_core::consts::{dogma::ATTR_SCAN_GRAVIMETRIC_STRENGTH, dogma::ATTR_SCAN_LADAR_STRENGTH, dogma::ATTR_SCAN_MAGNETOMETRIC_STRENGTH, dogma::ATTR_SCAN_RADAR_STRENGTH};
+use infinity_core::consts::dogma::interdiction::{ATTR_SPEED_BOOST_FACTOR, ATTR_SPEED_BOOST_FACTOR_BONUS, ATTR_SPEED_FACTOR_BONUS};
+
+/// Client inventorycommon/const.py: groupPropulsionModule.
+const GROUP_PROPULSION_MODULE: i32 = 46;
 
 /// Client dogma/const.py: attributeAoeCloudSizeBonus.
 const ATTR_AOE_CLOUD_SIZE_BONUS: i32 = 848;
@@ -156,7 +160,7 @@ pub fn projected_interim_source(attr: i32) -> Option<i32> {
 }
 
 #[derive(Clone, Copy)]
-struct Row { func: &'static str, domain: &'static str, op: i32, modified: i32, modifying: i32, skill: Option<i32> }
+struct Row { func: &'static str, domain: &'static str, op: i32, modified: i32, modifying: i32, skill: Option<i32>, group: Option<i32> }
 
 pub(super) fn supplement(effect: &mut Effect) {
     fighters::supplement(effect);
@@ -164,197 +168,198 @@ pub(super) fn supplement(effect: &mut Effect) {
     let rows: &[Row] = match effect.name.as_deref() {
         // eve/common/script/dogma/online.py: OnlineEffect.
         Some("online") => &[
-            Row { func: "ItemModifier", domain: "shipID", op: MOD_ADD, modified: ATTR_CPU_LOAD, modifying: ATTR_CPU, skill: None },
-            Row { func: "ItemModifier", domain: "shipID", op: MOD_ADD, modified: ATTR_POWER_LOAD, modifying: ATTR_POWER, skill: None },
+            Row { func: "ItemModifier", domain: "shipID", op: MOD_ADD, modified: ATTR_CPU_LOAD, modifying: ATTR_CPU, skill: None, group: None },
+            Row { func: "ItemModifier", domain: "shipID", op: MOD_ADD, modified: ATTR_POWER_LOAD, modifying: ATTR_POWER, skill: None, group: None },
         ],
         // eve/common/script/dogma/fitting.py: LauncherFittedEffect and TurretFittedEffect.
         Some("launcherFitted") => &[
-            Row { func: "ItemModifier", domain: "shipID", op: MOD_SUB, modified: ATTR_LAUNCHER_SLOTS_LEFT, modifying: ATTR_SLOTS, skill: None },
+            Row { func: "ItemModifier", domain: "shipID", op: MOD_SUB, modified: ATTR_LAUNCHER_SLOTS_LEFT, modifying: ATTR_SLOTS, skill: None, group: None },
         ],
         Some("turretFitted") => &[
-            Row { func: "ItemModifier", domain: "shipID", op: MOD_SUB, modified: ATTR_TURRET_SLOTS_LEFT, modifying: ATTR_SLOTS, skill: None },
+            Row { func: "ItemModifier", domain: "shipID", op: MOD_SUB, modified: ATTR_TURRET_SLOTS_LEFT, modifying: ATTR_SLOTS, skill: None, group: None },
         ],
         // eve/common/script/dogma/fitting.py: UpgradeFittedEffect.
         Some("rigSlot") => &[
-            Row { func: "ItemModifier", domain: "shipID", op: MOD_SUB, modified: ATTR_UPGRADE_SLOTS_LEFT, modifying: ATTR_SLOTS, skill: None },
-            Row { func: "ItemModifier", domain: "shipID", op: MOD_ADD, modified: ATTR_UPGRADE_LOAD, modifying: ATTR_UPGRADE_COST, skill: None },
+            Row { func: "ItemModifier", domain: "shipID", op: MOD_SUB, modified: ATTR_UPGRADE_SLOTS_LEFT, modifying: ATTR_SLOTS, skill: None, group: None },
+            Row { func: "ItemModifier", domain: "shipID", op: MOD_ADD, modified: ATTR_UPGRADE_LOAD, modifying: ATTR_UPGRADE_COST, skill: None, group: None },
         ],
         // eve/common/script/dogma/pythonEffects/remoteWebifierFalloff.py: BaseRemoteWebifierFalloff.
         Some("remoteWebifierFalloff" | "remoteWebifierEntity" | "npcBehaviorWebifier") => &[
-            Row { func: "ItemModifier", domain: "targetID", op: POST_PERCENT, modified: ATTR_MAX_VELOCITY, modifying: ATTR_SPEED_FACTOR_INTERIM, skill: None },
+            Row { func: "ItemModifier", domain: "targetID", op: POST_PERCENT, modified: ATTR_MAX_VELOCITY, modifying: ATTR_SPEED_FACTOR_INTERIM, skill: None, group: None },
         ],
         // eve/common/script/dogma/pythonEffects/remoteTargetPaintFalloff.py: BaseRemoteTargetPaintFalloff.
         Some("remoteTargetPaintFalloff" | "remoteTargetPaintEntity" | "behaviorTargetPainter") => &[
-            Row { func: "ItemModifier", domain: "targetID", op: POST_PERCENT, modified: ATTR_SIGNATURE_RADIUS, modifying: ATTR_SIGNATURE_RADIUS_BONUS_INTERIM, skill: None },
+            Row { func: "ItemModifier", domain: "targetID", op: POST_PERCENT, modified: ATTR_SIGNATURE_RADIUS, modifying: ATTR_SIGNATURE_RADIUS_BONUS_INTERIM, skill: None, group: None },
         ],
         // eve/common/script/dogma/pythonEffects/sensorFalloff.py: BaseSensorFalloffEffect.
         Some("remoteSensorDampFalloff" | "remoteSensorDampEntity" | "behaviorSensorDampener") => &[
-            Row { func: "ItemModifier", domain: "targetID", op: POST_PERCENT, modified: ATTR_SCAN_GRAVIMETRIC_STRENGTH, modifying: ATTR_SCAN_GRAVIMETRIC_STRENGTH_PERCENT_INTERIM, skill: None },
-            Row { func: "ItemModifier", domain: "targetID", op: POST_PERCENT, modified: ATTR_SCAN_LADAR_STRENGTH, modifying: ATTR_SCAN_LADAR_STRENGTH_PERCENT_INTERIM, skill: None },
-            Row { func: "ItemModifier", domain: "targetID", op: POST_PERCENT, modified: ATTR_SCAN_MAGNETOMETRIC_STRENGTH, modifying: ATTR_SCAN_MAGNETOMETRIC_STRENGTH_PERCENT_INTERIM, skill: None },
-            Row { func: "ItemModifier", domain: "targetID", op: POST_PERCENT, modified: ATTR_SCAN_RADAR_STRENGTH, modifying: ATTR_SCAN_RADAR_STRENGTH_PERCENT_INTERIM, skill: None },
-            Row { func: "ItemModifier", domain: "targetID", op: POST_PERCENT, modified: ATTR_SCAN_RESOLUTION, modifying: ATTR_SCAN_RESOLUTION_BONUS_INTERIM, skill: None },
-            Row { func: "ItemModifier", domain: "targetID", op: POST_PERCENT, modified: ATTR_MAX_TARGET_RANGE, modifying: ATTR_MAX_TARGET_RANGE_BONUS_INTERIM, skill: None },
+            Row { func: "ItemModifier", domain: "targetID", op: POST_PERCENT, modified: ATTR_SCAN_GRAVIMETRIC_STRENGTH, modifying: ATTR_SCAN_GRAVIMETRIC_STRENGTH_PERCENT_INTERIM, skill: None, group: None },
+            Row { func: "ItemModifier", domain: "targetID", op: POST_PERCENT, modified: ATTR_SCAN_LADAR_STRENGTH, modifying: ATTR_SCAN_LADAR_STRENGTH_PERCENT_INTERIM, skill: None, group: None },
+            Row { func: "ItemModifier", domain: "targetID", op: POST_PERCENT, modified: ATTR_SCAN_MAGNETOMETRIC_STRENGTH, modifying: ATTR_SCAN_MAGNETOMETRIC_STRENGTH_PERCENT_INTERIM, skill: None, group: None },
+            Row { func: "ItemModifier", domain: "targetID", op: POST_PERCENT, modified: ATTR_SCAN_RADAR_STRENGTH, modifying: ATTR_SCAN_RADAR_STRENGTH_PERCENT_INTERIM, skill: None, group: None },
+            Row { func: "ItemModifier", domain: "targetID", op: POST_PERCENT, modified: ATTR_SCAN_RESOLUTION, modifying: ATTR_SCAN_RESOLUTION_BONUS_INTERIM, skill: None, group: None },
+            Row { func: "ItemModifier", domain: "targetID", op: POST_PERCENT, modified: ATTR_MAX_TARGET_RANGE, modifying: ATTR_MAX_TARGET_RANGE_BONUS_INTERIM, skill: None, group: None },
         ],
         // eve/common/script/dogma/pythonEffects/sensorFalloff.py: BaseSensorFalloffEffect.
         Some("remoteSensorBoostFalloff") => &[
-            Row { func: "ItemModifier", domain: "targetID", op: POST_PERCENT, modified: ATTR_SCAN_GRAVIMETRIC_STRENGTH, modifying: ATTR_SCAN_GRAVIMETRIC_STRENGTH_PERCENT_INTERIM, skill: None },
-            Row { func: "ItemModifier", domain: "targetID", op: POST_PERCENT, modified: ATTR_SCAN_LADAR_STRENGTH, modifying: ATTR_SCAN_LADAR_STRENGTH_PERCENT_INTERIM, skill: None },
-            Row { func: "ItemModifier", domain: "targetID", op: POST_PERCENT, modified: ATTR_SCAN_MAGNETOMETRIC_STRENGTH, modifying: ATTR_SCAN_MAGNETOMETRIC_STRENGTH_PERCENT_INTERIM, skill: None },
-            Row { func: "ItemModifier", domain: "targetID", op: POST_PERCENT, modified: ATTR_SCAN_RADAR_STRENGTH, modifying: ATTR_SCAN_RADAR_STRENGTH_PERCENT_INTERIM, skill: None },
-            Row { func: "ItemModifier", domain: "targetID", op: POST_PERCENT, modified: ATTR_SCAN_RESOLUTION, modifying: ATTR_SCAN_RESOLUTION_BONUS_INTERIM, skill: None },
-            Row { func: "ItemModifier", domain: "targetID", op: POST_PERCENT, modified: ATTR_MAX_TARGET_RANGE, modifying: ATTR_MAX_TARGET_RANGE_BONUS_INTERIM, skill: None },
+            Row { func: "ItemModifier", domain: "targetID", op: POST_PERCENT, modified: ATTR_SCAN_GRAVIMETRIC_STRENGTH, modifying: ATTR_SCAN_GRAVIMETRIC_STRENGTH_PERCENT_INTERIM, skill: None, group: None },
+            Row { func: "ItemModifier", domain: "targetID", op: POST_PERCENT, modified: ATTR_SCAN_LADAR_STRENGTH, modifying: ATTR_SCAN_LADAR_STRENGTH_PERCENT_INTERIM, skill: None, group: None },
+            Row { func: "ItemModifier", domain: "targetID", op: POST_PERCENT, modified: ATTR_SCAN_MAGNETOMETRIC_STRENGTH, modifying: ATTR_SCAN_MAGNETOMETRIC_STRENGTH_PERCENT_INTERIM, skill: None, group: None },
+            Row { func: "ItemModifier", domain: "targetID", op: POST_PERCENT, modified: ATTR_SCAN_RADAR_STRENGTH, modifying: ATTR_SCAN_RADAR_STRENGTH_PERCENT_INTERIM, skill: None, group: None },
+            Row { func: "ItemModifier", domain: "targetID", op: POST_PERCENT, modified: ATTR_SCAN_RESOLUTION, modifying: ATTR_SCAN_RESOLUTION_BONUS_INTERIM, skill: None, group: None },
+            Row { func: "ItemModifier", domain: "targetID", op: POST_PERCENT, modified: ATTR_MAX_TARGET_RANGE, modifying: ATTR_MAX_TARGET_RANGE_BONUS_INTERIM, skill: None, group: None },
         ],
         // eve/common/script/dogma/pythonEffects/adaptiveHardener.py: BaseAdaptiveHardener.
         Some("adaptiveArmorHardener") => &[
-            Row { func: "ItemModifier", domain: "shipID", op: PRE_MUL, modified: ATTR_ARMOR_EM_DAMAGE_RESONANCE, modifying: ATTR_ARMOR_EM_DAMAGE_RESONANCE, skill: None },
-            Row { func: "ItemModifier", domain: "shipID", op: PRE_MUL, modified: ATTR_ARMOR_EXPLOSIVE_DAMAGE_RESONANCE, modifying: ATTR_ARMOR_EXPLOSIVE_DAMAGE_RESONANCE, skill: None },
-            Row { func: "ItemModifier", domain: "shipID", op: PRE_MUL, modified: ATTR_ARMOR_KINETIC_DAMAGE_RESONANCE, modifying: ATTR_ARMOR_KINETIC_DAMAGE_RESONANCE, skill: None },
-            Row { func: "ItemModifier", domain: "shipID", op: PRE_MUL, modified: ATTR_ARMOR_THERMAL_DAMAGE_RESONANCE, modifying: ATTR_ARMOR_THERMAL_DAMAGE_RESONANCE, skill: None },
+            Row { func: "ItemModifier", domain: "shipID", op: PRE_MUL, modified: ATTR_ARMOR_EM_DAMAGE_RESONANCE, modifying: ATTR_ARMOR_EM_DAMAGE_RESONANCE, skill: None, group: None },
+            Row { func: "ItemModifier", domain: "shipID", op: PRE_MUL, modified: ATTR_ARMOR_EXPLOSIVE_DAMAGE_RESONANCE, modifying: ATTR_ARMOR_EXPLOSIVE_DAMAGE_RESONANCE, skill: None, group: None },
+            Row { func: "ItemModifier", domain: "shipID", op: PRE_MUL, modified: ATTR_ARMOR_KINETIC_DAMAGE_RESONANCE, modifying: ATTR_ARMOR_KINETIC_DAMAGE_RESONANCE, skill: None, group: None },
+            Row { func: "ItemModifier", domain: "shipID", op: PRE_MUL, modified: ATTR_ARMOR_THERMAL_DAMAGE_RESONANCE, modifying: ATTR_ARMOR_THERMAL_DAMAGE_RESONANCE, skill: None, group: None },
         ],
         // eve/common/script/dogma/pythonEffects/emergencyHullEnergizer.py: EmergencyHullEnergizer.
         Some("emergencyHullEnergizer") => &[
-            Row { func: "ItemModifier", domain: "shipID", op: POST_MUL, modified: ATTR_STRUCTURE_EM_DAMAGE_RESONANCE, modifying: ATTR_HULL_EM_DAMAGE_RESONANCE, skill: None },
-            Row { func: "ItemModifier", domain: "shipID", op: POST_MUL, modified: ATTR_STRUCTURE_THERMAL_DAMAGE_RESONANCE, modifying: ATTR_HULL_THERMAL_DAMAGE_RESONANCE, skill: None },
-            Row { func: "ItemModifier", domain: "shipID", op: POST_MUL, modified: ATTR_STRUCTURE_KINETIC_DAMAGE_RESONANCE, modifying: ATTR_HULL_KINETIC_DAMAGE_RESONANCE, skill: None },
-            Row { func: "ItemModifier", domain: "shipID", op: POST_MUL, modified: ATTR_STRUCTURE_EXPLOSIVE_DAMAGE_RESONANCE, modifying: ATTR_HULL_EXPLOSIVE_DAMAGE_RESONANCE, skill: None },
+            Row { func: "ItemModifier", domain: "shipID", op: POST_MUL, modified: ATTR_STRUCTURE_EM_DAMAGE_RESONANCE, modifying: ATTR_HULL_EM_DAMAGE_RESONANCE, skill: None, group: None },
+            Row { func: "ItemModifier", domain: "shipID", op: POST_MUL, modified: ATTR_STRUCTURE_THERMAL_DAMAGE_RESONANCE, modifying: ATTR_HULL_THERMAL_DAMAGE_RESONANCE, skill: None, group: None },
+            Row { func: "ItemModifier", domain: "shipID", op: POST_MUL, modified: ATTR_STRUCTURE_KINETIC_DAMAGE_RESONANCE, modifying: ATTR_HULL_KINETIC_DAMAGE_RESONANCE, skill: None, group: None },
+            Row { func: "ItemModifier", domain: "shipID", op: POST_MUL, modified: ATTR_STRUCTURE_EXPLOSIVE_DAMAGE_RESONANCE, modifying: ATTR_HULL_EXPLOSIVE_DAMAGE_RESONANCE, skill: None, group: None },
         ],
         // eve/common/script/dogma/pythonEffects/bastionMode.py: BaseBastionMode.
         Some("moduleBonusBastionModule") => &[
-            Row { func: "ItemModifier", domain: "shipID", op: POST_ASSIGN, modified: ATTR_MAX_LOCKED_TARGETS, modifying: ATTR_MAX_LOCKED_TARGETS, skill: None },
-            Row { func: "ItemModifier", domain: "shipID", op: PRE_MUL, modified: ATTR_SCAN_RESOLUTION, modifying: ATTR_SCAN_RESOLUTION_MULTIPLIER, skill: None },
-            Row { func: "ItemModifier", domain: "shipID", op: POST_PERCENT, modified: ATTR_MAX_VELOCITY, modifying: ATTR_SPEED_FACTOR, skill: None },
-            Row { func: "ItemModifier", domain: "shipID", op: MOD_ADD, modified: ATTR_WARP_SCRAMBLE_STATUS, modifying: ATTR_SIEGE_MODE_WARP_STATUS, skill: None },
-            Row { func: "ItemModifier", domain: "shipID", op: POST_MUL, modified: ATTR_MASS, modifying: ATTR_SIEGE_MASS_MULTIPLIER, skill: None },
-            Row { func: "ItemModifier", domain: "shipID", op: POST_ASSIGN, modified: ATTR_DISALLOW_OFFENSIVE_MODIFIERS, modifying: ATTR_DISALLOW_OFFENSIVE_MODIFIERS, skill: None },
-            Row { func: "ItemModifier", domain: "shipID", op: PRE_MUL, modified: ATTR_ARMOR_EM_DAMAGE_RESONANCE, modifying: ATTR_ARMOR_EM_DAMAGE_RESONANCE, skill: None },
-            Row { func: "ItemModifier", domain: "shipID", op: PRE_MUL, modified: ATTR_ARMOR_EXPLOSIVE_DAMAGE_RESONANCE, modifying: ATTR_ARMOR_EXPLOSIVE_DAMAGE_RESONANCE, skill: None },
-            Row { func: "ItemModifier", domain: "shipID", op: PRE_MUL, modified: ATTR_ARMOR_KINETIC_DAMAGE_RESONANCE, modifying: ATTR_ARMOR_KINETIC_DAMAGE_RESONANCE, skill: None },
-            Row { func: "ItemModifier", domain: "shipID", op: PRE_MUL, modified: ATTR_ARMOR_THERMAL_DAMAGE_RESONANCE, modifying: ATTR_ARMOR_THERMAL_DAMAGE_RESONANCE, skill: None },
-            Row { func: "ItemModifier", domain: "shipID", op: PRE_MUL, modified: ATTR_STRUCTURE_EM_DAMAGE_RESONANCE, modifying: ATTR_HULL_EM_DAMAGE_RESONANCE, skill: None },
-            Row { func: "ItemModifier", domain: "shipID", op: PRE_MUL, modified: ATTR_STRUCTURE_EXPLOSIVE_DAMAGE_RESONANCE, modifying: ATTR_HULL_EXPLOSIVE_DAMAGE_RESONANCE, skill: None },
-            Row { func: "ItemModifier", domain: "shipID", op: PRE_MUL, modified: ATTR_STRUCTURE_KINETIC_DAMAGE_RESONANCE, modifying: ATTR_HULL_KINETIC_DAMAGE_RESONANCE, skill: None },
-            Row { func: "ItemModifier", domain: "shipID", op: PRE_MUL, modified: ATTR_STRUCTURE_THERMAL_DAMAGE_RESONANCE, modifying: ATTR_HULL_THERMAL_DAMAGE_RESONANCE, skill: None },
-            Row { func: "ItemModifier", domain: "shipID", op: PRE_MUL, modified: ATTR_SHIELD_EM_DAMAGE_RESONANCE, modifying: ATTR_SHIELD_EM_DAMAGE_RESONANCE, skill: None },
-            Row { func: "ItemModifier", domain: "shipID", op: PRE_MUL, modified: ATTR_SHIELD_EXPLOSIVE_DAMAGE_RESONANCE, modifying: ATTR_SHIELD_EXPLOSIVE_DAMAGE_RESONANCE, skill: None },
-            Row { func: "ItemModifier", domain: "shipID", op: PRE_MUL, modified: ATTR_SHIELD_KINETIC_DAMAGE_RESONANCE, modifying: ATTR_SHIELD_KINETIC_DAMAGE_RESONANCE, skill: None },
-            Row { func: "ItemModifier", domain: "shipID", op: PRE_MUL, modified: ATTR_SHIELD_THERMAL_DAMAGE_RESONANCE, modifying: ATTR_SHIELD_THERMAL_DAMAGE_RESONANCE, skill: None },
-            Row { func: "LocationRequiredSkillModifier", domain: "shipID", op: POST_PERCENT, modified: ATTR_ARMOR_DAMAGE_AMOUNT, modifying: ATTR_ARMOR_DAMAGE_AMOUNT_BONUS, skill: Some(BASTION_SKILL_21803) },
-            Row { func: "LocationRequiredSkillModifier", domain: "shipID", op: POST_PERCENT, modified: ATTR_DURATION, modifying: ATTR_ARMOR_DAMAGE_DURATION_BONUS, skill: Some(BASTION_SKILL_21803) },
-            Row { func: "LocationRequiredSkillModifier", domain: "shipID", op: POST_PERCENT, modified: ATTR_SHIELD_BONUS, modifying: ATTR_SHIELD_BOOST_MULTIPLIER, skill: Some(BASTION_SKILL_21802) },
-            Row { func: "LocationRequiredSkillModifier", domain: "shipID", op: POST_PERCENT, modified: ATTR_DURATION, modifying: ATTR_SHIELD_BONUS_DURATION_BONUS, skill: Some(BASTION_SKILL_21802) },
-            Row { func: "LocationRequiredSkillModifier", domain: "shipID", op: POST_PERCENT, modified: ATTR_DAMAGE_MULTIPLIER, modifying: ATTR_DAMAGE_MULTIPLIER_BONUS, skill: Some(BASTION_SKILL_21666) },
-            Row { func: "LocationRequiredSkillModifier", domain: "shipID", op: POST_PERCENT, modified: ATTR_TRACKING_SPEED, modifying: ATTR_TRACKING_SPEED_BONUS, skill: Some(BASTION_SKILL_21666) },
-            Row { func: "LocationRequiredSkillModifier", domain: "shipID", op: POST_PERCENT, modified: ATTR_DAMAGE_MULTIPLIER, modifying: ATTR_DAMAGE_MULTIPLIER_BONUS, skill: Some(BASTION_SKILL_20327) },
-            Row { func: "LocationRequiredSkillModifier", domain: "shipID", op: POST_PERCENT, modified: ATTR_TRACKING_SPEED, modifying: ATTR_TRACKING_SPEED_BONUS, skill: Some(BASTION_SKILL_20327) },
-            Row { func: "LocationRequiredSkillModifier", domain: "shipID", op: POST_PERCENT, modified: ATTR_DAMAGE_MULTIPLIER, modifying: ATTR_DAMAGE_MULTIPLIER_BONUS, skill: Some(BASTION_SKILL_21667) },
-            Row { func: "LocationRequiredSkillModifier", domain: "shipID", op: POST_PERCENT, modified: ATTR_TRACKING_SPEED, modifying: ATTR_TRACKING_SPEED_BONUS, skill: Some(BASTION_SKILL_21667) },
-            Row { func: "LocationRequiredSkillModifier", domain: "shipID", op: POST_PERCENT, modified: ATTR_MAX_RANGE, modifying: ATTR_MAX_RANGE_BONUS, skill: Some(BASTION_SKILL_3309) },
-            Row { func: "LocationRequiredSkillModifier", domain: "shipID", op: POST_PERCENT, modified: ATTR_MAX_RANGE, modifying: ATTR_MAX_RANGE_BONUS, skill: Some(BASTION_SKILL_3307) },
-            Row { func: "LocationRequiredSkillModifier", domain: "shipID", op: POST_PERCENT, modified: ATTR_MAX_RANGE, modifying: ATTR_MAX_RANGE_BONUS, skill: Some(BASTION_SKILL_3308) },
-            Row { func: "LocationRequiredSkillModifier", domain: "shipID", op: POST_PERCENT, modified: ATTR_FALLOFF, modifying: ATTR_FALLOFF_BONUS, skill: Some(BASTION_SKILL_3309) },
-            Row { func: "LocationRequiredSkillModifier", domain: "shipID", op: POST_PERCENT, modified: ATTR_FALLOFF, modifying: ATTR_FALLOFF_BONUS, skill: Some(BASTION_SKILL_3307) },
-            Row { func: "LocationRequiredSkillModifier", domain: "shipID", op: POST_PERCENT, modified: ATTR_FALLOFF, modifying: ATTR_FALLOFF_BONUS, skill: Some(BASTION_SKILL_3308) },
-            Row { func: "LocationRequiredSkillModifier", domain: "shipID", op: POST_PERCENT, modified: ATTR_ARMOR_DAMAGE_AMOUNT, modifying: ATTR_ARMOR_DAMAGE_AMOUNT_BONUS, skill: Some(BASTION_SKILL_3393) },
-            Row { func: "LocationRequiredSkillModifier", domain: "shipID", op: POST_PERCENT, modified: ATTR_SHIELD_BONUS, modifying: ATTR_SHIELD_BOOST_MULTIPLIER, skill: Some(BASTION_SKILL_3416) },
-            Row { func: "LocationRequiredSkillModifier", domain: "shipID", op: MOD_ADD, modified: ATTR_ACTIVATION_BLOCKED, modifying: ATTR_ACTIVATION_BLOCKED_STRENGTH, skill: Some(BASTION_SKILL_4385) },
-            Row { func: "OwnerRequiredSkillModifier", domain: "charID", op: POST_PERCENT, modified: ATTR_MAX_VELOCITY, modifying: ATTR_MISSILE_VELOCITY_BONUS, skill: Some(BASTION_SKILL_3324) },
-            Row { func: "OwnerRequiredSkillModifier", domain: "charID", op: POST_PERCENT, modified: ATTR_AOE_VELOCITY, modifying: ATTR_AOE_VELOCITY_BONUS, skill: Some(BASTION_SKILL_32435) },
-            Row { func: "OwnerRequiredSkillModifier", domain: "charID", op: POST_PERCENT, modified: ATTR_KINETIC_DAMAGE, modifying: ATTR_DAMAGE_MULTIPLIER_BONUS, skill: Some(BASTION_SKILL_32435) },
-            Row { func: "OwnerRequiredSkillModifier", domain: "charID", op: POST_PERCENT, modified: ATTR_EM_DAMAGE, modifying: ATTR_DAMAGE_MULTIPLIER_BONUS, skill: Some(BASTION_SKILL_32435) },
-            Row { func: "OwnerRequiredSkillModifier", domain: "charID", op: POST_PERCENT, modified: ATTR_EXPLOSIVE_DAMAGE, modifying: ATTR_DAMAGE_MULTIPLIER_BONUS, skill: Some(BASTION_SKILL_32435) },
-            Row { func: "OwnerRequiredSkillModifier", domain: "charID", op: POST_PERCENT, modified: ATTR_EM_DAMAGE, modifying: ATTR_DAMAGE_MULTIPLIER_BONUS, skill: Some(BASTION_SKILL_21668) },
-            Row { func: "OwnerRequiredSkillModifier", domain: "charID", op: POST_PERCENT, modified: ATTR_EXPLOSIVE_DAMAGE, modifying: ATTR_DAMAGE_MULTIPLIER_BONUS, skill: Some(BASTION_SKILL_21668) },
-            Row { func: "OwnerRequiredSkillModifier", domain: "charID", op: POST_PERCENT, modified: ATTR_KINETIC_DAMAGE, modifying: ATTR_DAMAGE_MULTIPLIER_BONUS, skill: Some(BASTION_SKILL_21668) },
-            Row { func: "OwnerRequiredSkillModifier", domain: "charID", op: POST_PERCENT, modified: ATTR_THERMAL_DAMAGE, modifying: ATTR_DAMAGE_MULTIPLIER_BONUS, skill: Some(BASTION_SKILL_21668) },
-            Row { func: "OwnerRequiredSkillModifier", domain: "charID", op: POST_PERCENT, modified: ATTR_AOE_VELOCITY, modifying: ATTR_AOE_VELOCITY_BONUS, skill: Some(BASTION_SKILL_21668) },
-            Row { func: "OwnerRequiredSkillModifier", domain: "charID", op: POST_PERCENT, modified: ATTR_AOE_FALLOFF, modifying: ATTR_AOE_FALLOFF_BONUS, skill: Some(BASTION_SKILL_21668) },
-            Row { func: "OwnerRequiredSkillModifier", domain: "charID", op: POST_PERCENT, modified: ATTR_MAX_VELOCITY, modifying: ATTR_MISSILE_VELOCITY_BONUS, skill: Some(BASTION_SKILL_3325) },
-            Row { func: "OwnerRequiredSkillModifier", domain: "charID", op: POST_PERCENT, modified: ATTR_MAX_VELOCITY, modifying: ATTR_MISSILE_VELOCITY_BONUS, skill: Some(BASTION_SKILL_3326) },
+            Row { func: "ItemModifier", domain: "shipID", op: POST_ASSIGN, modified: ATTR_MAX_LOCKED_TARGETS, modifying: ATTR_MAX_LOCKED_TARGETS, skill: None, group: None },
+            Row { func: "ItemModifier", domain: "shipID", op: PRE_MUL, modified: ATTR_SCAN_RESOLUTION, modifying: ATTR_SCAN_RESOLUTION_MULTIPLIER, skill: None, group: None },
+            Row { func: "ItemModifier", domain: "shipID", op: POST_PERCENT, modified: ATTR_MAX_VELOCITY, modifying: ATTR_SPEED_FACTOR, skill: None, group: None },
+            Row { func: "ItemModifier", domain: "shipID", op: MOD_ADD, modified: ATTR_WARP_SCRAMBLE_STATUS, modifying: ATTR_SIEGE_MODE_WARP_STATUS, skill: None, group: None },
+            Row { func: "ItemModifier", domain: "shipID", op: POST_MUL, modified: ATTR_MASS, modifying: ATTR_SIEGE_MASS_MULTIPLIER, skill: None, group: None },
+            Row { func: "ItemModifier", domain: "shipID", op: POST_ASSIGN, modified: ATTR_DISALLOW_OFFENSIVE_MODIFIERS, modifying: ATTR_DISALLOW_OFFENSIVE_MODIFIERS, skill: None, group: None },
+            Row { func: "ItemModifier", domain: "shipID", op: PRE_MUL, modified: ATTR_ARMOR_EM_DAMAGE_RESONANCE, modifying: ATTR_ARMOR_EM_DAMAGE_RESONANCE, skill: None, group: None },
+            Row { func: "ItemModifier", domain: "shipID", op: PRE_MUL, modified: ATTR_ARMOR_EXPLOSIVE_DAMAGE_RESONANCE, modifying: ATTR_ARMOR_EXPLOSIVE_DAMAGE_RESONANCE, skill: None, group: None },
+            Row { func: "ItemModifier", domain: "shipID", op: PRE_MUL, modified: ATTR_ARMOR_KINETIC_DAMAGE_RESONANCE, modifying: ATTR_ARMOR_KINETIC_DAMAGE_RESONANCE, skill: None, group: None },
+            Row { func: "ItemModifier", domain: "shipID", op: PRE_MUL, modified: ATTR_ARMOR_THERMAL_DAMAGE_RESONANCE, modifying: ATTR_ARMOR_THERMAL_DAMAGE_RESONANCE, skill: None, group: None },
+            Row { func: "ItemModifier", domain: "shipID", op: PRE_MUL, modified: ATTR_STRUCTURE_EM_DAMAGE_RESONANCE, modifying: ATTR_HULL_EM_DAMAGE_RESONANCE, skill: None, group: None },
+            Row { func: "ItemModifier", domain: "shipID", op: PRE_MUL, modified: ATTR_STRUCTURE_EXPLOSIVE_DAMAGE_RESONANCE, modifying: ATTR_HULL_EXPLOSIVE_DAMAGE_RESONANCE, skill: None, group: None },
+            Row { func: "ItemModifier", domain: "shipID", op: PRE_MUL, modified: ATTR_STRUCTURE_KINETIC_DAMAGE_RESONANCE, modifying: ATTR_HULL_KINETIC_DAMAGE_RESONANCE, skill: None, group: None },
+            Row { func: "ItemModifier", domain: "shipID", op: PRE_MUL, modified: ATTR_STRUCTURE_THERMAL_DAMAGE_RESONANCE, modifying: ATTR_HULL_THERMAL_DAMAGE_RESONANCE, skill: None, group: None },
+            Row { func: "ItemModifier", domain: "shipID", op: PRE_MUL, modified: ATTR_SHIELD_EM_DAMAGE_RESONANCE, modifying: ATTR_SHIELD_EM_DAMAGE_RESONANCE, skill: None, group: None },
+            Row { func: "ItemModifier", domain: "shipID", op: PRE_MUL, modified: ATTR_SHIELD_EXPLOSIVE_DAMAGE_RESONANCE, modifying: ATTR_SHIELD_EXPLOSIVE_DAMAGE_RESONANCE, skill: None, group: None },
+            Row { func: "ItemModifier", domain: "shipID", op: PRE_MUL, modified: ATTR_SHIELD_KINETIC_DAMAGE_RESONANCE, modifying: ATTR_SHIELD_KINETIC_DAMAGE_RESONANCE, skill: None, group: None },
+            Row { func: "ItemModifier", domain: "shipID", op: PRE_MUL, modified: ATTR_SHIELD_THERMAL_DAMAGE_RESONANCE, modifying: ATTR_SHIELD_THERMAL_DAMAGE_RESONANCE, skill: None, group: None },
+            Row { func: "LocationRequiredSkillModifier", domain: "shipID", op: POST_PERCENT, modified: ATTR_ARMOR_DAMAGE_AMOUNT, modifying: ATTR_ARMOR_DAMAGE_AMOUNT_BONUS, skill: Some(BASTION_SKILL_21803), group: None },
+            Row { func: "LocationRequiredSkillModifier", domain: "shipID", op: POST_PERCENT, modified: ATTR_DURATION, modifying: ATTR_ARMOR_DAMAGE_DURATION_BONUS, skill: Some(BASTION_SKILL_21803), group: None },
+            Row { func: "LocationRequiredSkillModifier", domain: "shipID", op: POST_PERCENT, modified: ATTR_SHIELD_BONUS, modifying: ATTR_SHIELD_BOOST_MULTIPLIER, skill: Some(BASTION_SKILL_21802), group: None },
+            Row { func: "LocationRequiredSkillModifier", domain: "shipID", op: POST_PERCENT, modified: ATTR_DURATION, modifying: ATTR_SHIELD_BONUS_DURATION_BONUS, skill: Some(BASTION_SKILL_21802), group: None },
+            Row { func: "LocationRequiredSkillModifier", domain: "shipID", op: POST_PERCENT, modified: ATTR_DAMAGE_MULTIPLIER, modifying: ATTR_DAMAGE_MULTIPLIER_BONUS, skill: Some(BASTION_SKILL_21666), group: None },
+            Row { func: "LocationRequiredSkillModifier", domain: "shipID", op: POST_PERCENT, modified: ATTR_TRACKING_SPEED, modifying: ATTR_TRACKING_SPEED_BONUS, skill: Some(BASTION_SKILL_21666), group: None },
+            Row { func: "LocationRequiredSkillModifier", domain: "shipID", op: POST_PERCENT, modified: ATTR_DAMAGE_MULTIPLIER, modifying: ATTR_DAMAGE_MULTIPLIER_BONUS, skill: Some(BASTION_SKILL_20327), group: None },
+            Row { func: "LocationRequiredSkillModifier", domain: "shipID", op: POST_PERCENT, modified: ATTR_TRACKING_SPEED, modifying: ATTR_TRACKING_SPEED_BONUS, skill: Some(BASTION_SKILL_20327), group: None },
+            Row { func: "LocationRequiredSkillModifier", domain: "shipID", op: POST_PERCENT, modified: ATTR_DAMAGE_MULTIPLIER, modifying: ATTR_DAMAGE_MULTIPLIER_BONUS, skill: Some(BASTION_SKILL_21667), group: None },
+            Row { func: "LocationRequiredSkillModifier", domain: "shipID", op: POST_PERCENT, modified: ATTR_TRACKING_SPEED, modifying: ATTR_TRACKING_SPEED_BONUS, skill: Some(BASTION_SKILL_21667), group: None },
+            Row { func: "LocationRequiredSkillModifier", domain: "shipID", op: POST_PERCENT, modified: ATTR_MAX_RANGE, modifying: ATTR_MAX_RANGE_BONUS, skill: Some(BASTION_SKILL_3309), group: None },
+            Row { func: "LocationRequiredSkillModifier", domain: "shipID", op: POST_PERCENT, modified: ATTR_MAX_RANGE, modifying: ATTR_MAX_RANGE_BONUS, skill: Some(BASTION_SKILL_3307), group: None },
+            Row { func: "LocationRequiredSkillModifier", domain: "shipID", op: POST_PERCENT, modified: ATTR_MAX_RANGE, modifying: ATTR_MAX_RANGE_BONUS, skill: Some(BASTION_SKILL_3308), group: None },
+            Row { func: "LocationRequiredSkillModifier", domain: "shipID", op: POST_PERCENT, modified: ATTR_FALLOFF, modifying: ATTR_FALLOFF_BONUS, skill: Some(BASTION_SKILL_3309), group: None },
+            Row { func: "LocationRequiredSkillModifier", domain: "shipID", op: POST_PERCENT, modified: ATTR_FALLOFF, modifying: ATTR_FALLOFF_BONUS, skill: Some(BASTION_SKILL_3307), group: None },
+            Row { func: "LocationRequiredSkillModifier", domain: "shipID", op: POST_PERCENT, modified: ATTR_FALLOFF, modifying: ATTR_FALLOFF_BONUS, skill: Some(BASTION_SKILL_3308), group: None },
+            Row { func: "LocationRequiredSkillModifier", domain: "shipID", op: POST_PERCENT, modified: ATTR_ARMOR_DAMAGE_AMOUNT, modifying: ATTR_ARMOR_DAMAGE_AMOUNT_BONUS, skill: Some(BASTION_SKILL_3393), group: None },
+            Row { func: "LocationRequiredSkillModifier", domain: "shipID", op: POST_PERCENT, modified: ATTR_SHIELD_BONUS, modifying: ATTR_SHIELD_BOOST_MULTIPLIER, skill: Some(BASTION_SKILL_3416), group: None },
+            Row { func: "LocationRequiredSkillModifier", domain: "shipID", op: MOD_ADD, modified: ATTR_ACTIVATION_BLOCKED, modifying: ATTR_ACTIVATION_BLOCKED_STRENGTH, skill: Some(BASTION_SKILL_4385), group: None },
+            Row { func: "OwnerRequiredSkillModifier", domain: "charID", op: POST_PERCENT, modified: ATTR_MAX_VELOCITY, modifying: ATTR_MISSILE_VELOCITY_BONUS, skill: Some(BASTION_SKILL_3324), group: None },
+            Row { func: "OwnerRequiredSkillModifier", domain: "charID", op: POST_PERCENT, modified: ATTR_AOE_VELOCITY, modifying: ATTR_AOE_VELOCITY_BONUS, skill: Some(BASTION_SKILL_32435), group: None },
+            Row { func: "OwnerRequiredSkillModifier", domain: "charID", op: POST_PERCENT, modified: ATTR_KINETIC_DAMAGE, modifying: ATTR_DAMAGE_MULTIPLIER_BONUS, skill: Some(BASTION_SKILL_32435), group: None },
+            Row { func: "OwnerRequiredSkillModifier", domain: "charID", op: POST_PERCENT, modified: ATTR_EM_DAMAGE, modifying: ATTR_DAMAGE_MULTIPLIER_BONUS, skill: Some(BASTION_SKILL_32435), group: None },
+            Row { func: "OwnerRequiredSkillModifier", domain: "charID", op: POST_PERCENT, modified: ATTR_EXPLOSIVE_DAMAGE, modifying: ATTR_DAMAGE_MULTIPLIER_BONUS, skill: Some(BASTION_SKILL_32435), group: None },
+            Row { func: "OwnerRequiredSkillModifier", domain: "charID", op: POST_PERCENT, modified: ATTR_EM_DAMAGE, modifying: ATTR_DAMAGE_MULTIPLIER_BONUS, skill: Some(BASTION_SKILL_21668), group: None },
+            Row { func: "OwnerRequiredSkillModifier", domain: "charID", op: POST_PERCENT, modified: ATTR_EXPLOSIVE_DAMAGE, modifying: ATTR_DAMAGE_MULTIPLIER_BONUS, skill: Some(BASTION_SKILL_21668), group: None },
+            Row { func: "OwnerRequiredSkillModifier", domain: "charID", op: POST_PERCENT, modified: ATTR_KINETIC_DAMAGE, modifying: ATTR_DAMAGE_MULTIPLIER_BONUS, skill: Some(BASTION_SKILL_21668), group: None },
+            Row { func: "OwnerRequiredSkillModifier", domain: "charID", op: POST_PERCENT, modified: ATTR_THERMAL_DAMAGE, modifying: ATTR_DAMAGE_MULTIPLIER_BONUS, skill: Some(BASTION_SKILL_21668), group: None },
+            Row { func: "OwnerRequiredSkillModifier", domain: "charID", op: POST_PERCENT, modified: ATTR_AOE_VELOCITY, modifying: ATTR_AOE_VELOCITY_BONUS, skill: Some(BASTION_SKILL_21668), group: None },
+            Row { func: "OwnerRequiredSkillModifier", domain: "charID", op: POST_PERCENT, modified: ATTR_AOE_FALLOFF, modifying: ATTR_AOE_FALLOFF_BONUS, skill: Some(BASTION_SKILL_21668), group: None },
+            Row { func: "OwnerRequiredSkillModifier", domain: "charID", op: POST_PERCENT, modified: ATTR_MAX_VELOCITY, modifying: ATTR_MISSILE_VELOCITY_BONUS, skill: Some(BASTION_SKILL_3325), group: None },
+            Row { func: "OwnerRequiredSkillModifier", domain: "charID", op: POST_PERCENT, modified: ATTR_MAX_VELOCITY, modifying: ATTR_MISSILE_VELOCITY_BONUS, skill: Some(BASTION_SKILL_3326), group: None },
         ],
         // eve/common/script/dogma/pythonEffects/microJumpDrive.py: BaseMicroJumpDrive.
         Some("microJumpDrive") => &[
-            Row { func: "ItemModifier", domain: "shipID", op: POST_PERCENT, modified: ATTR_SIGNATURE_RADIUS, modifying: ATTR_SIGNATURE_RADIUS_BONUS_PERCENT, skill: None },
+            Row { func: "ItemModifier", domain: "shipID", op: POST_PERCENT, modified: ATTR_SIGNATURE_RADIUS, modifying: ATTR_SIGNATURE_RADIUS_BONUS_PERCENT, skill: None, group: None },
         ],
         // eve/common/script/dogma/pythonEffects/microJumpPortalDrive.py:
         // BaseMicroJumpPortalDrive (both effect IDs); its disallowTethering
         // ModAdd has no server consumer and is not represented.
         Some("microJumpPortalDrive") | Some("microJumpPortalDriveCapital") => &[
-            Row { func: "ItemModifier", domain: "shipID", op: POST_PERCENT, modified: ATTR_SIGNATURE_RADIUS, modifying: ATTR_SIGNATURE_RADIUS_BONUS_PERCENT, skill: None },
+            Row { func: "ItemModifier", domain: "shipID", op: POST_PERCENT, modified: ATTR_SIGNATURE_RADIUS, modifying: ATTR_SIGNATURE_RADIUS_BONUS_PERCENT, skill: None, group: None },
         ],
         // eve/common/script/dogma/pythonEffects/propulsionModules.py: Afterburner.
         Some("moduleBonusAfterburner") => &[
-            Row { func: "ItemModifier", domain: "shipID", op: MOD_ADD, modified: ATTR_MASS, modifying: ATTR_MASS_ADDITION, skill: None },
+            Row { func: "ItemModifier", domain: "shipID", op: MOD_ADD, modified: ATTR_MASS, modifying: ATTR_MASS_ADDITION, skill: None, group: None },
         ],
         // eve/common/script/dogma/pythonEffects/propulsionModules.py: Microwarpdrive.
         Some("moduleBonusMicrowarpdrive") => &[
-            Row { func: "ItemModifier", domain: "shipID", op: MOD_ADD, modified: ATTR_MASS, modifying: ATTR_MASS_ADDITION, skill: None },
-            Row { func: "ItemModifier", domain: "shipID", op: POST_PERCENT, modified: ATTR_SIGNATURE_RADIUS, modifying: ATTR_SIGNATURE_RADIUS_BONUS, skill: None },
+            Row { func: "ItemModifier", domain: "shipID", op: MOD_ADD, modified: ATTR_MASS, modifying: ATTR_MASS_ADDITION, skill: None, group: None },
+            Row { func: "ItemModifier", domain: "shipID", op: POST_PERCENT, modified: ATTR_SIGNATURE_RADIUS, modifying: ATTR_SIGNATURE_RADIUS_BONUS, skill: None, group: None },
         ],
         // eve/common/script/dogma/pythonEffects/remoteTrackingComputer.py: BaseRemoteTrackingComputer.
         Some("shipModuleRemoteTrackingComputer") => &[
-            Row { func: "LocationRequiredSkillModifier", domain: "targetID", op: POST_PERCENT, modified: ATTR_MAX_RANGE, modifying: ATTR_MAX_RANGE_BONUS, skill: Some(TYPE_GUNNERY) },
-            Row { func: "LocationRequiredSkillModifier", domain: "targetID", op: POST_PERCENT, modified: ATTR_FALLOFF, modifying: ATTR_FALLOFF_BONUS, skill: Some(TYPE_GUNNERY) },
-            Row { func: "LocationRequiredSkillModifier", domain: "targetID", op: POST_PERCENT, modified: ATTR_TRACKING_SPEED, modifying: ATTR_TRACKING_SPEED_BONUS, skill: Some(TYPE_GUNNERY) },
+            Row { func: "LocationRequiredSkillModifier", domain: "targetID", op: POST_PERCENT, modified: ATTR_MAX_RANGE, modifying: ATTR_MAX_RANGE_BONUS, skill: Some(TYPE_GUNNERY), group: None },
+            Row { func: "LocationRequiredSkillModifier", domain: "targetID", op: POST_PERCENT, modified: ATTR_FALLOFF, modifying: ATTR_FALLOFF_BONUS, skill: Some(TYPE_GUNNERY), group: None },
+            Row { func: "LocationRequiredSkillModifier", domain: "targetID", op: POST_PERCENT, modified: ATTR_TRACKING_SPEED, modifying: ATTR_TRACKING_SPEED_BONUS, skill: Some(TYPE_GUNNERY), group: None },
         ],
         // eve/common/script/dogma/pythonEffects/weaponDisruptionUtil.py: GetTrackingDisruptionAttributes.
         Some("shipModuleTrackingDisruptor" | "npcBehaviorTrackingDisruptor" | "npcEntityTrackingDisruptor") => &[
-            Row { func: "LocationRequiredSkillModifier", domain: "targetID", op: POST_PERCENT, modified: ATTR_MAX_RANGE, modifying: ATTR_MAX_RANGE_BONUS, skill: Some(TYPE_GUNNERY) },
-            Row { func: "LocationRequiredSkillModifier", domain: "targetID", op: POST_PERCENT, modified: ATTR_FALLOFF, modifying: ATTR_FALLOFF_BONUS, skill: Some(TYPE_GUNNERY) },
-            Row { func: "LocationRequiredSkillModifier", domain: "targetID", op: POST_PERCENT, modified: ATTR_TRACKING_SPEED, modifying: ATTR_TRACKING_SPEED_BONUS, skill: Some(TYPE_GUNNERY) },
+            Row { func: "LocationRequiredSkillModifier", domain: "targetID", op: POST_PERCENT, modified: ATTR_MAX_RANGE, modifying: ATTR_MAX_RANGE_BONUS, skill: Some(TYPE_GUNNERY), group: None },
+            Row { func: "LocationRequiredSkillModifier", domain: "targetID", op: POST_PERCENT, modified: ATTR_FALLOFF, modifying: ATTR_FALLOFF_BONUS, skill: Some(TYPE_GUNNERY), group: None },
+            Row { func: "LocationRequiredSkillModifier", domain: "targetID", op: POST_PERCENT, modified: ATTR_TRACKING_SPEED, modifying: ATTR_TRACKING_SPEED_BONUS, skill: Some(TYPE_GUNNERY), group: None },
         ],
         // eve/common/script/dogma/pythonEffects/weaponDisruptionUtil.py: GetGuidanceDisruptionAttributes.
         Some("shipModuleGuidanceDisruptor" | "npcBehaviorGuidanceDisruptor") => &[
-            Row { func: "LocationRequiredSkillModifier", domain: "targetID", op: POST_PERCENT, modified: ATTR_MAX_VELOCITY, modifying: ATTR_MISSILE_VELOCITY_BONUS, skill: Some(TYPE_MISSILE_LAUNCHER_OPERATION) },
-            Row { func: "LocationRequiredSkillModifier", domain: "targetID", op: POST_PERCENT, modified: ATTR_EXPLOSION_DELAY, modifying: ATTR_EXPLOSION_DELAY_BONUS, skill: Some(TYPE_MISSILE_LAUNCHER_OPERATION) },
-            Row { func: "LocationRequiredSkillModifier", domain: "targetID", op: POST_PERCENT, modified: ATTR_AOE_VELOCITY, modifying: ATTR_AOE_VELOCITY_BONUS, skill: Some(TYPE_MISSILE_LAUNCHER_OPERATION) },
-            Row { func: "LocationRequiredSkillModifier", domain: "targetID", op: POST_PERCENT, modified: ATTR_AOE_CLOUD_SIZE, modifying: ATTR_AOE_CLOUD_SIZE_BONUS, skill: Some(TYPE_MISSILE_LAUNCHER_OPERATION) },
+            Row { func: "LocationRequiredSkillModifier", domain: "targetID", op: POST_PERCENT, modified: ATTR_MAX_VELOCITY, modifying: ATTR_MISSILE_VELOCITY_BONUS, skill: Some(TYPE_MISSILE_LAUNCHER_OPERATION), group: None },
+            Row { func: "LocationRequiredSkillModifier", domain: "targetID", op: POST_PERCENT, modified: ATTR_EXPLOSION_DELAY, modifying: ATTR_EXPLOSION_DELAY_BONUS, skill: Some(TYPE_MISSILE_LAUNCHER_OPERATION), group: None },
+            Row { func: "LocationRequiredSkillModifier", domain: "targetID", op: POST_PERCENT, modified: ATTR_AOE_VELOCITY, modifying: ATTR_AOE_VELOCITY_BONUS, skill: Some(TYPE_MISSILE_LAUNCHER_OPERATION), group: None },
+            Row { func: "LocationRequiredSkillModifier", domain: "targetID", op: POST_PERCENT, modified: ATTR_AOE_CLOUD_SIZE, modifying: ATTR_AOE_CLOUD_SIZE_BONUS, skill: Some(TYPE_MISSILE_LAUNCHER_OPERATION), group: None },
         ],
         // weaponDisruptionUtil.py: GetWeaponDisruptionAttributes (ship target).
         Some("npcEntityWeaponDisruptor") => &[
-            Row { func: "LocationRequiredSkillModifier", domain: "targetID", op: POST_PERCENT, modified: ATTR_MAX_RANGE, modifying: ATTR_MAX_RANGE_BONUS, skill: Some(TYPE_GUNNERY) },
-            Row { func: "LocationRequiredSkillModifier", domain: "targetID", op: POST_PERCENT, modified: ATTR_FALLOFF, modifying: ATTR_FALLOFF_BONUS, skill: Some(TYPE_GUNNERY) },
-            Row { func: "LocationRequiredSkillModifier", domain: "targetID", op: POST_PERCENT, modified: ATTR_TRACKING_SPEED, modifying: ATTR_TRACKING_SPEED_BONUS, skill: Some(TYPE_GUNNERY) },
-            Row { func: "LocationRequiredSkillModifier", domain: "targetID", op: POST_PERCENT, modified: ATTR_MAX_VELOCITY, modifying: ATTR_MISSILE_VELOCITY_BONUS, skill: Some(TYPE_MISSILE_LAUNCHER_OPERATION) },
-            Row { func: "LocationRequiredSkillModifier", domain: "targetID", op: POST_PERCENT, modified: ATTR_EXPLOSION_DELAY, modifying: ATTR_EXPLOSION_DELAY_BONUS, skill: Some(TYPE_MISSILE_LAUNCHER_OPERATION) },
-            Row { func: "LocationRequiredSkillModifier", domain: "targetID", op: POST_PERCENT, modified: ATTR_AOE_VELOCITY, modifying: ATTR_AOE_VELOCITY_BONUS, skill: Some(TYPE_MISSILE_LAUNCHER_OPERATION) },
-            Row { func: "LocationRequiredSkillModifier", domain: "targetID", op: POST_PERCENT, modified: ATTR_AOE_CLOUD_SIZE, modifying: ATTR_AOE_CLOUD_SIZE_BONUS, skill: Some(TYPE_MISSILE_LAUNCHER_OPERATION) },
+            Row { func: "LocationRequiredSkillModifier", domain: "targetID", op: POST_PERCENT, modified: ATTR_MAX_RANGE, modifying: ATTR_MAX_RANGE_BONUS, skill: Some(TYPE_GUNNERY), group: None },
+            Row { func: "LocationRequiredSkillModifier", domain: "targetID", op: POST_PERCENT, modified: ATTR_FALLOFF, modifying: ATTR_FALLOFF_BONUS, skill: Some(TYPE_GUNNERY), group: None },
+            Row { func: "LocationRequiredSkillModifier", domain: "targetID", op: POST_PERCENT, modified: ATTR_TRACKING_SPEED, modifying: ATTR_TRACKING_SPEED_BONUS, skill: Some(TYPE_GUNNERY), group: None },
+            Row { func: "LocationRequiredSkillModifier", domain: "targetID", op: POST_PERCENT, modified: ATTR_MAX_VELOCITY, modifying: ATTR_MISSILE_VELOCITY_BONUS, skill: Some(TYPE_MISSILE_LAUNCHER_OPERATION), group: None },
+            Row { func: "LocationRequiredSkillModifier", domain: "targetID", op: POST_PERCENT, modified: ATTR_EXPLOSION_DELAY, modifying: ATTR_EXPLOSION_DELAY_BONUS, skill: Some(TYPE_MISSILE_LAUNCHER_OPERATION), group: None },
+            Row { func: "LocationRequiredSkillModifier", domain: "targetID", op: POST_PERCENT, modified: ATTR_AOE_VELOCITY, modifying: ATTR_AOE_VELOCITY_BONUS, skill: Some(TYPE_MISSILE_LAUNCHER_OPERATION), group: None },
+            Row { func: "LocationRequiredSkillModifier", domain: "targetID", op: POST_PERCENT, modified: ATTR_AOE_CLOUD_SIZE, modifying: ATTR_AOE_CLOUD_SIZE_BONUS, skill: Some(TYPE_MISSILE_LAUNCHER_OPERATION), group: None },
         ],
         // eve/common/script/dogma/pythonEffects/migratedeffects.py: MissileEMDmgBonus.
         Some("missileEMDmgBonus") => &[
-            Row { func: "OwnerRequiredSkillModifier", domain: "charID", op: POST_PERCENT, modified: ATTR_EM_DAMAGE, modifying: ATTR_DAMAGE_MULTIPLIER_BONUS, skill: Some(SOURCE_ITEM_TYPE) },
+            Row { func: "OwnerRequiredSkillModifier", domain: "charID", op: POST_PERCENT, modified: ATTR_EM_DAMAGE, modifying: ATTR_DAMAGE_MULTIPLIER_BONUS, skill: Some(SOURCE_ITEM_TYPE), group: None },
         ],
         // eve/common/script/dogma/pythonEffects/migratedeffects.py: MissileExplosiveDmgBonus.
         Some("missileExplosiveDmgBonus") => &[
-            Row { func: "OwnerRequiredSkillModifier", domain: "charID", op: POST_PERCENT, modified: ATTR_EXPLOSIVE_DAMAGE, modifying: ATTR_DAMAGE_MULTIPLIER_BONUS, skill: Some(SOURCE_ITEM_TYPE) },
+            Row { func: "OwnerRequiredSkillModifier", domain: "charID", op: POST_PERCENT, modified: ATTR_EXPLOSIVE_DAMAGE, modifying: ATTR_DAMAGE_MULTIPLIER_BONUS, skill: Some(SOURCE_ITEM_TYPE), group: None },
         ],
         // eve/common/script/dogma/pythonEffects/migratedeffects.py: MissileKineticDmgBonus2.
         Some("missileKineticDmgBonus2") => &[
-            Row { func: "OwnerRequiredSkillModifier", domain: "charID", op: POST_PERCENT, modified: ATTR_KINETIC_DAMAGE, modifying: ATTR_DAMAGE_MULTIPLIER_BONUS, skill: Some(SOURCE_ITEM_TYPE) },
+            Row { func: "OwnerRequiredSkillModifier", domain: "charID", op: POST_PERCENT, modified: ATTR_KINETIC_DAMAGE, modifying: ATTR_DAMAGE_MULTIPLIER_BONUS, skill: Some(SOURCE_ITEM_TYPE), group: None },
         ],
         // eve/common/script/dogma/pythonEffects/migratedeffects.py: MissileThermalDmgBonus.
         Some("missileThermalDmgBonus") => &[
-            Row { func: "OwnerRequiredSkillModifier", domain: "charID", op: POST_PERCENT, modified: ATTR_THERMAL_DAMAGE, modifying: ATTR_DAMAGE_MULTIPLIER_BONUS, skill: Some(SOURCE_ITEM_TYPE) },
+            Row { func: "OwnerRequiredSkillModifier", domain: "charID", op: POST_PERCENT, modified: ATTR_THERMAL_DAMAGE, modifying: ATTR_DAMAGE_MULTIPLIER_BONUS, skill: Some(SOURCE_ITEM_TYPE), group: None },
         ],
         // eve/common/script/dogma/pythonEffects/migratedeffects.py: DroneDmgBonus.
         Some("droneDmgBonus") => &[
-            Row { func: "OwnerRequiredSkillModifier", domain: "charID", op: POST_PERCENT, modified: ATTR_DAMAGE_MULTIPLIER, modifying: ATTR_DAMAGE_MULTIPLIER_BONUS, skill: Some(SOURCE_ITEM_TYPE) },
+            Row { func: "OwnerRequiredSkillModifier", domain: "charID", op: POST_PERCENT, modified: ATTR_DAMAGE_MULTIPLIER, modifying: ATTR_DAMAGE_MULTIPLIER_BONUS, skill: Some(SOURCE_ITEM_TYPE), group: None },
         ],
         // eve/common/script/dogma/pythonEffects/migratedeffects.py: CloakingTargetingDelayBonusPostPercentCloakingTargetingDelayBonusForShipModulesRequiringCloaking.
         Some("cloakingTargetingDelayBonusPostPercentCloakingTargetingDelayBonusForShipModulesRequiringCloaking") => &[
-            Row { func: "LocationRequiredSkillModifier", domain: "shipID", op: POST_PERCENT, modified: ATTR_CLOAKING_TARGETING_DELAY, modifying: ATTR_CLOAKING_TARGETING_DELAY_BONUS, skill: Some(SOURCE_ITEM_TYPE) },
+            Row { func: "LocationRequiredSkillModifier", domain: "shipID", op: POST_PERCENT, modified: ATTR_CLOAKING_TARGETING_DELAY, modifying: ATTR_CLOAKING_TARGETING_DELAY_BONUS, skill: Some(SOURCE_ITEM_TYPE), group: None },
         ],
         // eve/common/script/dogma/pythonEffects/migratedeffects.py: SelfRof.
         Some("selfRof") => &[
-            Row { func: "LocationRequiredSkillModifier", domain: "shipID", op: POST_PERCENT, modified: ATTR_RATE_OF_FIRE, modifying: ATTR_ROF_BONUS, skill: Some(SOURCE_ITEM_TYPE) },
+            Row { func: "LocationRequiredSkillModifier", domain: "shipID", op: POST_PERCENT, modified: ATTR_RATE_OF_FIRE, modifying: ATTR_ROF_BONUS, skill: Some(SOURCE_ITEM_TYPE), group: None },
         ],
         // eve/common/script/dogma/pythonEffects/warpDisruptSphere.py:
-        // WarpDisruptSphere. The generator's self-penalty rows only; its two
-        // group-domain rows have no consumer and are not represented.
+        // BaseWarpDisruptSphere's own-ship and fitted propulsion-group rows.
         Some("warpDisruptSphere") => &[
-            Row { func: "ItemModifier", domain: "shipID", op: POST_PERCENT, modified: ATTR_MASS, modifying: ATTR_MASS_BONUS, skill: None },
-            Row { func: "ItemModifier", domain: "shipID", op: POST_PERCENT, modified: ATTR_MAX_VELOCITY, modifying: ATTR_MAX_VELOCITY_MODIFIER, skill: None },
-            Row { func: "ItemModifier", domain: "shipID", op: POST_PERCENT, modified: ATTR_SIGNATURE_RADIUS, modifying: ATTR_SIGNATURE_RADIUS_BONUS, skill: None },
+            Row { func: "ItemModifier", domain: "shipID", op: POST_PERCENT, modified: ATTR_MASS, modifying: ATTR_MASS_BONUS, skill: None, group: None },
+            Row { func: "ItemModifier", domain: "shipID", op: POST_PERCENT, modified: ATTR_MAX_VELOCITY, modifying: ATTR_MAX_VELOCITY_MODIFIER, skill: None, group: None },
+            Row { func: "ItemModifier", domain: "shipID", op: POST_PERCENT, modified: ATTR_SIGNATURE_RADIUS, modifying: ATTR_SIGNATURE_RADIUS_BONUS, skill: None, group: None },
+            Row { func: "LocationGroupModifier", domain: "shipID", op: POST_PERCENT, modified: ATTR_SPEED_BOOST_FACTOR, modifying: ATTR_SPEED_BOOST_FACTOR_BONUS, skill: None, group: Some(GROUP_PROPULSION_MODULE) },
+            Row { func: "LocationGroupModifier", domain: "shipID", op: POST_PERCENT, modified: ATTR_SPEED_FACTOR, modifying: ATTR_SPEED_FACTOR_BONUS, skill: None, group: Some(GROUP_PROPULSION_MODULE) },
         ],
         _ => &[],
     };
@@ -362,7 +367,7 @@ pub(super) fn supplement(effect: &mut Effect) {
     for r in rows {
         effect.modifiers.push(Modifier {
             func: r.func.into(), domain: r.domain.into(), op: r.op, modified: r.modified,
-            modifying: r.modifying, group: None, skill: r.skill,
+            modifying: r.modifying, group: r.group, skill: r.skill,
             target_category: disruption.then_some(CATEGORY_SHIP),
         });
         if disruption {

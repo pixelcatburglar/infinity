@@ -141,6 +141,23 @@ fn paid_and_omega_earnings_preserve_persisted_state() {
     v.rewards[0].claimed_at = Some(1);
     let claimed = get_response(&v).unwrap();
     assert!(claimed.get_field_by_name("earnings").unwrap().as_list().unwrap().is_empty());
+    v.goal.paid = false;
+    v.rewards[0].claimed_at = None;
+    v.goal.period_start = infinity_core::consts::FILETIME_UNIX_EPOCH;
+    v.goal.period_end = infinity_core::consts::FILETIME_UNIX_EPOCH + infinity_core::consts::FILETIME_SECOND;
+    v.goal.voided_at = Some(infinity_core::consts::FILETIME_UNIX_EPOCH + 1);
+    let expired = roundtrip(&get_response(&v).unwrap());
+    assert!(expired.get_field_by_name("earnings").unwrap().as_list().unwrap().is_empty());
+    let attributes = expired.get_field_by_name("goal").unwrap();
+    let until = attributes.as_message().unwrap().get_field_by_name("active_until").unwrap();
+    assert_eq!(until.as_message().unwrap().get_field_by_name("seconds").unwrap().as_i64(), Some(0));
+    assert_eq!(until.as_message().unwrap().get_field_by_name("nanos").unwrap().as_i32(), Some(100));
+    let mut notice = named(&format!("{API}CurrentGoalsNotice")).unwrap();
+    populate(&mut notice, std::slice::from_ref(&v), true).unwrap();
+    let notice = roundtrip(&notice);
+    let goals = notice.get_field_by_name("goals").unwrap();
+    assert!(goals.as_list().unwrap()[0].as_message().unwrap().get_field_by_name("earnings").unwrap().as_list().unwrap().is_empty());
+    assert!(v.rewards[0].earned && v.rewards[0].claimed_at.is_none());
 }
 
 #[test]

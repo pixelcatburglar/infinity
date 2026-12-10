@@ -14,6 +14,10 @@
 //! the loaded SDE journal rows.
 //! `WarpToLocation` reads its sixth positional argument as fleet formation settings
 //! only when the `fleet` argument is true; single-pilot requests ignore it.
+//! Successful opening dialogue journals AgentConversationStarted, not journal reads
+//! or later conversation actions. Mission offers journal at their creation transaction.
+//! Space-agent navigation and links share committed scene coordinates; career
+//! completion is an all-false compatibility query, not career-chain execution.
 use infinity_core::time::{filetime_now};
 use super::*;
 use crate::services::fit::Fit;
@@ -21,6 +25,11 @@ use infinity_social::missions::dialogue::{self, actions, last_action, conversati
 
 async fn objective_info(c: &Client, m: &Mission) -> Result<Value, CallError> {
     if m.kind == Kind::Kill { return Ok(kill_objective_info(c, m).await); }
+    for id in std::iter::once(m.agent_id).chain((m.hand_in_agent() != m.agent_id).then_some(m.hand_in_agent())) {
+        if let Some(agent) = agent(id).filter(|a| c.sde.agents_in_space.get(a.id).is_some() && c.sde.map.station(a.station_id).is_none()) {
+            space_agents::ensure(c, agent).await?;
+        }
+    }
     dialogue::objective_info(&c.db, &c.sde, infinity_service::identity::Identity::from_session(&c.session), m, agent).await
 }
 async fn kill_objective_info(c: &Client, m: &Mission) -> Value {
@@ -34,6 +43,10 @@ async fn view(c: &Client, m: &Mission, agent: &Agent) -> Result<(Value, Value), 
 
 
 async fn do_action(c: &mut Client, agent: &Agent, action: Option<i64>) -> CallResult {
+    if agent.type_id == research::AGENT_TYPE_RESEARCH {
+        return research::do_action(c, agent, action).await;
+    }
+    c.research_cancel_confirmation = None;
     let none = || last_action(false, false, false);
     // Talk-to-agent and courier missions another agent gave us, handed in here.
     let mut delivery = None;
@@ -132,6 +145,40 @@ async fn do_action(c: &mut Client, agent: &Agent, action: Option<i64>) -> CallRe
     }
 }
 
+async fn journal(c: &Client, agent_id: Option<i64>) -> CallResult {
+    let mut rows = Vec::new();
+    for mission in missions_of(c, agent_id).await? {
+        if let Some(agent) = agent(mission.agent_id).filter(|a| c.sde.agents_in_space.get(a.id).is_some() && c.sde.map.station(a.station_id).is_none()) {
+            space_agents::ensure(c, agent).await?;
+        }
+        rows.push(dialogue::journal_row(&c.db, &c.sde, &mission, agent).await?);
+    }
+    Ok(Value::tuple([Value::List(rows), research::journal(c, agent_id).await?]))
+}
+
+fn has_keywords(call: &Call<'_>) -> bool {
+    match call.kwargs { Value::None => false, Value::Dict(fields) => !fields.is_empty(), _ => true }
+}
+
+/// agents.IsAgentAvailable updates its cache, then indexes every requested ID.
+fn completed_career_agents(c: &Client, call: &Call<'_>) -> CallResult {
+    use infinity_service::call::notify_error;
+    if c.session.int("charid").filter(|id| *id > 0).is_none() {
+        return Err(notify_error(messages::missions::CHARACTER_REQUIRED));
+    }
+    if has_keywords(call) { return Err(notify_error(messages::missions::CAREER_AGENT_ARGUMENTS)); }
+    let [Value::List(ids) | Value::Tuple(ids)] = call.args else {
+        return Err(notify_error(messages::missions::CAREER_AGENT_ARGUMENTS));
+    };
+    let mut unique = std::collections::BTreeSet::new();
+    for id in ids {
+        let Value::Int(id) = id else { return Err(notify_error(messages::missions::CAREER_AGENT_ARGUMENTS)) };
+        if *id <= 0 { return Err(notify_error(messages::missions::CAREER_AGENT_ARGUMENTS)); }
+        unique.insert(*id);
+    }
+    Ok(Value::Dict(unique.into_iter().map(|id| (Value::Int(id), Value::Bool(false))).collect()))
+}
+
 /// WarpToLocation(locationType, locationNumber, warpRange, fleet, referringAgentID, formation)
 async fn warp_to_location(c: &mut Client, agent: &Agent, call: &Call<'_>) -> CallResult {
     let kind = call.args.first().and_then(|v| v.as_text()).map(|s| s.into_owned()).unwrap_or_default();
@@ -150,7 +197,10 @@ async fn warp_to_location(c: &mut Client, agent: &Agent, call: &Call<'_>) -> Cal
             super::ship::warp_destination(&infinity_service::identity::Identity::from_session(&c.session), &c.db, &c.world, here, order, crate::space::system::warp::WarpDestination::Ordinary { point: m.pos, object_radius: None, min_range: range }, None, Value::Dict(vec![])).await
         }
         "agenthomebase" => {
-            let (station, _, system, pos) = dialogue::agent_station(&c.sde, agent).await?;
+            if c.sde.map.station(agent.station_id).is_none() && c.sde.agents_in_space.get(agent.id).is_some() {
+                return space_agents::warp(c, agent, range, order).await;
+            }
+            let (station, _, system, pos) = dialogue::homebase(&c.db, &c.sde, agent).await?;
             if here != Some(system) {
                 return Ok(Value::None);
             }
@@ -165,15 +215,34 @@ pub(super) async fn dispatch(c: &mut Client, call: &Call<'_>) -> Option<CallResu
     if call.method == "GetMessagesForEpicArcMissions" {
         return Some(dialogue::epic_arc_messages(&c.sde).await);
     }
+    if call.method == "GetCompletedCareerAgentIDs" && !call.bound {
+        return Some(completed_career_agents(c, call));
+    }
+    // Agency sends zero arguments on the agent moniker, even without a mission.
+    if call.method == "WarpToAgentInSpace" {
+        return Some(async {
+            if !call.bound || !call.args.is_empty() || has_keywords(call) {
+                return Err(infinity_service::call::notify_error(messages::missions::SPACE_AGENT_BOUND));
+            }
+            let agent = call.bind_params.and_then(Value::as_int).and_then(agent)
+                .ok_or_else(|| infinity_service::call::notify_error(messages::missions::AGENT_REQUIRED))?;
+            space_agents::warp(c, agent, 0.0, None).await
+        }.await);
+    }
     // The bound agent: Moniker('agentMgr', agentID).
     let bound_agent = if call.bound { call.bind_params.and_then(|p| p.as_int()).and_then(agent) } else { None };
+    if call.method == "DoAction" && c.research_cancel_confirmation.is_some_and(|(character, id)|
+        c.session.int("charid") != Some(character) || bound_agent.is_none_or(|agent| agent.id != id)) {
+        c.research_cancel_confirmation = None;
+    }
     let Some(agent) = bound_agent else {
         return match call.method {
-            "GetMyJournalDetails" => Some(dialogue::journal(&c.db, &c.sde, c.session.int("charid").unwrap_or(0), None, super::agent).await),
+            "GetMyJournalDetails" => Some(journal(c, None).await),
             "GetMyEpicArcStatus" => Some(epic_arc_status(c).await),
             "GetSolarSystemOfAgent" => {
                 let id = call.args.first().and_then(|v| v.as_int()).unwrap_or(0);
-                Some(Ok(super::agent(id).map(|a| Value::Int(a.system_id)).unwrap_or(Value::None)))
+                Some(Ok(c.sde.agents_in_space.get(id).map(|a| Value::Int(a.solar_system_id))
+                    .or_else(|| super::agent(id).map(|a| Value::Int(a.system_id))).unwrap_or(Value::None)))
             }
             // Mission IDs switched off server-side (agents.IsMissionDisabled): none.
             "GetDisabledMissions" => Some(Ok(Value::list([]))),
@@ -183,15 +252,46 @@ pub(super) async fn dispatch(c: &mut Client, call: &Call<'_>) -> Option<CallResu
             _ => None,
         };
     };
+    if call.method == "GetAgentLocationWrap" {
+        return Some(async {
+            if c.sde.map.station(agent.station_id).is_none() && c.sde.agents_in_space.get(agent.id).is_some() {
+                space_agents::ensure(c, agent).await?;
+            }
+            dialogue::agent_location(&c.db, &c.sde, Some(agent)).await
+        }.await);
+    }
+    if call.method == "WarpToLocation" { return Some(warp_to_location(c, agent, call).await); }
     let me = c.session.int("charid").unwrap_or(0);
-    let current = match mission_with(c, agent.id).await {
-        Ok(m) => m,
-        Err(e) => return Some(Err(e)),
+    if agent.type_id == research::AGENT_TYPE_RESEARCH {
+        match call.method {
+            "GetInfoServiceDetails" => return Some(research::info(c, agent).await),
+            "GetMyJournalDetails" => return Some(journal(c, Some(agent.id)).await),
+            _ => {},
+        }
+    }
+    let current = if agent.type_id == research::AGENT_TYPE_RESEARCH { None } else {
+        match mission_with(c, agent.id).await {
+            Ok(m) => m,
+            Err(e) => return Some(Err(e)),
+        }
     };
     Some(match call.method {
         "DoAction" => {
+            if agent.type_id == research::AGENT_TYPE_RESEARCH && (has_keywords(call)
+                || call.args.len() > 1 || call.args.first().is_some_and(|value| !matches!(value, Value::None | Value::Int(_)))) {
+                c.research_cancel_confirmation = None;
+                return Some(Err(infinity_service::call::notify_error(messages::research::INVALID_ACTION)));
+            }
             let action = call.args.first().and_then(|v| v.as_int());
-            do_action(c, agent, action).await
+            let result = do_action(c, agent, action).await;
+            if action.is_none() && result.is_ok() {
+                let char_id = c.session.int("charid").unwrap_or(0);
+                if let Err(error) = c.db.transaction(|_, outbox: &mut crate::db::outbox::Outbox| Box::pin(async move {
+                    outbox.event(crate::lua::events::GameEvent::AgentConversationStarted { char_id, agent_id: agent.id });
+                    Ok::<_, CallError>(())
+                }), |(), _| async { Ok(()) }).await { return Some(Err(error)); }
+            }
+            result
         }
         "GetMissionBriefingInfo" => Ok(current.as_ref().map(briefing_info).unwrap_or(Value::None)),
         "GetMissionObjectiveInfo" => match &current {
@@ -214,16 +314,7 @@ pub(super) async fn dispatch(c: &mut Client, call: &Call<'_>) -> Option<CallResu
             None => Ok(Value::None),
         },
         "GetMissionKeywords" => Ok(current.as_ref().map(keywords).unwrap_or(Value::Dict(vec![]))),
-        "GetAgentLocationWrap" => dialogue::agent_station(&c.sde, agent).await.map(|(station, ty, system, _)| {
-            Value::dict([
-                ("locationID", Value::Int(station)),
-                ("locationType", Value::str("station")),
-                ("solarsystemID", Value::Int(system)),
-                ("typeID", Value::Int(ty)),
-            ])
-        }),
-        "GetMyJournalDetails" => dialogue::journal(&c.db, &c.sde, me, Some(agent.id), super::agent).await,
-        "WarpToLocation" => warp_to_location(c, agent, call).await,
+        "GetMyJournalDetails" => journal(c, Some(agent.id)).await,
         "GotoLocation" | "GetEntryPoint" | "GetReplayTimestamp" | "GetDungeonShipRestrictions" => Ok(Value::None),
         "IsCheatingWithAgent" | "ShouldAlwaysAllowReplay" => Ok(Value::Bool(false)),
         "RemoveOfferFromJournal" => {

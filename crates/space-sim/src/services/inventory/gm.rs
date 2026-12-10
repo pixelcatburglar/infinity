@@ -80,13 +80,9 @@ pub(in crate::services) async fn gm_fit(c: &mut Client, target: i64, type_id: i3
                 let locks = infinity_service::items::custody::lock_items(tx, &sde, &requests, &[]).await?;
                 settle.settle_in(tx, outbox).await?;
                 settle.refresh_cargo_on_commit(outbox);
-                if !locks.row(ship).is_some_and(|row| row.jump_clone_id.is_none() && row.type_id == hull.type_id
-                    && row.owner_id == hull.owner_id && row.location_id == hull.location_id && row.flag_id == hull.flag_id
-                    && row.quantity == hull.quantity && row.singleton == hull.singleton)
+                if !locks.row(ship).is_some_and(|row| row.jump_clone_id.is_none() && row.matches_item_metadata(&hull))
                     || sources.iter().filter(|item| locks.is_write_locked(item.item_id)).any(|item|
-                        !locks.row(item.item_id).is_some_and(|row| row.jump_clone_id.is_none() && row.type_id == item.type_id
-                            && row.owner_id == item.owner_id && row.location_id == item.location_id && row.flag_id == item.flag_id
-                            && row.quantity == item.quantity && row.singleton == item.singleton)) {
+                        !locks.row(item.item_id).is_some_and(|row| row.jump_clone_id.is_none() && row.matches_item_metadata(item))) {
                     return Err(refuse());
                 }
                 if item_id.is_some() && sources.iter().map(|item| i128::from(item.quantity)).sum::<i128>() < i128::from(quantity) { return Err(refuse()); }
@@ -189,11 +185,11 @@ pub(in crate::services) async fn gm_unload(c: &mut Client, ship: i64, owner: i64
                 for module in &charge_modules {
                     let loaded = if engaged_ship { charge_view.get(&module.flag_id).copied() } else { super::super::combat::targeting_charges::loaded(tx, ship, module.flag_id).await? };
                     let (preparation, canonical) = match loaded {
-                        Some((type_id, _)) => {
-                            if let Some(index) = preparations.iter().position(|(_, prep, _): &(_, Option<super::super::items::DepositPreparation>, _)| prep.as_ref().is_some_and(|prep| prep.destination == deposit_destination && prep.type_id == type_id)) {
+                        Some((type_id, _, binding_owner)) => {
+                            if let Some(index) = preparations.iter().position(|(_, prep, _): &(_, Option<super::super::items::DepositPreparation>, _)| prep.as_ref().is_some_and(|prep| prep.destination == deposit_destination && prep.type_id == type_id && prep.binding_owner == binding_owner)) {
                                 (None, Some(index))
                             } else {
-                                (Some(super::super::items::DepositPreparation::capture(tx, &sde, &deposit_destination, type_id).await?), Some(preparations.len()))
+                                (Some(super::super::items::DepositPreparation::capture(tx, &sde, &deposit_destination, type_id, binding_owner).await?), Some(preparations.len()))
                             }
                         }
                         None => (None, None),
@@ -207,9 +203,7 @@ pub(in crate::services) async fn gm_unload(c: &mut Client, ship: i64, owner: i64
                 settle.settle_in(tx, outbox).await?;
                 settle.refresh_cargo_on_commit(outbox);
                 for item in std::iter::once(&hull).chain(&modules).chain(&charge_modules) {
-                    if !locks.row(item.item_id).is_some_and(|row| row.jump_clone_id.is_none() && row.type_id == item.type_id
-                        && row.owner_id == item.owner_id && row.location_id == item.location_id && row.flag_id == item.flag_id
-                        && row.quantity == item.quantity && row.singleton == item.singleton) { return Err(refuse()); }
+                    if !locks.row(item.item_id).is_some_and(|row| row.jump_clone_id.is_none() && row.matches_item_metadata(item)) { return Err(refuse()); }
                 }
                 if infinity_storage::dao::characters::selection::ship_id(tx, owner).await.map_err(db_err)? != Some(ship)
                     || infinity_storage::dao::items::transfers::docked(tx, owner).await.map_err(db_err)? != station { return Err(refuse()); }
@@ -269,6 +263,76 @@ pub(in crate::services) async fn gm_unload(c: &mut Client, ship: i64, owner: i64
     ).await;
     let seeds = match &result { Ok((_, seeds)) => vec![(ship, seeds.clone())], _ => Vec::new() };
     holds.finish(&db, &c.world, result, &seeds).await.map(|(count, _)| count)
+}
+
+/// Inventory GM binding uses the same sparse state and postcommit notification
+/// as paid unbinding. The bound inventory must be the item's actual location.
+pub(super) async fn soul_binding(c: &mut Client, call: &infinity_service::call::Call<'_>, container: &super::access::Container) -> infinity_service::call::CallResult {
+    use infinity_storage::dao::items::parent_locks::{LockRequest, LockStrength};
+    if c.login.role & infinity_core::consts::ROLE_GML == 0 {
+        return Err(notify_error(messages::INSUFFICIENT_ROLE_FOR_OPERATION));
+    }
+    let owner = c.session.int("charid").filter(|id| *id > 0)
+        .ok_or_else(|| notify_error(messages::gm::GM_ARGS_NO_CHARACTER))?;
+    let invalid = || notify_error(messages::soul_bound::INVALID_REQUEST);
+    let [Value::Int(id)] = call.args else { return Err(invalid()); };
+    if *id <= 0 || !matches!(call.kwargs, Value::Dict(v) if v.is_empty()) { return Err(invalid()); }
+    let id = *id;
+    let location = match container {
+        super::access::Container::Item(id) => *id,
+        super::access::Container::Hangar { station_id, owner_id } if *owner_id == owner => *station_id,
+        _ => return Err(invalid()),
+    };
+    let station = c.session.int("stationid");
+    let ship = c.session.int("shipid").filter(|id| *id > 0).ok_or_else(invalid)?;
+    let bound = call.method == "QABound";
+    let fences = super::super::effects::online::capture_online_fences(&c.world, &[owner]).await;
+    let armed = super::super::combat::loaded::LoadedHolds::arm_online(&c.world, &fences).await?;
+    let _ship = c.world.lock_ship(ship).await;
+    let mut holds = super::super::combat::loaded::LoadedHolds::lock_online(&c.world, armed).await?;
+    let settle = holds.settlement();
+    let db = c.db.clone();
+    let sde = c.sde.clone();
+    let world = c.world.clone();
+    holds.may_execute();
+    let result = db.transaction(move |tx, outbox: &mut Outbox| {
+        let settle = settle.clone();
+        let sde = sde.clone();
+        Box::pin(async move {
+            settle.lock_roots_in(tx).await?;
+            settle.settle_in(tx, outbox).await?;
+            settle.refresh_cargo_on_commit(outbox);
+            let lineage = infinity_storage::dao::items::assets::ancestry(tx, &[id]).await.map_err(db_err)?;
+            let mut requests = infinity_service::items::custody::custody_requests(&sde, &[id], &lineage)?;
+            requests.push(LockRequest { item_id: ship, strength: LockStrength::Update });
+            let locks = infinity_service::items::custody::lock_items(tx, &sde, &requests, &[]).await?;
+            if infinity_storage::dao::characters::selection::ship_id(tx, owner).await.map_err(db_err)? != Some(ship)
+                || infinity_storage::dao::items::transfers::docked(tx, owner).await.map_err(db_err)? != station
+                || !locks.row(ship).is_some_and(|hull| hull.owner_id == owner) {
+                return Err(notify_error(messages::soul_bound::UNAVAILABLE));
+            }
+            let mut custody_ids: Vec<_> = lineage.iter().map(|row| row.ancestor.item_id).collect();
+            custody_ids.extend([id, ship]);
+            custody_ids.sort_unstable();
+            custody_ids.dedup();
+            super::super::soul_bound::state::available(tx, &custody_ids).await?;
+            if lineage.iter().any(|row| row.office.is_some() || row.ancestor.owner_id != owner)
+                || infinity_storage::dao::items::assets::ancestry(tx, &[id]).await.map_err(db_err)? != lineage {
+                return Err(notify_error(messages::soul_bound::UNAVAILABLE));
+            }
+            let item = load_items(tx, &sde, ItemQuery::Id(id)).await.map_err(db_err)?.into_iter().next()
+                .ok_or_else(|| notify_error(messages::soul_bound::UNAVAILABLE))?;
+            if item.owner_id != owner || item.location_id != location || item.quantity <= 0
+                || !(station.is_some_and(|station| super::super::soul_bound::state::target_in_station(&sde, &lineage, &item, owner, station, ship))
+                    || location == ship && (super::holds::descriptor(item.flag_id).is_some()
+                        || infinity_service::inventory::is_fitting_flag(item.flag_id))) {
+                return Err(notify_error(messages::soul_bound::UNAVAILABLE));
+            }
+            super::super::soul_bound::state::set_binding(tx, outbox, id, owner, bound).await?;
+            Ok(Value::None)
+        })
+    }, |value, outbox| async move { crate::db::outbox::dispatch_client(value, outbox, c) }).await;
+    holds.finish(&db, &world, result, &[]).await
 }
 
 #[cfg(all(test, feature = "tests-inventory"))] mod tests;

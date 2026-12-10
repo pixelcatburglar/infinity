@@ -60,7 +60,7 @@ async fn category(db: &crate::db::Db) -> Vec<u8> {
 fn online(gw: &crate::gateway::Gateway, member: &fixture::Fixture, corp: i64) -> tokio::sync::mpsc::UnboundedReceiver<(String, Vec<marshal::Value>)> {
     let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
     gw.world.register_pilot(member.character, tx);
-    gw.world.set_online_session(member.character, Some(infinity_core::session::OnlineSession {
+    gw.world.set_online_session(member.character, Some(infinity_core::session::OnlineSession { corp_account_key: None,
         character_id: member.character, user_id: Some(member.account), session_id: 1, ship_id: None,
         station_id: None, system_id: None, corporation_id: Some(corp), alliance_id: None, faction_id: None, fleet_id: None, role: 0, corporation_role: 0,
     }));

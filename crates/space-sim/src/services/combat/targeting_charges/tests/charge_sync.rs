@@ -36,12 +36,12 @@ async fn mixed_source_completion_loads_only_surviving_rows_once() {
     let result = tokio::spawn(async move {
         let world = World::new(test_db.clone(), sde.clone(), 1);
         let (notify, mut rx) = tokio::sync::mpsc::unbounded_channel();
-        let insert = |amount, source| infinity_storage::dao::items::pending_reloads::insert(&test_db, fixture.character, fixture.ship, module, flag, charge_type, amount, source, fixture.ship);
+        let insert = |amount, source| infinity_storage::dao::items::pending_reloads::insert(&test_db, fixture.character, fixture.ship, module, flag, charge_type, amount, source, fixture.ship, None);
         let cargo = insert(2, FLAG_CARGO).await.unwrap();
         let ammo = insert(3, FLAG_SPECIALIZED_AMMO_HOLD).await.unwrap();
-        let pending = PendingLoad { owner: fixture.character, reload_ids: vec![cargo, ammo], external_sources: vec![], external_facts: Vec::new(), load: (module, flag, charge_type, 5, 0) };
+        let pending = PendingLoad { owner: fixture.character, reload_ids: vec![cargo, ammo], external_sources: vec![], external_facts: Vec::new(), load: (module, flag, charge_type, 5, 0, None) };
         apply_loads(&test_db, &world, &notify, fixture.ship, vec![pending.clone()]).await.unwrap();
-        assert_eq!(loaded(&test_db, fixture.ship, flag).await.unwrap(), Some((charge_type, 5)));
+        assert_eq!(loaded(&test_db, fixture.ship, flag).await.unwrap(), Some((charge_type, 5, None)));
         let (name, args) = rx.try_recv().unwrap();
         assert_eq!(name, "OnGodmaPrimeItem");
         assert_prime(&args, &sde, fixture.ship, flag, charge_type, 5);
@@ -51,10 +51,10 @@ async fn mixed_source_completion_loads_only_surviving_rows_once() {
         let cargo = insert(2, FLAG_CARGO).await.unwrap();
         let ammo = insert(3, FLAG_SPECIALIZED_AMMO_HOLD).await.unwrap();
         infinity_storage::dao::items::pending_reloads::take(&test_db, cargo).await.unwrap();
-        infinity_storage::dao::items::combat::apply_loads(&test_db, fixture.ship, &[(module, flag, charge_type, 4, 0)]).await.unwrap();
-        assert_eq!(loaded(&test_db, fixture.ship, flag).await.unwrap(), Some((charge_type, 4)));
-        apply_loads(&test_db, &world, &notify, fixture.ship, vec![PendingLoad { owner: fixture.character, reload_ids: vec![cargo, ammo], external_sources: vec![], external_facts: Vec::new(), load: (module, flag, charge_type, 10, 5) }]).await.unwrap();
-        assert_eq!(loaded(&test_db, fixture.ship, flag).await.unwrap(), Some((charge_type, 7)));
+        assert!(infinity_storage::dao::items::combat::apply_loads(&test_db, fixture.ship, &[(module, flag, charge_type, 4, 0, None)]).await.unwrap());
+        assert_eq!(loaded(&test_db, fixture.ship, flag).await.unwrap(), Some((charge_type, 4, None)));
+        apply_loads(&test_db, &world, &notify, fixture.ship, vec![PendingLoad { owner: fixture.character, reload_ids: vec![cargo, ammo], external_sources: vec![], external_facts: Vec::new(), load: (module, flag, charge_type, 10, 5, None) }]).await.unwrap();
+        assert_eq!(loaded(&test_db, fixture.ship, flag).await.unwrap(), Some((charge_type, 7, None)));
         let (name, args) = rx.try_recv().unwrap();
         assert_eq!(name, "OnModuleAttributeChanges");
         let row = &args[0].items().unwrap()[0];
@@ -68,8 +68,8 @@ async fn mixed_source_completion_loads_only_surviving_rows_once() {
         let cargo = insert(2, FLAG_CARGO).await.unwrap();
         let ammo = insert(3, FLAG_SPECIALIZED_AMMO_HOLD).await.unwrap();
         infinity_storage::dao::items::pending_reloads::take(&test_db, cargo).await.unwrap();
-        apply_loads(&test_db, &world, &notify, fixture.ship, vec![PendingLoad { owner: fixture.character, reload_ids: vec![cargo, ammo], external_sources: vec![], external_facts: Vec::new(), load: (module, flag, charge_type, 5, 0) }]).await.unwrap();
-        assert_eq!(loaded(&test_db, fixture.ship, flag).await.unwrap(), Some((charge_type, 3)));
+        apply_loads(&test_db, &world, &notify, fixture.ship, vec![PendingLoad { owner: fixture.character, reload_ids: vec![cargo, ammo], external_sources: vec![], external_facts: Vec::new(), load: (module, flag, charge_type, 5, 0, None) }]).await.unwrap();
+        assert_eq!(loaded(&test_db, fixture.ship, flag).await.unwrap(), Some((charge_type, 3, None)));
         let (name, args) = rx.try_recv().unwrap();
         assert_eq!(name, "OnGodmaPrimeItem");
         assert_prime(&args, &sde, fixture.ship, flag, charge_type, 3);
@@ -77,10 +77,10 @@ async fn mixed_source_completion_loads_only_surviving_rows_once() {
         while rx.try_recv().is_ok() {}
         let station = sde.map.stations().next().unwrap().station_id;
         let native = insert(2, FLAG_CARGO).await.unwrap();
-        let static_id = infinity_storage::dao::items::pending_reloads::insert(&test_db, fixture.character, fixture.ship, module, flag, charge_type, 3, infinity_core::consts::FLAG_HANGAR, station).await.unwrap();
+        let static_id = infinity_storage::dao::items::pending_reloads::insert(&test_db, fixture.character, fixture.ship, module, flag, charge_type, 3, infinity_core::consts::FLAG_HANGAR, station, None).await.unwrap();
         infinity_storage::dao::items::pending_reloads::take(&test_db, native).await.unwrap();
-        apply_loads(&test_db, &world, &notify, fixture.ship, vec![PendingLoad { owner: fixture.character, reload_ids: vec![native, static_id], external_sources: vec![], external_facts: Vec::new(), load: (module, flag, charge_type, 5, 0) }]).await.unwrap();
-        assert_eq!(loaded(&test_db, fixture.ship, flag).await.unwrap(), Some((charge_type, 3)));
+        apply_loads(&test_db, &world, &notify, fixture.ship, vec![PendingLoad { owner: fixture.character, reload_ids: vec![native, static_id], external_sources: vec![], external_facts: Vec::new(), load: (module, flag, charge_type, 5, 0, None) }]).await.unwrap();
+        assert_eq!(loaded(&test_db, fixture.ship, flag).await.unwrap(), Some((charge_type, 3, None)));
         let (name, args) = rx.try_recv().unwrap();
         assert_eq!(name, "OnGodmaPrimeItem");
         assert_prime(&args, &sde, fixture.ship, flag, charge_type, 3);
@@ -170,7 +170,7 @@ async fn recount_stage() -> Recount {
 }
 
 fn load_call<'a>(args: &'a [Value]) -> Call<'a> {
-    Call { service: "dogmaIM", method: "LoadAmmo", args, kwargs: &Value::None, bound: true, bind_params: None }
+    Call { request: None, service: "dogmaIM", method: "LoadAmmo", args, kwargs: &Value::None, bound: true, bind_params: None }
 }
 
 async fn load_stack(stage: &mut Recount, quantity: i64) -> i64 {
@@ -205,7 +205,7 @@ async fn charge_total(stage: &Recount) -> i128 {
     let ship = stage.fixture.ship;
     let owner = stage.fixture.owner;
     let kind = stage.charge_type;
-    let loaded = loaded(&stage.fixture.db, ship, stage.flag).await.unwrap().filter(|(ty, _)| *ty == kind).map(|(_, quantity)| i128::from(quantity)).unwrap_or(0);
+    let loaded = loaded(&stage.fixture.db, ship, stage.flag).await.unwrap().filter(|(ty, _, _)| *ty == kind).map(|(_, quantity, _)| i128::from(quantity)).unwrap_or(0);
     let cargo: i64 = stage.fixture.db.query_one("SELECT COALESCE(SUM(quantity),0)::bigint AS quantity FROM game.items WHERE owner_id=$1 AND type_id=$2 AND location_id=$3 AND flag_id=$4", &[&owner, &kind, &ship, &FLAG_CARGO]).await.unwrap().get("quantity");
     let pending: i64 = stage.fixture.db.query_one("SELECT COALESCE(SUM(quantity),0)::bigint AS quantity FROM game.pending_reloads WHERE ship_id=$1 AND type_id=$2", &[&ship, &kind]).await.unwrap().get("quantity");
     loaded + i128::from(cargo) + i128::from(pending)
@@ -232,10 +232,15 @@ async fn reload_completion_after_unload_preserves_charge_total() {
     let result = crate::tests::catch_scenario(async {
         let source = load_stack(&mut stage, RECOUNT_FIRST).await;
         let marker = *state().reloading.get(&stage.module).expect("first reload marker");
+        assert!(crate::db::outbox::tests::events(&stage.fixture.db, "ChargesLoaded", stage.fixture.owner).await.is_empty(),
+            "LoadAmmo reserves ammunition; it has not loaded the module yet");
         stage.fixture.world.with(stage.fixture.system, |_| ()).await.unwrap();
         drive_timer(&mut stage, marker).await;
         wait_marker(stage.module, marker).await;
-        assert_eq!(loaded(&stage.fixture.db, stage.fixture.ship, stage.flag).await.unwrap(), Some((stage.charge_type, RECOUNT_FIRST)));
+        assert_eq!(loaded(&stage.fixture.db, stage.fixture.ship, stage.flag).await.unwrap(), Some((stage.charge_type, RECOUNT_FIRST, None)));
+        assert_eq!(crate::db::outbox::tests::events(&stage.fixture.db, "ChargesLoaded", stage.fixture.owner).await,
+            vec![crate::lua::events::GameEvent::ChargesLoaded { char_id: stage.fixture.owner,
+                ship_id: stage.fixture.ship, module_id: stage.module, type_id: stage.charge_type, quantity: RECOUNT_FIRST }]);
         assert!(load_items(&stage.fixture.db, &stage.fixture.sde, ItemQuery::Id(source)).await.unwrap().is_empty());
         while stage.rx.try_recv().is_ok() {}
         stage.fixture.client.outbox.clear();
@@ -244,7 +249,7 @@ async fn reload_completion_after_unload_preserves_charge_total() {
         stage.fixture.world.with(stage.fixture.system, |_| ()).await.unwrap();
         let pending = pending_row(&stage).await;
         assert_eq!((pending.module_id, pending.flag_id, pending.type_id, pending.owner_id, pending.source_location_id, pending.quantity), (stage.module, stage.flag, stage.charge_type, stage.fixture.owner, stage.fixture.ship, RECOUNT_SECOND));
-        assert_eq!(loaded(&stage.fixture.db, stage.fixture.ship, stage.flag).await.unwrap(), Some((stage.charge_type, RECOUNT_FIRST)));
+        assert_eq!(loaded(&stage.fixture.db, stage.fixture.ship, stage.flag).await.unwrap(), Some((stage.charge_type, RECOUNT_FIRST, None)));
         assert!(load_items(&stage.fixture.db, &stage.fixture.sde, ItemQuery::Id(second)).await.unwrap().is_empty());
         while stage.rx.try_recv().is_ok() {}
         stage.fixture.client.outbox.clear();
@@ -261,7 +266,11 @@ async fn reload_completion_after_unload_preserves_charge_total() {
         let cargo = load_items(&stage.fixture.db, &stage.fixture.sde, ItemQuery::Id(cargo.item_id)).await.unwrap().pop().unwrap();
         let pending_left = infinity_storage::dao::items::pending_reloads::for_ship(&stage.fixture.db, stage.fixture.ship).await.unwrap();
         let total = charge_total(&stage).await;
-        assert_eq!((loaded_row, cargo.quantity, pending_left.len(), total), (Some((stage.charge_type, RECOUNT_SECOND)), RECOUNT_FIRST, 0, i128::from(RECOUNT_FIRST + RECOUNT_SECOND)));
+        assert_eq!((loaded_row, cargo.quantity, pending_left.len(), total), (Some((stage.charge_type, RECOUNT_SECOND, None)), RECOUNT_FIRST, 0, i128::from(RECOUNT_FIRST + RECOUNT_SECOND)));
+        let loads = crate::db::outbox::tests::events(&stage.fixture.db, "ChargesLoaded", stage.fixture.owner).await;
+        assert_eq!(loads.len(), 2);
+        assert!(matches!(loads.last(), Some(crate::lua::events::GameEvent::ChargesLoaded { quantity, .. })
+            if *quantity == RECOUNT_SECOND), "completion reports the actual positive load, not the reserved total");
         assert!(load_items(&stage.fixture.db, &stage.fixture.sde, ItemQuery::Id(second)).await.unwrap().is_empty());
         let notices: Vec<_> = std::iter::from_fn(|| stage.rx.try_recv().ok()).collect();
         let primes: Vec<_> = notices.iter().filter(|(name, args)| name == "OnGodmaPrimeItem" && args.get(1).and_then(|info| match info { Value::Instance(_, state) => state.get("itemID"), _ => None }) == Some(&charge_key(stage.fixture.ship, stage.flag, stage.charge_type))).collect();
@@ -400,9 +409,9 @@ async fn docked_native_load_unload_and_generated_reload_prime() {
         client.notify_tx = sender;
         let args = [Value::Int(fixture.ship), Value::Int(module), Value::list([Value::Int(source)]), Value::Int(station)];
         let kwargs = Value::None;
-        let call = Call { service: "dogmaIM", method: "LoadAmmo", args: &args, kwargs: &kwargs, bound: true, bind_params: None };
+        let call = Call { request: None, service: "dogmaIM", method: "LoadAmmo", args: &args, kwargs: &kwargs, bound: true, bind_params: None };
         assert_eq!(crate::services::dispatch(&mut client, &call).await.unwrap(), Value::None);
-        let (_, quantity) = loaded(&test_db, fixture.ship, flag).await.unwrap().expect("loaded charge");
+        let (_, quantity, None) = loaded(&test_db, fixture.ship, flag).await.unwrap().expect("loaded charge") else { panic!("unexpected bound charge") };
         let events: Vec<_> = std::iter::from_fn(|| rx.try_recv().ok()).collect();
         let primes: Vec<_> = events.iter().filter(|(name, _)| name == "OnGodmaPrimeItem").collect();
         assert_eq!(primes.len(), 1);
@@ -420,9 +429,9 @@ async fn docked_native_load_unload_and_generated_reload_prime() {
             .expect("second compatible published charge").type_id;
         let replacement_source = infinity_storage::dao::items::transfers::insert(&test_db, replacement, fixture.character, station, FLAG_HANGAR, quantity).await.unwrap();
         let args = [Value::Int(fixture.ship), Value::Int(module), Value::list([Value::Int(replacement_source)]), Value::Int(station)];
-        let call = Call { service: "dogmaIM", method: "LoadAmmo", args: &args, kwargs: &kwargs, bound: true, bind_params: None };
+        let call = Call { request: None, service: "dogmaIM", method: "LoadAmmo", args: &args, kwargs: &kwargs, bound: true, bind_params: None };
         assert_eq!(crate::services::dispatch(&mut client, &call).await.unwrap(), Value::None);
-        let (_, replacement_quantity) = loaded(&test_db, fixture.ship, flag).await.unwrap().expect("replacement charge");
+        let (_, replacement_quantity, None) = loaded(&test_db, fixture.ship, flag).await.unwrap().expect("replacement charge") else { panic!("unexpected bound charge") };
         let events: Vec<_> = std::iter::from_fn(|| rx.try_recv().ok()).collect();
         let zero = events.iter().position(|(name, args)| name == "OnModuleAttributeChanges" && args[0].items().is_some_and(|rows|
             rows.iter().any(|row| row.items().is_some_and(|fields| fields.get(2) == Some(&charge_key(fixture.ship, flag, charge_type)) && fields.get(5).and_then(Value::as_int) == Some(0))))).expect("old key zero");
@@ -437,16 +446,16 @@ async fn docked_native_load_unload_and_generated_reload_prime() {
         assert!(events.iter().any(|(name, args)| name == "OnModuleAttributeChanges" && args[0].items().is_some_and(|rows|
             rows.iter().any(|row| row.items().is_some_and(|fields| fields.get(2) == Some(&charge_key(fixture.ship, flag, replacement)) && fields.get(5).and_then(Value::as_int) == Some(0))))));
         let args = [Value::Int(fixture.ship), Value::Int(module), Value::list([Value::Int(source)]), Value::Int(station)];
-        let call = Call { service: "dogmaIM", method: "LoadAmmo", args: &args, kwargs: &kwargs, bound: true, bind_params: None };
+        let call = Call { request: None, service: "dogmaIM", method: "LoadAmmo", args: &args, kwargs: &kwargs, bound: true, bind_params: None };
         assert_eq!(crate::services::dispatch(&mut client, &call).await.unwrap(), Value::None);
-        let (_, refilled) = loaded(&test_db, fixture.ship, flag).await.unwrap().expect("refilled charge");
+        let (_, refilled, None) = loaded(&test_db, fixture.ship, flag).await.unwrap().expect("refilled charge") else { panic!("unexpected bound charge") };
         let events: Vec<_> = std::iter::from_fn(|| rx.try_recv().ok()).collect();
         let prime = events.iter().find(|(name, _)| name == "OnGodmaPrimeItem").expect("refill prime");
         assert_prime(&prime.1, &sde, fixture.ship, flag, charge_type, refilled);
         unload_ammo_core(&mut client, fixture.ship, vec![module], station, FLAG_HANGAR).await.unwrap();
         while rx.try_recv().is_ok() {}
         assert_eq!(gm_load_ammo(&mut client, fixture.ship, vec![module], station, charge_type, quantity).await.unwrap(), 1);
-        let (_, actual) = loaded(&test_db, fixture.ship, flag).await.unwrap().expect("generated charge");
+        let (_, actual, None) = loaded(&test_db, fixture.ship, flag).await.unwrap().expect("generated charge") else { panic!("unexpected bound charge") };
         let events: Vec<_> = std::iter::from_fn(|| rx.try_recv().ok()).collect();
         let primes: Vec<_> = events.iter().filter(|(name, _)| name == "OnGodmaPrimeItem").collect();
         assert_eq!(primes.len(), 1);
@@ -460,18 +469,18 @@ async fn docked_native_load_unload_and_generated_reload_prime() {
         crate::services::effects::fitting::validate_fit(&test_db, sde.clone(), fixture.character, fixture.ship, second).await.unwrap();
         test_db.execute("UPDATE game.items SET online=true WHERE item_id=$1", &[&second]).await.unwrap();
         let link_args = [Value::Int(fixture.ship), Value::Int(module), Value::Int(second)];
-        let link = Call { service: "dogmaIM", method: "LinkWeapons", args: &link_args, kwargs: &kwargs, bound: true, bind_params: None };
+        let link = Call { request: None, service: "dogmaIM", method: "LinkWeapons", args: &link_args, kwargs: &kwargs, bound: true, bind_params: None };
         crate::services::dispatch(&mut client, &link).await.unwrap();
         assert_eq!(bank(&test_db, fixture.ship, module).await.unwrap(), vec![module, second]);
         let bank_source = infinity_storage::dao::items::transfers::insert(&test_db, charge_type, fixture.character, station, FLAG_HANGAR, quantity * 2).await.unwrap();
         let args = [Value::Int(fixture.ship), Value::Int(module), Value::list([Value::Int(bank_source)]), Value::Int(station)];
-        let call = Call { service: "dogmaIM", method: "LoadAmmo", args: &args, kwargs: &kwargs, bound: true, bind_params: None };
+        let call = Call { request: None, service: "dogmaIM", method: "LoadAmmo", args: &args, kwargs: &kwargs, bound: true, bind_params: None };
         assert_eq!(crate::services::dispatch(&mut client, &call).await.unwrap(), Value::None);
         let events: Vec<_> = std::iter::from_fn(|| rx.try_recv().ok()).collect();
         let primes: Vec<_> = events.iter().filter(|(name, _)| name == "OnGodmaPrimeItem").collect();
         assert_eq!(primes.len(), 2);
         for member_flag in [flag, second_flag] {
-            let (_, actual) = loaded(&test_db, fixture.ship, member_flag).await.unwrap().expect("bank charge");
+            let (_, actual, None) = loaded(&test_db, fixture.ship, member_flag).await.unwrap().expect("bank charge") else { panic!("unexpected bound charge") };
             let prime = primes.iter().find(|(_, args)| {
                 let Value::Instance(_, info) = &args[1] else { return false };
                 info.get("itemID") == Some(&charge_key(fixture.ship, member_flag, charge_type))
@@ -504,7 +513,7 @@ async fn native_space_reload_primes_only_after_deadline() {
         let mut f = test_fixture.lock().await;
         let args = [Value::Int(f.ship), Value::Int(module), Value::list([Value::Int(source)]), Value::Int(f.ship)];
         let kwargs = Value::None;
-        let call = Call { service: "dogmaIM", method: "LoadAmmo", args: &args, kwargs: &kwargs, bound: true, bind_params: None };
+        let call = Call { request: None, service: "dogmaIM", method: "LoadAmmo", args: &args, kwargs: &kwargs, bound: true, bind_params: None };
         assert_eq!(crate::services::dispatch(&mut f.client, &call).await.unwrap(), Value::None);
         let marker = *state().reloading.get(&module).expect("reload marker");
         let rows = infinity_storage::dao::items::pending_reloads::for_ship(&f.db, f.ship).await.unwrap();
@@ -575,7 +584,7 @@ async fn real_script_changes_stored_fitting_on_insert_and_remove() {
             let before = Fit::load(&db, sde.clone(), f.character, f.ship).await.unwrap();
             let mut variants = Vec::new();
             for &charge in &charges {
-                infinity_storage::dao::items::combat::apply_loads(&db, f.ship, &[(f.module(), flag, charge, 1, 0)]).await.unwrap();
+                assert!(infinity_storage::dao::items::combat::apply_loads(&db, f.ship, &[(f.module(), flag, charge, 1, 0, None)]).await.unwrap());
                 let after = Fit::load(&db, sde.clone(), f.character, f.ship).await.unwrap();
                 let changes = after.fitting_changes(&before.fitting_values(&before.fitting_candidates(&after)));
                 infinity_storage::dao::items::combat::delete_charge(&db, f.ship, flag).await.unwrap();
@@ -651,7 +660,7 @@ async fn real_script_changes_stored_fitting_on_insert_and_remove() {
         let pending_rows = infinity_storage::dao::items::pending_reloads::for_ship(&test_db, ship).await.unwrap();
         assert_eq!(pending_rows.len(), 1);
         let pending = PendingLoad { owner: fixture.character, reload_ids: vec![pending_rows[0].reload_id],
-            external_sources: vec![], external_facts: Vec::new(), load: (module, flag, charge, pending_rows[0].quantity, 0) };
+            external_sources: vec![], external_facts: Vec::new(), load: (module, flag, charge, pending_rows[0].quantity, 0, None) };
         while let Ok((name, _)) = rx.try_recv() { assert_ne!(name, "OnGodmaPrimeItem"); }
         assert_eq!(client.world.with(system, move |s| s.combat_fit_revision(ship).unwrap()).await.unwrap(), revision);
         let (prime, changed) = tokio::time::timeout(std::time::Duration::from_secs(20), async {
@@ -685,7 +694,7 @@ async fn real_script_changes_stored_fitting_on_insert_and_remove() {
         }
         let source_before = load_items(&test_db, &test_sde, ItemQuery::Id(source)).await.unwrap().pop().map(|item| item.quantity);
         let loaded_before = loaded(&test_db, ship, flag).await.unwrap();
-        assert_eq!(loaded_before, Some((charge, 1)));
+        assert_eq!(loaded_before, Some((charge, 1, None)));
         assert!(infinity_storage::dao::items::pending_reloads::for_ship(&test_db, ship).await.unwrap().is_empty());
         apply_loads(&test_db, &client.world, &client.notify_tx, ship, vec![pending]).await.unwrap();
         assert_eq!(client.world.with(system, move |s| s.combat_fit_revision(ship)).await.unwrap(), Some(completed_revision));
@@ -714,18 +723,18 @@ async fn resident_completion_settles_actor_dirty_then_publishes_absolute() {
         drive_timer(&mut stage, marker).await;
         wait_marker(stage.module, marker).await;
         let (system, ship, module, flag, kind) = (stage.fixture.system, stage.fixture.ship, stage.module, stage.flag, stage.charge_type);
-        assert_eq!(loaded(&stage.fixture.db, ship, flag).await.unwrap(), Some((kind, 8)));
+        assert_eq!(loaded(&stage.fixture.db, ship, flag).await.unwrap(), Some((kind, 8, None)));
         stage.fixture.world.with(system, move |s| {
             let permit = s.hold_loaded_use(ship, module).expect("charged use admitted");
             assert_eq!(s.consume_loaded(permit), Some((kind, 7)));
         }).await.unwrap();
-        assert_eq!(loaded(&stage.fixture.db, ship, flag).await.unwrap(), Some((kind, 8)),
+        assert_eq!(loaded(&stage.fixture.db, ship, flag).await.unwrap(), Some((kind, 8, None)),
             "durable still holds the value before the actor's dirty consumption");
         load_stack(&mut stage, 3).await;
         let marker = *state().reloading.get(&stage.module).expect("second reload marker");
         drive_timer(&mut stage, marker).await;
         wait_marker(stage.module, marker).await;
-        assert_eq!(loaded(&stage.fixture.db, ship, flag).await.unwrap(), Some((kind, 10)),
+        assert_eq!(loaded(&stage.fixture.db, ship, flag).await.unwrap(), Some((kind, 10, None)),
             "completion settled the actor absolute before adding the reservation");
         assert!(infinity_storage::dao::items::pending_reloads::for_ship(&stage.fixture.db, ship).await.unwrap().is_empty());
         let effective = stage.fixture.world.with(system, move |s| s.loaded_effective(ship, module)).await.flatten();

@@ -9,7 +9,7 @@ async fn command(c: &mut Client, mobile: bool, first: i64, field: i64, dest: i64
     let system = c.session.int("solarsystemid").unwrap();
     let args = if mobile { [Value::Int(first), Value::Int(dest), Value::Int(field)] }
         else { [Value::Int(first), Value::Int(field), Value::Int(dest)] };
-    beyonce::dispatch(c, &Call { service: "beyonce", method: if mobile { "CmdJumpToFleetDeployableBeacon" } else { "CmdJumpToFleetModuleBeacon" },
+    beyonce::dispatch(c, &Call { request: None, service: "beyonce", method: if mobile { "CmdJumpToFleetDeployableBeacon" } else { "CmdJumpToFleetModuleBeacon" },
         args: &args, kwargs: &Value::None, bound: true, bind_params: Some(&Value::Int(system)) }).await.unwrap()
 }
 
@@ -144,7 +144,7 @@ async fn scenario(mobile: bool, short: bool) {
             let timers = infinity_storage::dao::characters::jump_timers::get(&db, traveler.character).await.unwrap().unwrap();
             assert!(timers.activation > infinity_core::time::filetime_now() && timers.fatigue > timers.activation);
             let args = [Value::Int(traveler.character)];
-            let rpc = crate::services::station::dispatch(&mut c, &Call { service: "jumpTimers", method: "GetTimers", args: &args,
+            let rpc = crate::services::station::dispatch(&mut c, &Call { request: None, service: "jumpTimers", method: "GetTimers", args: &args,
                 kwargs: &Value::None, bound: false, bind_params: None }).await.unwrap().unwrap();
             assert_eq!(rpc, crate::services::ship::jump_drive::timer_values(timers));
             let updates: Vec<_> = std::iter::from_fn(|| notices.try_recv().ok()).collect();

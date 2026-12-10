@@ -19,7 +19,7 @@ async fn connection() -> tokio_postgres::Client {
     tokio::spawn(async move { connection.await.unwrap(); });
     client
 }
-async fn cleanup(db: &Db, fixture: crate::services::tests::fixture::Fixture, victims: &[i64]) {
+pub(crate) async fn cleanup(db: &Db, fixture: crate::services::tests::fixture::Fixture, victims: &[i64]) {
     for ship in victims {
         crate::services::tests::fixture::cleanup_loss_debris(db, *ship, None).await.unwrap();
     }
@@ -91,7 +91,7 @@ async fn headless_loss_publishes_capsule_and_committed_session() {
     assert!(world.with(system, move |s| s.npc_target_ignored(ship)).await.unwrap());
     let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
     world.register_pilot(character, tx.clone());
-    world.set_online_session(character, Some(OnlineSession { character_id: character, user_id: None, session_id: 1, ship_id: Some(ship), station_id: None, system_id: Some(system), corporation_id: Some(1), alliance_id: None, faction_id: None, fleet_id: None, role: 0, corporation_role: 0 }));
+    world.set_online_session(character, Some(OnlineSession { corp_account_key: None, character_id: character, user_id: None, session_id: 1, ship_id: Some(ship), station_id: None, system_id: Some(system), corporation_id: Some(1), alliance_id: None, faction_id: None, fleet_id: None, role: 0, corporation_role: 0 }));
     for invalid in [f64::NAN, f64::INFINITY] {
         let row = FreeShip { item_id: ship, type_id: hull, owner_id: character, corporation_id: 1, alliance_id: -1, pos: [1.0, 2.0, 3.0] };
         let mut prepared = crate::services::ship::balls::piloted(&db, sde.clone(), &row, character, 0.0).await.ok().unwrap();
@@ -187,7 +187,7 @@ async fn stale_reservation_refreshes_session_without_replacing_actor() {
     world.with(system, move |s| replacement_ball.install(s, |s, ball| s.add_ship(ball))).await.unwrap();
     let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
     world.register_pilot(character, tx);
-    world.set_online_session(character, Some(OnlineSession { character_id: character, user_id: None, session_id: 1, ship_id: Some(ship), station_id: None, system_id: Some(system), corporation_id: Some(1), alliance_id: None, faction_id: None, fleet_id: None, role: 0, corporation_role: 0 }));
+    world.set_online_session(character, Some(OnlineSession { corp_account_key: None, character_id: character, user_id: None, session_id: 1, ship_id: Some(ship), station_id: None, system_id: Some(system), corporation_id: Some(1), alliance_id: None, faction_id: None, fleet_id: None, role: 0, corporation_role: 0 }));
     let expected = world.online_session(character);
     let mut scene = watch_loss(&world, system, ship).await;
     selection::set_ship(&db, character, capsule).await.unwrap();
@@ -276,7 +276,7 @@ async fn committed_loss_reconciliation_publishes_existing_replacement() {
         }
         let prepared = crate::services::ship::balls::piloted(&db, sde.clone(), &FreeShip { item_id: ship, type_id: hull, owner_id: character, corporation_id: 1, alliance_id: -1, pos: [1.0; 3] }, character, 0.0).await.ok().unwrap();
         world.with(system, move |s| prepared.install(s, |s, ball| s.add_ship(ball))).await.unwrap();
-        world.set_online_session(character, Some(OnlineSession { character_id: character, user_id: None, session_id: 1, ship_id: Some(ship), station_id: None, system_id: Some(system), corporation_id: Some(1), alliance_id: None, faction_id: None, fleet_id: None, role: 0, corporation_role: 0 }));
+        world.set_online_session(character, Some(OnlineSession { corp_account_key: None, character_id: character, user_id: None, session_id: 1, ship_id: Some(ship), station_id: None, system_id: Some(system), corporation_id: Some(1), alliance_id: None, faction_id: None, fleet_id: None, role: 0, corporation_role: 0 }));
         let mut scene = if capsule { None } else { Some(watch_loss(&world, system, ship).await) };
         let _market = infinity_economy::market::lock().await;
         let fences = if capsule { Some(crate::services::effects::online::capture_online_fences(&world, &[character]).await) } else { None };
@@ -295,7 +295,7 @@ async fn committed_loss_reconciliation_publishes_existing_replacement() {
         let result = db.transaction(|tx, outbox: &mut Outbox<OnlineChanged>| { let (sde, input, fences) = (sde.clone(), input.clone(), fences.clone());
             Box::pin(async move {
                 let identity = Identity { char_id: character, corp_id: 1, ship_id: Some(ship), station_id: None, system_id: Some(system) };
-                let prepared = prepare_player_loss(tx, &sde, &identity, &input, fences.as_ref(), &Default::default(), outbox).await?.expect("piloted loss must prepare");
+                let prepared = prepare_player_loss(tx, &sde, &identity, &input, fences.as_ref(), &Default::default(), outbox, None).await?.expect("piloted loss must prepare");
                 destroy_ship_in_transaction(tx, outbox, &identity, &sde, &input, prepared, fences.as_ref(), &[], &[]).await
             })
         }, |_value, _| async move { Err::<(), _>(infinity_service::call::CallError::Internal(anyhow::anyhow!("publication failed"))) }).await;
@@ -429,21 +429,21 @@ async fn mapped_capsule_loss_spends_carrier_fuel_once_and_records_the_arrival() 
         world.set_online_session(captain.character, infinity_core::session::OnlineSession::from_session(&captain_client.session));
         let required = [module_type, hull].into_iter().flat_map(|type_id| infinity_social::skills::requirements::requirements(&sde, type_id)).fold(std::collections::BTreeMap::new(), |mut skills, (skill, level)| { skills.entry(skill).and_modify(|current: &mut i32| *current = (*current).max(level)).or_insert(level); skills });
         crate::services::skills::gm::apply(&mut captain_client, captain.character, infinity_social::skills::gm::Change::Set(required.into_iter().collect())).await.unwrap();
-        let create = infinity_service::call::Call { service: "fleetObjectHandler", method: "CreateFleet", args: &[], kwargs: &marshal::Value::None, bound: false, bind_params: None };
+        let create = infinity_service::call::Call { request: None, service: "fleetObjectHandler", method: "CreateFleet", args: &[], kwargs: &marshal::Value::None, bound: false, bind_params: None };
         crate::services::dispatch(&mut captain_client, &create).await.unwrap();
         fleet_id = captain_client.bound.values().find_map(|(service, value)| (service == "fleetObjectHandler").then(|| value.as_int()).flatten()).unwrap();
         let fleet_bind = marshal::Value::Int(fleet_id);
-        let init = infinity_service::call::Call { service: "fleetObjectHandler", method: "Init", args: &[], kwargs: &marshal::Value::None, bound: true, bind_params: Some(&fleet_bind) };
+        let init = infinity_service::call::Call { request: None, service: "fleetObjectHandler", method: "Init", args: &[], kwargs: &marshal::Value::None, bound: true, bind_params: Some(&fleet_bind) };
         crate::services::dispatch(&mut captain_client, &init).await.unwrap();
         victim_client.session.apply(vec![("charid", marshal::Value::Int(victim.character)), ("shipid", marshal::Value::Int(capsule)), ("solarsystemid", marshal::Value::Int(system)), ("solarsystemid2", marshal::Value::Int(system)), ("corpid", marshal::Value::Int(1))]);
         world.set_online_session(victim.character, infinity_core::session::OnlineSession::from_session(&victim_client.session));
-        let invite = infinity_service::call::Call { service: "fleetObjectHandler", method: "Invite", args: &[marshal::Value::Int(victim.character), marshal::Value::None, marshal::Value::None, marshal::Value::None], kwargs: &marshal::Value::None, bound: true, bind_params: Some(&fleet_bind) };
+        let invite = infinity_service::call::Call { request: None, service: "fleetObjectHandler", method: "Invite", args: &[marshal::Value::Int(victim.character), marshal::Value::None, marshal::Value::None, marshal::Value::None], kwargs: &marshal::Value::None, bound: true, bind_params: Some(&fleet_bind) };
         crate::services::dispatch(&mut captain_client, &invite).await.unwrap();
-        let accept = infinity_service::call::Call { service: "fleetObjectHandler", method: "AcceptInvite", args: &[marshal::Value::Int(i64::from(TYPE_CAPSULE))], kwargs: &marshal::Value::None, bound: true, bind_params: Some(&fleet_bind) };
+        let accept = infinity_service::call::Call { request: None, service: "fleetObjectHandler", method: "AcceptInvite", args: &[marshal::Value::Int(i64::from(TYPE_CAPSULE))], kwargs: &marshal::Value::None, bound: true, bind_params: Some(&fleet_bind) };
         crate::services::dispatch(&mut victim_client, &accept).await.unwrap();
         while captain_rx.try_recv().is_ok() {}
         let effect_name = sde.dogma.effect(infinity_core::consts::dogma::EFFECT_CLONE_RESPAWN_BAY).and_then(|effect| effect.name.clone()).expect("recloner effect name");
-        let activate = infinity_service::call::Call { service: "dogmaIM", method: "Activate", args: &[marshal::Value::Int(module), marshal::Value::str(&effect_name), marshal::Value::None, marshal::Value::Int(1)], kwargs: &marshal::Value::None, bound: true, bind_params: None };
+        let activate = infinity_service::call::Call { request: None, service: "dogmaIM", method: "Activate", args: &[marshal::Value::Int(module), marshal::Value::str(&effect_name), marshal::Value::None, marshal::Value::Int(1)], kwargs: &marshal::Value::None, bound: true, bind_params: None };
         crate::services::dogma::dispatch(&mut captain_client, &activate).await.unwrap();
         let active = keyval([("solarsystemID", marshal::Value::Int(system)), ("extraClientState", keyval([("characterID", marshal::Value::Int(captain.character))]))]);
         tokio::time::timeout(std::time::Duration::from_secs(20), async {
@@ -465,7 +465,7 @@ async fn mapped_capsule_loss_spends_carrier_fuel_once_and_records_the_arrival() 
         let outcome = db.transaction(|tx, outbox: &mut Outbox<OnlineChanged>| {
             let (sde, input, fences, identity) = (sde.clone(), input.clone(), fences.clone(), identity);
             Box::pin(async move {
-                let prepared = prepare_player_loss(tx, &sde, &identity, &input, Some(&fences), &Default::default(), outbox).await?.expect("mapped loss prepares");
+                let prepared = prepare_player_loss(tx, &sde, &identity, &input, Some(&fences), &Default::default(), outbox, None).await?.expect("mapped loss prepares");
                 let (outcome, _standing) = destroy_ship_in_transaction(tx, outbox, &identity, &sde, &input, prepared, Some(&fences), &[], &[]).await?;
                 outcome.ok_or_else(|| infinity_service::call::CallError::Internal(anyhow::anyhow!("mapped loss missing outcome")))
             })
@@ -491,7 +491,7 @@ async fn mapped_capsule_loss_spends_carrier_fuel_once_and_records_the_arrival() 
     let mut leave = Ok(());
     let leave_bind = marshal::Value::Int(fleet_id);
     for client in [&mut captain_client, &mut victim_client] {
-        let call = infinity_service::call::Call { service: "fleetObjectHandler", method: "LeaveFleet", args: &[], kwargs: &marshal::Value::None, bound: true, bind_params: Some(&leave_bind) };
+        let call = infinity_service::call::Call { request: None, service: "fleetObjectHandler", method: "LeaveFleet", args: &[], kwargs: &marshal::Value::None, bound: true, bind_params: Some(&leave_bind) };
         if let Some(Err(error)) = crate::services::fleets::dispatch(client, &call).await { leave = Err(error); }
     }
     world.remove_ball(system, carrier).await;

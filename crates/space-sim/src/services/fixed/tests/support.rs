@@ -23,7 +23,7 @@ fn support_exact_ownership_and_wire_replies() {
         ("petitioner", REFUSALS, infinity_core::messages::support::PETITION_UNAVAILABLE),
     ] {
         for &method in methods {
-            let call = Call { service, method, args: &[], kwargs: &kwargs, bound: false, bind_params: None };
+            let call = Call { request: None, service, method, args: &[], kwargs: &kwargs, bound: false, bind_params: None };
             assert!(crate::services::lua_fixed_claimed(&call));
             let Err(infinity_service::call::CallError::User { msg, dict }) = root(&call).unwrap() else { panic!("{service}.{method}") };
             assert_eq!(msg, infinity_core::messages::MSG_CUSTOM_NOTIFY);
@@ -40,7 +40,7 @@ fn support_exact_ownership_and_wire_replies() {
         ("GetMyPetitionsEx", Value::list([])), ("GetPetitionMessages", Value::list([])),
         ("MarkAsRead", Value::None), ("HasOpenTickets", Value::Bool(false)), ("IsSerenity", Value::Bool(true)),
     ] {
-        let call = Call { service: "petitioner", method, args: &[], kwargs: &kwargs, bound: false, bind_params: None };
+        let call = Call { request: None, service: "petitioner", method, args: &[], kwargs: &kwargs, bound: false, bind_params: None };
         assert!(crate::services::lua_fixed_claimed(&call));
         let value = root(&call).unwrap().unwrap();
         assert_eq!(value, expected);
@@ -50,20 +50,20 @@ fn support_exact_ownership_and_wire_replies() {
         assert!(!crate::services::lua_fixed_claimed(&wrong));
     }
     for &method in UNHANDLED.iter().chain(["Unknown", "CreatePetitions"].iter()) {
-        let call = Call { service: "petitioner", method, args: &[], kwargs: &kwargs, bound: false, bind_params: None };
+        let call = Call { request: None, service: "petitioner", method, args: &[], kwargs: &kwargs, bound: false, bind_params: None };
         assert!(root(&call).is_none());
         assert!(!crate::services::lua_fixed_claimed(&call));
     }
-    let unknown = Call { service: "ingamereport", method: "report_unknown", args: &[], kwargs: &kwargs, bound: false, bind_params: None };
+    let unknown = Call { request: None, service: "ingamereport", method: "report_unknown", args: &[], kwargs: &kwargs, bound: false, bind_params: None };
     assert!(root(&unknown).is_none());
     assert!(!crate::services::lua_fixed_claimed(&unknown));
     for (method, expected) in [("IsZendeskEnabled", Value::Bool(false)), ("IsZendeskSwapEnabled", Value::Bool(false)), ("GetUnreadMessages", Value::list([]))] {
-        let call = Call { service: "petitioner", method, args: &[], kwargs: &kwargs, bound: false, bind_params: None };
+        let call = Call { request: None, service: "petitioner", method, args: &[], kwargs: &kwargs, bound: false, bind_params: None };
         assert!(root(&call).is_none());
         assert!(!crate::services::lua_fixed_claimed(&call));
         assert_eq!(station(&call).unwrap().unwrap(), expected);
     }
-    let call = Call { service: "charUnboundMgr", method: "GetCharacterInfo", args: &[], kwargs: &kwargs, bound: false, bind_params: None };
+    let call = Call { request: None, service: "charUnboundMgr", method: "GetCharacterInfo", args: &[], kwargs: &kwargs, bound: false, bind_params: None };
     assert!(crate::services::lua_fixed_claimed(&call));
     assert_eq!(root(&call).unwrap().unwrap(), Value::list([]));
 }

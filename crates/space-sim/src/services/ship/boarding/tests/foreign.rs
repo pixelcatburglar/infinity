@@ -199,7 +199,7 @@ async fn foreign_board_refunds_a_live_reload_reservation_into_the_taken_hull() {
         let target = creation::positioned(&test_db, kind, foreign_owner, system, pos).await.unwrap();
         let stack = infinity_storage::dao::items::transfers::insert(&test_db, charge, foreign_owner, target, infinity_core::consts::FLAG_CARGO, 100).await.unwrap();
         infinity_storage::dao::items::pending_reloads::insert(&test_db, foreign_owner, target, stack,
-            infinity_core::consts::FLAG_CARGO, charge, 40, infinity_core::consts::FLAG_CARGO, target).await.unwrap();
+            infinity_core::consts::FLAG_CARGO, charge, 40, infinity_core::consts::FLAG_CARGO, target, None).await.unwrap();
         test_db.execute("UPDATE game.characters SET ship_id=$2 WHERE character_id=$1", &[&owner, &old]).await.unwrap();
         train(&test_db, &sde, owner, kind).await;
         let world = World::new(test_db.clone(), sde.clone(), 1);
@@ -243,7 +243,7 @@ async fn foreign_board_refunds_a_station_reservation_without_seizing_it() {
         let old = creation::positioned(&test_db, kind, owner, system, pos).await.unwrap();
         let target = creation::positioned(&test_db, kind, foreign_owner, system, pos).await.unwrap();
         infinity_storage::dao::items::pending_reloads::insert(&test_db, foreign_owner, target, target,
-            infinity_core::consts::FLAG_CARGO, charge, 40, FLAG_HANGAR, station).await.unwrap();
+            infinity_core::consts::FLAG_CARGO, charge, 40, FLAG_HANGAR, station, None).await.unwrap();
         test_db.execute("UPDATE game.characters SET ship_id=$2 WHERE character_id=$1", &[&owner, &old]).await.unwrap();
         train(&test_db, &sde, owner, kind).await;
         let world = World::new(test_db.clone(), sde.clone(), 1);
@@ -309,7 +309,7 @@ async fn foreign_board_rolls_back_a_protected_refund_child_and_restores_the_rese
         let stack = infinity_storage::dao::items::transfers::insert(&test_db, charge, foreign_owner, target, infinity_core::consts::FLAG_CARGO, 100).await.unwrap();
         // Same hull; the control quantity costs at least this protected unit.
         infinity_storage::dao::items::pending_reloads::insert(&test_db, foreign_owner, target, stack,
-            infinity_core::consts::FLAG_CARGO, protected_type, 1, infinity_core::consts::FLAG_CARGO, target).await.unwrap();
+            infinity_core::consts::FLAG_CARGO, protected_type, 1, infinity_core::consts::FLAG_CARGO, target, None).await.unwrap();
         test_db.execute("UPDATE game.characters SET ship_id=$2 WHERE character_id=$1", &[&owner, &old]).await.unwrap();
         train(&test_db, &sde, owner, kind).await;
         let world = World::new(test_db.clone(), sde.clone(), 1);
@@ -375,7 +375,7 @@ async fn foreign_board_spills_an_external_refund_stack_without_seizing_it() {
         let full = infinity_core::consts::MAX_STACK_QUANTITY - 10;
         let stack = infinity_storage::dao::items::transfers::insert(&test_db, charge, foreign_owner, station, FLAG_HANGAR, full).await.unwrap();
         infinity_storage::dao::items::pending_reloads::insert(&test_db, foreign_owner, target, target,
-            infinity_core::consts::FLAG_CARGO, charge, 40, FLAG_HANGAR, station).await.unwrap();
+            infinity_core::consts::FLAG_CARGO, charge, 40, FLAG_HANGAR, station, None).await.unwrap();
         test_db.execute("UPDATE game.characters SET ship_id=$2 WHERE character_id=$1", &[&owner, &old]).await.unwrap();
         train(&test_db, &sde, owner, kind).await;
         let (mut c, world) = board_scene(&test_db, &sde, system, kind, account, owner, old, target, foreign_owner, pos).await;
@@ -412,7 +412,7 @@ async fn foreign_board_refunds_a_missing_source_into_the_taken_hull() {
         let target = creation::positioned(&test_db, kind, foreign_owner, system, pos).await.unwrap();
         let gone = i64::MAX - 1;
         infinity_storage::dao::items::pending_reloads::insert(&test_db, foreign_owner, target, target,
-            infinity_core::consts::FLAG_CARGO, charge, 40, infinity_core::consts::FLAG_CARGO, gone).await.unwrap();
+            infinity_core::consts::FLAG_CARGO, charge, 40, infinity_core::consts::FLAG_CARGO, gone, None).await.unwrap();
         test_db.execute("UPDATE game.characters SET ship_id=$2 WHERE character_id=$1", &[&owner, &old]).await.unwrap();
         train(&test_db, &sde, owner, kind).await;
         let (mut c, world) = board_scene(&test_db, &sde, system, kind, account, owner, old, target, foreign_owner, pos).await;
@@ -447,7 +447,7 @@ async fn foreign_attempt_proof_reports_unknown_for_extra_missing_or_modified_sta
     let target: i64 = tx.query_one("INSERT INTO game.items (type_id,owner_id,location_id,flag_id,quantity,singleton,x,y,z) VALUES ($2,$1,1,0,1,true,0,0,0) RETURNING item_id", &[&foreign_owner, &kind]).await.unwrap().get("item_id");
     let stack = infinity_storage::dao::items::transfers::insert(&tx, charge, foreign_owner, target, infinity_core::consts::FLAG_CARGO, 100).await.unwrap();
     infinity_storage::dao::items::pending_reloads::insert(&tx, foreign_owner, target, target,
-        infinity_core::consts::FLAG_CARGO, charge, 40, infinity_core::consts::FLAG_CARGO, target).await.unwrap();
+        infinity_core::consts::FLAG_CARGO, charge, 40, infinity_core::consts::FLAG_CARGO, target, None).await.unwrap();
     tx.execute("UPDATE game.characters SET ship_id=$2 WHERE character_id=$1", &[&owner, &old]).await.unwrap();
     let preparation = crate::services::combat::reload_recovery::TakePreparation::capture(&tx, &sde, target).await.unwrap();
     let mut refund_ids = preparation.refund().candidate_ids();
@@ -492,7 +492,7 @@ async fn foreign_attempt_fresh_copy_inherits_no_refund_effects() {
     let target: i64 = tx.query_one("INSERT INTO game.items (type_id,owner_id,location_id,flag_id,quantity,singleton,x,y,z) VALUES ($2,$1,1,0,1,true,0,0,0) RETURNING item_id", &[&foreign_owner, &kind]).await.unwrap().get("item_id");
     infinity_storage::dao::items::transfers::insert(&tx, charge, foreign_owner, target, infinity_core::consts::FLAG_CARGO, 100).await.unwrap();
     infinity_storage::dao::items::pending_reloads::insert(&tx, foreign_owner, target, target,
-        infinity_core::consts::FLAG_CARGO, charge, 40, infinity_core::consts::FLAG_CARGO, target).await.unwrap();
+        infinity_core::consts::FLAG_CARGO, charge, 40, infinity_core::consts::FLAG_CARGO, target, None).await.unwrap();
     let mut preparation = crate::services::combat::reload_recovery::TakePreparation::capture(&tx, &sde, target).await.unwrap();
     let mut requests: Vec<_> = preparation.closure().iter().copied()
         .map(|item_id| LockRequest { item_id, strength: LockStrength::Update }).collect();
@@ -537,7 +537,7 @@ async fn admitted_foreign_board_commits_after_the_caller_drops() {
         let target = creation::positioned(&test_db, kind, foreign_owner, system, pos).await.unwrap();
         let external = creation::positioned(&test_db, kind, foreign_owner, system, [pos[0] + 20_000.0, 0.0, 0.0]).await.unwrap();
         let stack = infinity_storage::dao::items::transfers::insert(&test_db, charge, foreign_owner, external, infinity_core::consts::FLAG_CARGO, 10).await.unwrap();
-        infinity_storage::dao::items::pending_reloads::insert(&test_db, foreign_owner, target, target, infinity_core::consts::FLAG_CARGO, charge, 40, infinity_core::consts::FLAG_CARGO, external).await.unwrap();
+        infinity_storage::dao::items::pending_reloads::insert(&test_db, foreign_owner, target, target, infinity_core::consts::FLAG_CARGO, charge, 40, infinity_core::consts::FLAG_CARGO, external, None).await.unwrap();
         infinity_storage::dao::insurance::insure(&test_db, target, foreign_owner, kind, 0.5, 1, i64::MAX).await.unwrap();
         infinity_storage::dao::insurance::insure(&test_db, old, owner, kind, 0.5, 1, i64::MAX).await.unwrap();
         test_db.execute("UPDATE game.characters SET ship_id=$2 WHERE character_id=$1", &[&owner, &old]).await.unwrap();
@@ -620,7 +620,7 @@ async fn post_refund_recovery_matches_commit_or_stays_unknown() {
         let target = creation::positioned(&test_db, kind, foreign_owner, system, pos).await.unwrap();
         let external = creation::positioned(&test_db, kind, foreign_owner, system, [20_000.0, 0.0, 0.0]).await.unwrap();
         let stack = infinity_storage::dao::items::transfers::insert(&test_db, charge, foreign_owner, external, infinity_core::consts::FLAG_CARGO, infinity_core::consts::MAX_STACK_QUANTITY).await.unwrap();
-        infinity_storage::dao::items::pending_reloads::insert(&test_db, foreign_owner, target, target, infinity_core::consts::FLAG_CARGO, charge, 40, infinity_core::consts::FLAG_CARGO, external).await.unwrap();
+        infinity_storage::dao::items::pending_reloads::insert(&test_db, foreign_owner, target, target, infinity_core::consts::FLAG_CARGO, charge, 40, infinity_core::consts::FLAG_CARGO, external, None).await.unwrap();
         test_db.execute("UPDATE game.characters SET ship_id=$2 WHERE character_id=$1", &[&owner, &old]).await.unwrap();
         let world = World::new(test_db.clone(), sde.clone(), 1);
         let identity = infinity_service::identity::Identity { char_id: owner, ship_id: Some(old), corp_id: 1, station_id: None, system_id: Some(system) };

@@ -7,7 +7,7 @@ use infinity_storage::dao::items::drones::*;
 
 async fn source(tx: &(impl Executor + ?Sized), quantity: i64, singleton: bool) -> Item {
     let row = tx.query_one("INSERT INTO game.items (type_id, owner_id, location_id, flag_id, quantity, singleton) VALUES (1, 101, 102, $1, $2, $3) RETURNING item_id", &[&FLAG_DRONE_BAY, &quantity, &singleton]).await.unwrap();
-    Item { item_id: row.get("item_id"), type_id: 1, owner_id: 101, location_id: 102, flag_id: FLAG_DRONE_BAY, quantity, singleton, group_id: 0, category_id: 0, custom_info: None }
+    Item { item_id: row.get("item_id"), type_id: 1, owner_id: 101, location_id: 102, flag_id: FLAG_DRONE_BAY, quantity, singleton, group_id: 0, category_id: 0, custom_info: None, binding_owner: None }
 }
 
 #[tokio::test]

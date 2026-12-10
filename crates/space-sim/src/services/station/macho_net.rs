@@ -7,3 +7,5 @@ pub(super) async fn dispatch(c: &mut Client, call: &Call<'_>) -> Option<CallResu
         _ => None,
     }
 }
+
+#[cfg(all(test, feature = "tests-services"))] mod tests;

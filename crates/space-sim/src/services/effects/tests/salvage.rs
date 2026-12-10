@@ -1,9 +1,10 @@
 //! Transactional salvage through the fitted effect, persistent inventory and system actor.
 use super::fixture;
 use crate::services::tests::fixture::{cleanup_ship, create_ship, ShipItemSpec, ShipLocation};
+use super::fixture::cycle;
 use infinity_core::{consts::{dogma::ATTR_CAPACITOR_NEED, dogma::ATTR_CAPACITY, dogma::ATTR_MAX_RANGE, dogma::ATTR_SCAN_RESOLUTION, CATEGORY_MODULE, CATEGORY_SHIP, dogma::EFFECT_SALVAGING, FLAG_CARGO, FLAG_HI_SLOT_FIRST, GROUP_CARGO_CONTAINER, GROUP_SALVAGED_MATERIALS, GROUP_WRECK}};
 use infinity_core::consts::dogma::{ATTR_ACCESS_DIFFICULTY_BONUS, ATTR_CPU, ATTR_CPU_LOAD, ATTR_POWER, ATTR_POWER_LOAD};
-use {infinity_storage::dao::items::{creation, dogma, loading::{self, ItemQuery}}, crate::{services::{combat::{self, ActiveModule, Ctx, targeting_charges}, effects::{lifecycle::{ActivationOwner, Cycle, CycleOutcome, Module}, registry, salvage}, fit::{Fit}}, space::World}};
+use {infinity_storage::dao::items::{creation, dogma, loading::{self, ItemQuery}}, crate::{services::{combat::{self, ActiveModule, Ctx, targeting_charges}, effects::{lifecycle::CycleOutcome, registry, salvage}, fit::{Fit}}, space::World}};
 use infinity_dogma::Key;
 use marshal::Value;
 use std::{future::Future, pin::Pin, sync::{Arc, atomic::{AtomicBool, AtomicI64, Ordering}}, time::Duration};
@@ -12,12 +13,6 @@ use std::{future::Future, pin::Pin, sync::{Arc, atomic::{AtomicBool, AtomicI64, 
 const DIFFICULTY: i32 = 901;
 const SYSTEM: i64 = 1;
 
-fn cycle(cx: &Ctx, module: i64, kind: i32, target: i64, effect: registry::Effect, generation: Arc<AtomicBool>) -> Cycle {
-    Cycle { cx: cx.clone(), modules: vec![Module { id: module, type_id: kind, flag: FLAG_HI_SLOT_FIRST }], presented_effect: effect.id, effect,
-        target: Some(target), repeat: 1, stop: generation.clone(), owner: ActivationOwner { master: module, generation, armed: true, combat_generations: Vec::new(), pending_combat: None, world: std::sync::Weak::new(), system: 0 },
-        started: 0, charge_type: None, cycles: 0, duration_ms: 1000.0, nominal_start: 0, other: None, repair_amount: 0.0, illegal: false,
-        source_membership: None, target_type: None, inputs: Default::default() }
-}
 /// The drone has locked and published the salvaging cycle, so the same actor
 /// decision has queued Begin. Admission stays unread until the real finish.
 async fn salvage_begun(f: &crate::services::drones::tests::fixture::Fixture, drone: i64, wreck: i64) -> anyhow::Result<crate::space::drone::DroneSnapshot> {

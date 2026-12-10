@@ -334,6 +334,7 @@ fn is_leader(f: &Fleet, char_id: i64) -> bool {
 }
 
 mod arrangement;
+pub(in crate::services) mod setup;
 mod broadcasts;
 pub(crate) mod module_beacons;
 pub(crate) mod bridges;

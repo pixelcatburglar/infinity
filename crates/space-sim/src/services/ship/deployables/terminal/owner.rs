@@ -438,7 +438,7 @@ async fn attempt_once(db: &crate::db::Db, world: &Arc<World>, sde: &Arc<infinity
     let executed = db.transaction(|tx, outbox: &mut Outbox| {
         let (attempt, sde, reachability, rows) = (attempt.clone(), sde.clone(), reachability.clone(), rows.clone());
         Box::pin(async move { execute_in(tx, &sde, outbox, &attempt, ExecutionInput::Resident { identity: &identity, reachability: &reachability, rows: &rows }).await })
-    }, |value, outbox| async move { crate::db::outbox::dispatch_world(value, outbox, world) }).await;
+    }, |value, outbox| async move { crate::services::inventory::notifications::dispatch_pilot(value, outbox, world, character) }).await;
     match executed {
         Ok(Disposition::Committed) => {
             holds.commit(world, &[]).await;

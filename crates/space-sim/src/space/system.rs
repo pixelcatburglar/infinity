@@ -67,12 +67,16 @@ pub(crate) mod warp;
 pub(crate) mod navigation;
 pub(crate) mod warp_arrival;
 mod warp_capacitor;
+mod interdiction_routes;
+mod warp_legacy;
 pub(crate) mod observers;
 pub(crate) mod presentation;
 mod interest;
 pub(crate) mod npc_wrecks;
 mod membership;
 mod dungeon_regions;
+mod safe_logoff;
+mod compression;
 use presentation::SceneExit;
 use observers::{DestinyAudience, Observer};
 use effects::Tractor;
@@ -95,6 +99,7 @@ struct ModuleCloak {
     generation: Arc<std::sync::atomic::AtomicBool>,
     reactivation_ms: i64,
     targeting_ms: i64,
+    started_ms: Option<i64>,
 }
 
 /// Live pilot membership: the piloted ball plus the persisted GM NPC-ignore
@@ -104,7 +109,14 @@ struct PilotState { ship_id: i64, npc_ignored: bool, binding: Option<std::sync::
 #[derive(Default)]
 pub struct System {
     pub(super) id: i64,
+    pub(crate) abyssal: Option<crate::space::abyssal::Room>,
+    pub(crate) abyssal_arrivals: std::collections::BTreeMap<i64, (infinity_storage::dao::abyssal::types::MemberKey, u64)>,
+    pub(crate) police: crate::services::crimewatch::police::State,
     pub(super) sovereignty: sovereignty::State,
+    pub(super) skyhooks: super::skyhooks::State,
+    pub(super) mercenary_dens: super::mercenary_dens::State,
+    pub(super) upgrade_effects: super::upgrade_effects::State,
+    pub(super) structure_access: HashMap<i64, u64>,
     dungeon_regions: dungeon_regions::Regions,
     balls: HashMap<i64, Ball>,
     /// Serials issued to live balls for incarnation-fenced scene tokens.
@@ -157,6 +169,7 @@ pub struct System {
     actions: VecDeque<(i64, Action)>,
     pending_uncloak: HashSet<i64>,
     compressors: HashMap<i64, HashMap<i64, Compressor>>,
+    auto_compression: HashSet<(i64, i64)>,
     module_cloaks: HashMap<i64, ModuleCloak>,
     cloak_reactivation: HashMap<i64, i64>,
     cloak_targeting: HashMap<i64, i64>,
@@ -219,8 +232,11 @@ pub struct System {
     actor_incarnation: u64,
     /// Mobile warp disruptor phase and the one field Arc per deployment.
     deployables: deployables::Deployables,
+    /// Transient component spools; no second deployment lifecycle or durable row.
+    pub(crate) micro_jump_spools: HashMap<i64, crate::services::ship::deployables::micro_jump::Spool>,
     /// Live Tactical Capsuleer Recloner facilities, ordered death-capture scratch.
     pub(super) recloners: super::recloner::Recloners,
+    pub(super) self_destructs: HashMap<i64, super::self_destruct::Countdown>,
 }
 impl System {
     pub(crate) fn system_id(&self) -> i64 { self.id }
@@ -340,14 +356,15 @@ impl System {
         ball.old_pos = ball.pos;
         ball.old_vel = ball.vel;
         ball.segment_acceleration = None;
-        // A claimed transient NPC wreck root refuses same-ID replacement here
-        // at the entry point; the exit hook alone cannot protect the claim.
-        if self.npc_wreck_blocks_insert(ball.id) {
-            tracing::warn!(target: "infinity_server::space::system", system = self.id, ball = ball.id, "refused insert over busy npc wreck root");
+        // A claimed or scene-reserved root refuses same-ID replacement here;
+        // the exit hook alone cannot protect the claim.
+        if self.npc_wreck_blocks_insert(ball.id) || self.structure_access_held(ball.id) {
+            tracing::warn!(target: "infinity_server::space::system", system = self.id, ball = ball.id, "refused insert over busy inventory root");
             return;
         }
         self.take(ball.id);
         if let Some(char_id) = ball.char_id {
+            self.cancel_pilot_self_destruct(char_id);
             let binding = self.world.upgrade().and_then(|world| world.bindings.binding(char_id));
             self.pilots.insert(char_id, PilotState { ship_id: ball.id, npc_ignored: false, binding, jammer_view: None });
             self.snapshot_generation = self.snapshot_generation.checked_add(1).expect("snapshot generation exhausted");
@@ -398,11 +415,18 @@ impl System {
     /// ball's last visibility. The world-side removal is complete here; the
     /// client clear happens only in the queued exit action.
     pub(in crate::space) fn take_for_scene_exit(&mut self, id: i64) -> Option<(Ball, SceneExit)> {
+        if self.structure_access_held(id) {return None;}
+        crate::services::crimewatch::police::departed(self, id);
+        self.cancel_self_destruct(id);
+        crate::space::abyssal::receiver_leave(self, id);
+        self.abyssal_arrivals.remove(&id);
+        self.break_skyhook_links(id);
         self.missile_departure(id);
         self.drone_controller_lost(id);
         self.drone_removed(id);
         self.cleanup_tractors(id);
         self.cyno_beacon_departure(id);
+        self.stop_remaining_deployable(id);
         self.cancel_warp_intent(id);
         self.interdiction_departed(id);
         if self.balls.contains_key(&id) {
@@ -426,6 +450,7 @@ impl System {
         crate::services::effects::heat::remove_ship(self, id);
         crate::services::effects::breacher::remove_ball(self, id);
         self.compressors.remove(&id);
+        self.auto_compression.retain(|(ship, _)| *ship != id);
         self.module_cloaks.remove(&id);
         self.cloak_targeting.remove(&id);
         self.super_weapon_ship_left(id);
@@ -469,14 +494,6 @@ impl System {
         }
     }
 
-    pub fn notify_pilot(&self, char_id: i64, name: &str, args: Vec<Value>) {
-        self.registry.notify_pilot(char_id, name, args);
-    }
-
-    /// The sender captured with this pilot's membership, not the current registry sender.
-    pub(crate) fn pilot_sender(&self, character: i64) -> Option<super::NotifyTx> {
-        self.pilots.get(&character).and_then(|pilot| pilot.binding.as_ref()).map(|binding| binding.sender().clone())
-    }
     pub(crate) fn pilot_bindings(&self) -> impl Iterator<Item = (i64, Option<std::sync::Arc<super::containment::PilotBinding>>)> + '_ {
         self.pilots.iter().map(|(&character, pilot)| (character, pilot.binding.clone()))
     }
@@ -571,42 +588,6 @@ impl System {
             });
         }
     }
-    /// Return the largest active compressor range supporting this type.
-    pub(crate) fn compressor_range(&self, ship: i64, type_id: i32, sde: &infinity_sde::Sde) -> Option<f64> {
-        let ty = sde.types.get(type_id)?;
-        self.compressor_range_matching(ship, |list| sde.typelists.contains(list, type_id, ty.group_id, ty.category_id))
-    }
-    pub(super) fn compressor_range_matching(&self, ship: i64, matches: impl Fn(i64) -> bool) -> Option<f64> {
-        self.ball(ship)?;
-        self.compressors.get(&ship)?.values()
-            .filter(|entry| !entry.generation.load(std::sync::atomic::Ordering::Acquire) && matches(entry.list))
-            .map(|entry| entry.range)
-            .reduce(f64::max)
-    }
-    /// Advertise the union of active compressor lists on the ship's slim item.
-    pub(crate) fn set_compressor(&mut self, ship: i64, module: i64, generation: Arc<std::sync::atomic::AtomicBool>, list: i64, range: f64) {
-        if self.ball(ship).is_none() || list <= 0 || !range.is_finite() || range <= 0.0 { return; }
-        self.compressors.entry(ship).or_default().insert(module, Compressor { generation, list, range });
-        self.publish_compressors(ship);
-    }
-    pub(crate) fn remove_compressor(&mut self, ship: i64, module: i64, generation: &Arc<std::sync::atomic::AtomicBool>) {
-        let Some(modules) = self.compressors.get_mut(&ship) else { return };
-        if !modules.get(&module).is_some_and(|entry| Arc::ptr_eq(&entry.generation, generation)) { return; }
-        modules.remove(&module);
-        if modules.is_empty() { self.compressors.remove(&ship); }
-        self.publish_compressors(ship);
-    }
-    fn publish_compressors(&mut self, ship: i64) {
-        let mut ranges = std::collections::BTreeMap::<i64, f64>::new();
-        if let Some(modules) = self.compressors.get(&ship) {
-            for entry in modules.values() {
-                ranges.entry(entry.list).and_modify(|range| *range = range.max(entry.range)).or_insert(entry.range);
-            }
-        }
-        let value = (!ranges.is_empty()).then(|| Value::Dict(
-            ranges.into_iter().map(|(list, range)| (Value::Int(list), Value::Float(range))).collect()));
-        self.publish_slim_field(ship, "compression_facility_typelists", value);
-    }
     /// Set or remove one custom slim field and republish the slim item to the ball's audience.
     pub(crate) fn publish_slim_field(&mut self, ship: i64, key: &'static str, value: Option<Value>) {
         let Some(ball) = self.balls.get_mut(&ship) else { return };
@@ -635,10 +616,12 @@ impl System {
             dist(me.pos, other.position_at(self.ms)) - f64::from(me.radius) - f64::from(other.radius) < MIN_CLOAKING_DISTANCE)
     }
     pub(crate) fn begin_module_cloak(&mut self, ship: i64, module: i64, generation: Arc<std::sync::atomic::AtomicBool>, reactivation_ms: i64, targeting_ms: i64, guard: impl FnOnce(&System) -> bool + Send + 'static, on_success: Option<Box<dyn FnOnce(&mut System) + Send>>) -> bool {
+        if self.structure_access_held(ship) {return false;}
         if self.module_cloaks.contains_key(&ship) || !self.cloak_reactivation_ready(module)
             || self.ball(ship).is_none_or(|b| b.cloak != 0) { return false; }
+        self.abort_safe_logoff(ship, super::safe_logoff::Reason::Cloak);
         let token = self.capture_ball(ship).expect("cloak ship exists");
-        self.module_cloaks.insert(ship, ModuleCloak { module, generation: generation.clone(), reactivation_ms, targeting_ms });
+        self.module_cloaks.insert(ship, ModuleCloak { module, generation: generation.clone(), reactivation_ms, targeting_ms, started_ms: None });
         self.actions.push_back((self.current_time, Box::new(move |s, stamp| {
             if !s.ball_token_current(token) { return; }
             let current = s.module_cloaks.get(&ship).is_some_and(|cloak| Arc::ptr_eq(&cloak.generation, &generation));
@@ -653,11 +636,14 @@ impl System {
                 }
                 return;
             }
+            s.break_skyhook_links(ship);
+            if let Some(cloak) = s.module_cloaks.get_mut(&ship) { cloak.started_ms = Some(s.ms); }
             s.present_cloak(token, stamp);
             if let Some(ball) = s.balls.get_mut(&ship) {
                 ball.cloak = 1;
                 ball.cloak_until = 0;
             }
+            crate::services::crimewatch::police::visibility(s, ship);
             s.detach_warp_arrival(ship);
             s.invalidate_missile_target(ship);
             s.invalidate_missile_launcher(ship);
@@ -715,6 +701,7 @@ impl System {
         ball.cloak_until = 0;
         let token = self.capture_ball(ship).expect("uncloak ball exists");
         self.present_uncloak(token, stamp, collisions);
+        crate::services::crimewatch::police::visibility(self, ship);
     }
     /// Enqueue fitted motion only while the projection snapshot remains current.
     pub(crate) fn queue_projection_kinematics(&mut self, target: i64, revision: u64, values: crate::services::effects::propulsion::Kinematics) {

@@ -87,7 +87,7 @@ async fn query_and_authorized_selection_converge_overdue_licenses() {
         expiry::schedule(&test_db, character).await.unwrap();
         let args = [Value::Int(character)];
         let kwargs = Value::None;
-        let select = Call { service: "charUnboundMgr", method: "SelectCharacterID", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+        let select = Call { request: None, service: "charUnboundMgr", method: "SelectCharacterID", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
         c.login.user_id = fixture.account + 1;
         assert!(crate::services::charsel::dispatch(&mut c, &select).await.is_err());
         assert!(ship_skins::get_stored_license(&test_db, character, skin).await.unwrap().is_some());

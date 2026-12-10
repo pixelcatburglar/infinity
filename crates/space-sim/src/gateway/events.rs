@@ -22,7 +22,11 @@ pub(super) fn receive(bytes: &[u8], application: &[u8; UUID_LEN]) -> Result<(), 
     if url.is_empty() { return Err(()); }
     if let Some(desc) = message(type_name(&url)) {
         let decoded = DynamicMessage::decode(desc, value.as_ref()).map_err(|_| ())?;
-        debug!(target: "infinity_server::gateway::events", event_type = decoded.descriptor().full_name(), "gateway: unclaimed event");
+        if decoded.descriptor().full_name() == "eve_public.freelance.project.api.DiscoveryOverflowed" {
+            debug!(target: "infinity_server::gateway::events", event_type = decoded.descriptor().full_name(), "gateway: freelance discovery telemetry");
+        } else {
+            debug!(target: "infinity_server::gateway::events", event_type = decoded.descriptor().full_name(), "gateway: unclaimed event");
+        }
     } else {
         debug!(target: "infinity_server::gateway::events", type_url = %url, "gateway: unclaimed unknown event");
     }

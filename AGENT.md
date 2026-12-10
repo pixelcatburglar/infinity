@@ -292,6 +292,8 @@ Stay inside the existing ranges, and pick a fresh, non-overlapping range for any
 | Player corporations | 98,000,000 | `game.corporations_corporation_id_seq` |
 | Player items | 1,000,000,000,000 | `game.items_item_id_seq` |
 | Trade containers | 1,000,000,000,000 (shared with player items) | `game.items_item_id_seq`: a trade's ID comes from the item sequence, so it never collides with an item ID |
+| Sovereignty command nodes | 1,000,000,000,000 (shared with player items) | Real `game.items` rows allocated by `game.items_item_id_seq`; retain their IDs across restart |
+| Space-agent scene entities | 1,000,000,000,000 (shared with player items) | `game.items_item_id_seq`; retained in `game.space_agent_locations`, without inventory rows in `game.items` |
 | Spawned NPCs (temporary) | 9,000,000,000,000 | `missions::NEXT_NPC_ID` |
 | Exploration sites and wormholes | 9,500,000,000,000 | `game.exploration_site_seq` |
 | Probes (temporary) | 9,600,000,000,000 | `exploration::NEXT_PROBE_ID` |
@@ -301,6 +303,11 @@ Stay inside the existing ranges, and pick a fresh, non-overlapping range for any
 | Shared setting links | 9,950,000,000,000 to 9,999,999,999,999 | `game.shared_setting_links_sq_id_seq` |
 | Recovery groups and members | 10,000,000,000,000 to 10,049,999,999,999 | `game.repairable_recovery_groups_group_id_seq`: one sequence for both, so a group ID never equals a member ID |
 | Ship cynosural fields (temporary) | 10,050,000,000,000 to 10,099,999,999,999 | Process-local field allocator; never persisted or reused for deployable roots |
+| Corporation medals | 10,100,000,000,000 to 10,149,999,999,999 | `game.corp_medals_medal_id_seq` |
+| Corporation medal awards | 10,150,000,000,000 to 10,199,999,999,999 | `game.corp_medal_awards_award_id_seq` |
+| Corporation recruitment advertisements | 10,200,000,000,000 to 10,249,999,999,999 | `game.corp_recruitment_ads_ad_id_seq` |
+| Sovereignty campaigns | 10,250,000,000,000 to 10,299,999,999,999 | `game.sov_campaigns_campaign_id_seq` |
+| Owner notebook entries | 10,300,000,000,000 to 10,349,999,999,999 | `game.owner_notes_note_id_seq` |
 
 ### Logging
 

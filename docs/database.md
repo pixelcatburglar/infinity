@@ -17,6 +17,17 @@ the original journal and receipts remain the source of facts.
 
 `game.crate_rewards` records one receipt per reward item ID, with the opening character, crate type, destination location and flag, opening FILETIME and nullable first-confirmation FILETIME. Receipts are written in the same transaction as the reward items. They have no foreign key to items and survive a reward item's deletion or merge.
 
+`game.crate_openings` stores durable opening replay receipts in the same transaction as source consumption and reward creation. Its primary key is `(character_id, session_id, call_id)`; it records `source_item_id`, `amount`, `stack_response` and nullable `selected_type_id`, plus parallel `reward_item_ids`, `reward_type_ids` and `reward_quantities` arrays in original return order. The three arrays have equal cardinality. IDs and amount are `bigint`, as are array elements; `stack_response` is boolean. There are no foreign keys to source or reward items, so their deletion does not remove the receipt. Matching requests return the saved result; the same key with different opening arguments is refused.
+
+`game.crate_special_rewards` retains special entitlements after `OpenCrate` consumes the physical source. Its primary key is `(source_item_id, reward_kind, reward_id)`; `reward_kind` is `fitting` or `skill`. The receipt freezes the opening character, crate type, destination station and opening FILETIME. `available` and `claimed` are nonnegative bigint counts, with `claimed` initially zero; `claimed_at` is nullable until a claim succeeds. There is deliberately no foreign key to the consumed source item. Opening adds availability in the consumption transaction; a guarded claim spends availability and records the claimed count in the same ordinary durable transaction as the hull/equipment or skill grants. Receipts survive item deletion and restart.
+
+`game.crate_special_claims` rejects reuse of a special claim's authenticated transport key `(character_id, session_id, call_id)`, even after another crate from the same stack is opened. It retains the source item, reward kind and ID, and claim FILETIME, all non-null; the source has no item foreign key. Inserting this receipt, spending the entitlement and granting assets or skills are one transaction. A failed claim rolls them all back; an old claim cannot spend a new entitlement or switch reward methods using its original key.
+
+This additive `CREATE TABLE IF NOT EXISTS` supports fresh and existing schema application; first/repeat application and startup still require deployment verification. Stop older writers before deployment or downgrade, preserve the receipts and their granted assets/skills, and fix forward or restore a compatible backup rather than dropping receipt history. Older binaries cannot fulfill retained special claims. Automatic compression preferences add no table: they live only in the solar-system actor. Batch loot abandonment reuses existing persistent loot-rights rows; transient NPC loot remains memory-only.
+
+Audit-log secure containers extend `game.secure_containers` with `config_flags` (integer, default 0, range 0-31) and add `game.alsc_logs` for durable audit entries. The log's container foreign key references `game.items` with cascading deletion, and its indexes support directional date/ID pagination. Log IDs start at 2 because the native viewer uses 1 as its initial exclusive cursor. Configuration and item mutations are recorded with their audit entries in the same transaction; incorrect password attempts retain a separate failure entry. Passwords use salted PBKDF2-HMAC-SHA256 hashes, never plaintext or reversible storage. First assembly or packaged deployment creates protection; a historical assembled box missing its protection record fails closed rather than being silently initialized.
+
+
 `game.persistent_debris` tracks the current wreck or salvage-container root,
 its original source, report and absolute expiry. Physical cargo stays in
 `game.items` and sharing rights stay in `game.loot_rights`. The loss transaction
@@ -85,13 +96,91 @@ Stop and drain all writers before the assembly cutover, record the known old bas
 
 The existing `game.jobs` scheduler keeps the nearest finite SKIN expiry per character; grants, upgrades and removals reschedule it to the nearest finite expiry, and cancel it only when no finite licenses remain. No separate SKIN cache or notice log table is used. The schema can be applied on fresh or existing databases and repeatedly; rollback retains the stored data, but consumed license items are not automatically reissued.
 
-`game.wallet_accounts` gives each owner and wallet key a stable account ID; it holds no balance. `game.market_transactions` stores the buyer's and seller's account IDs (NULL for an NPC side) and the matched order. `game.wallet_journal` records market cash movements and charged direct skill purchases, with their amounts as `numeric(36,2)` and the balance after each as `numeric(37,2)`, in the same transaction as the money. A sale's gross row shows the balance before tax, which can exceed the wallet cap by at most one tax amount, hence the extra digit; character and corporation wallet balances stay `numeric(36,2)` and remain authoritative. Applying the schema fills in account IDs for earlier personal fills without inventing journal rows for them.
+`game.wallet_accounts` gives each owner and wallet key a stable account ID; it holds no balance. `game.market_transactions` stores the buyer's and seller's account IDs (NULL for an NPC side) and the matched order. `game.wallet_journal` records the supported core ISK producers, including transfers, taxed rewards, contracts, insurance, bounty payouts, dividends and organization charges as well as market and charged direct-skill movements. Amounts are `numeric(36,2)` and each balance snapshot is `numeric(37,2)`, committed in the same transaction as the money. A sale's gross row shows the balance before tax, which can exceed the wallet cap by at most one tax amount, hence the extra digit; character and corporation wallet balances stay `numeric(36,2)` and remain authoritative. Applying the schema fills in account IDs for earlier personal fills without inventing historical journal rows. Account/date/journal-ID ordering supports the current wallet's bounded period reads.
+
+`game.contracts` monetary columns (`price`, `reward`, `collateral`, `paid_deposit`, `auction_tax_maximum`) and `game.contract_bids.amount` migrate idempotently from floating point to `numeric(36,2)`. The migration rounds existing values to cents without inventing lost historical precision; volume remains floating point. `auction_tax_rate_millionths` stores the creation-time rational tax rate as an integer numeric value, so delayed settlement does not recompute policy from changed skills. Runtime settlement and fee arithmetic use integer cents, not floats read back from the wire. Fresh and existing databases apply the same additive migration path; schema repeat and rollback compatibility must be verified before deployment. An old floating-point settlement binary must not resume against active exact-cent contracts: stop writers and the job runner and preserve the contract, bid, wallet and journal records before an authorized downgrade.
 
 `game.npc_bounty_pools` holds one character's open NPC bounty batch, keyed by `(character_id, system_id)` so each source system keeps its own absolute amount, total kill count, immutable legacy kill count and new-generation security gain. `legacy_kill_count` is the unpaid count at the one-time generation cutover and is never increased by a later kill. `security_gain_log` is the finite nonnegative log of accepted new gains; NULL means an exact full gain, not an unknown or legacy row. Checkpoints overwrite the complete values absolutely in one statement and arm the batch's `game.jobs` payout row in the same durable transaction. The payout prices the legacy count with its own process rate, combines that with the stored new gain, and writes one security update. There is no historical skill backfill. The payout also writes one wallet journal row per source system (entry type `refBountyPrizes`, and `refCorporationTaxNpcBounties` for the corporation share), including zero-net rows. The migration applies on fresh or existing databases and repeatedly; a repeated start does not reclassify kills accepted after the cutover. A count-only downgrade is not lossless while unpaid new gains remain.
 
 `game.market_orders` and `game.market_order_history` retain the issuer in `char_id`, nullable `corporation_id`, `wallet_key`, and nullable `source_location_id` and `source_flag_id`. Personal and NPC rows use NULL corporation, cash key and no source; corporate rows require an issuer and a valid division key, with both source fields for sells and neither for buys. Ownership checks enforce these shapes. Partial corporation/order and corporation/wallet/order indexes support active queries, and corporation/closed/order indexes support history. Accepted immediate buys receive unique order-sequence IDs and terminal history rows, including their actual remainder.
 
 Transaction buyer and seller IDs identify actors, while their account IDs join `game.wallet_accounts` to the real financial owner and key. Corporate transaction reads project each authorized account side independently, so a cross-division fill can yield two rows without duplicating the stored fill or public volume. Legacy rows retain NULL corporation and the cash default; existing personal account backfill does not infer corporate intent, historical fees, cash movements or journals. Schema additions are designed for repeated application to existing databases; an older personal-only settlement binary must not be deployed while corporate orders exist. Preserve the ledger and settle with owner-aware code instead of clearing orders or destructively rolling back.
+
+## Contact labels, corporation access groups and dividends
+
+`game.org_labels` is the shared contact-label definition store for character,
+corporation and alliance owner IDs. Personal masks remain in
+`game.char_contacts.label_mask`; organization masks remain in
+`game.org_contacts.label_mask`. Existing columns and owner namespaces are reused,
+without copying contacts or introducing a second label table. Deleting a personal
+label clears its bit only from that character's contacts in the same transaction.
+
+`game.access_groups` retains stable group IDs and existing ACL references. The
+partial unique index `access_groups_corporation_creator_idx` permits one default
+group per player-corporation creator ID (98000000 through 98999999), leaving
+character-created groups unchanged. The DAO lazily ensures the current live
+corporation's default group; schema replay does not create a snapshot of members.
+Current characters and effective corporation roles are the authority for this
+group, not `game.access_group_members`. Group reads, bookmark roles and Skyhook
+ACL checks share that live authorization, as do the Hub workforce/fuel policies
+used by Mercenary Dens; Den storage and extraction remain owner-only.
+
+`game.corp_dividends.pay_shareholders` is added with
+`ADD COLUMN IF NOT EXISTS`, `NOT NULL DEFAULT true`: existing receipts keep their
+original shareholder meaning, while member payouts explicitly write false.
+`game.corp_dividend_recipients.shares` remains the positive allocation weight,
+with one for each recipient in member mode. Recipient amounts and the distributed
+total remain `numeric(36,2)`; `requested` retains the original `double precision`
+RPC amount. Member allocation uses exact integer cents and
+independent floor division; the receipt's distributed amount is the actual total
+debited, not the requested total including retained remainder. Receipts, both
+sides of the wallet journal and stored dividend notifications are written in the
+same ordinary durable business transaction as balances.
+
+Fresh and existing databases use the same additive statements, and repeated
+application leaves definitions, masks, group IDs and old receipts unchanged.
+Conflicting historical corporation-created groups make the unique-index creation
+fail: the enclosing schema transaction rolls back rather than selecting one
+group, deleting rows or rewriting consumers' references. Preserve the conflicting
+rows and references for operator-approved reconciliation before retrying.
+Before a downgrade, stop writers and preserve all labels, masks, groups,
+references, receipts, notifications and journal data. Do not drop the new column
+or index to downgrade. An older binary cannot interpret member receipts or
+enforce live corporation-group authority; retain compatible readers/writers or
+restore a compatible backup rather than running it against this state. These
+first/repeat/rollback properties require deployment verification; this guide is
+not an execution result.
+
+## Chat passwords, fleet presets and mailing-list fees
+
+`game.chat_channels.password_hash` is added with `ADD COLUMN IF NOT EXISTS`
+as nullable `bytea`. NULL means no room password. The encoded value contains a
+version byte, a 16-byte random salt and a 32-byte PBKDF2-HMAC-SHA256 digest using
+600,000 iterations; plaintext passwords are never persisted or logged.
+Organization affiliation rules reuse `game.chat_channel_members` subject kinds
+and the effective-members view rather than copying corporation/alliance rosters.
+
+`game.character_settings` stores owner-scoped settings under
+`(character_id, setting_key)`, with cascading character deletion. The `bytea`
+value retains original Python 2 string bytes; `is_unicode` distinguishes UTF-8
+Unicode values. Byte strings are limited to 102,400 bytes; Unicode settings are
+limited to 102,400 UTF-16 code units at the RPC boundary and 409,600 UTF-8 bytes in storage.
+Fleet preset YAML uses this
+same store, not a second fleet persistence mechanism; live fleets remain transient.
+
+`game.mailing_lists.cost` is added with `ADD COLUMN IF NOT EXISTS` as
+`numeric(36,2) NOT NULL DEFAULT 0 CHECK (cost >= 0)`. Existing lists remain free.
+Charged submissions debit the sender, credit the list owner's personal wallet,
+write both wallet-journal sides and deliver the message in one ordinary durable
+transaction. Owners and operators pay no fee; refusal rolls back the whole send.
+No transfer RPC or ownership migration is introduced.
+
+Apply these additive statements on fresh and existing databases and verify
+repeat application before deployment. Stop old writers before upgrading.
+Preserve password hashes, organization rules, fees, mail and wallet history on
+rollback: an older binary cannot enforce the new admission or charging rules.
+Use compatible writers or restore a compatible backup rather than dropping
+columns or silently running the old behavior against this state.
 
 `game.progress_events` journals durable game events in the transaction that produces them, one row per event, keyed by its source: the natural row ID where the event has one, otherwise the transaction invocation and ordinal. `game.progress_subscriptions` and `game.progress_subscription_kinds` record the registered consumers, and `game.progress_deliveries` holds one receipt per consumer and event, acknowledged in the same transaction that applies it. Rows are not deleted automatically. See [progress events](progress-events.md).
 

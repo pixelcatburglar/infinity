@@ -6,7 +6,7 @@ use infinity_storage::dao::sovereignty::capture::CaptureRow;
 fn row() -> CaptureRow {
     CaptureRow {
         target_item_id: 1, system_id: 1, ownership_epoch: 1,
-        controlling_team: None, scoring_team: None, defender_team: 0,
+        controlling_team: None, scoring_team: None, defender_team: infinity_core::consts::OWNER_UNOWNED,
         score: 0.0, rate: 0.0, blocked: false, score_sim_time: 0,
         checkpoint_wall_time: 0, revision: 0, capture_time_seconds: 10.0,
         defensive_regen_rate: 0.0, checkpoint_interval_ms: 1,
@@ -50,13 +50,13 @@ fn timestamp_rounding_preserves_large_filetime_anchor() {
 
 #[test]
 fn stopping_a_module_preserves_completed_and_other_modules_intervals() {
-    use super::{Segment, State, truncate};
+    use super::{Segment, TargetState, truncate};
     use crate::services::sovereignty::CaptureContributor;
     let contributor = |module_id| CaptureContributor {
         character_id: 1, ship_id: 1, module_id, corporation_id: 1,
         alliance_id: 1, source_revision: 1,
     };
-    let mut state = State::default();
+    let mut state = TargetState::default();
     state.segments.push(Segment { contributor: contributor(1), start: 1, end: 3 });
     state.segments.push(Segment { contributor: contributor(1), start: 3, end: 10 });
     state.segments.push(Segment { contributor: contributor(2), start: 3, end: 10 });
@@ -74,7 +74,7 @@ fn requested_stop_and_old_activation_do_not_remove_replacement() {
     let mut system = System::default();
     let current = Arc::new(AtomicBool::new(false));
     let old = Arc::new(AtomicBool::new(false));
-    system.sovereignty.links.active.insert(1, LinkCycle {
+    system.sovereignty.links.targets.entry(1).or_default().active.insert(1, LinkCycle {
         target_item_id: 1, target_epoch: 1,
         contributor: CaptureContributor { character_id: 1, ship_id: 2, module_id: 1,
             corporation_id: 1, alliance_id: 1, source_revision: 1 },
@@ -104,18 +104,18 @@ fn frozen_endpoint_rejects_paid_cycle_without_changing_history_or_active_link() 
         contributor: contributor.clone(), membership_generation: 1,
         activation: Arc::new(AtomicBool::new(false)), range_m: 1.0,
         scoring: true, expires_sim: i64::MAX, publication_pending: false };
-    system.sovereignty.links.active.insert(1, cycle.clone());
-    system.sovereignty.links.segments.push(Segment { contributor: contributor.clone(), start: 1, end: 2 });
-    system.sovereignty.links.frozen = Some(CaptureObservation {
+    system.sovereignty.links.targets.entry(1).or_default().active.insert(1, cycle.clone());
+    system.sovereignty.links.targets.entry(1).or_default().segments.push(Segment { contributor: contributor.clone(), start: 1, end: 2 });
+    system.sovereignty.links.targets.entry(1).or_default().frozen = Some(CaptureObservation {
         target: row(), system_revision: 1, contributors: Vec::new(), claimant: Some(contributor),
     });
     assert!(!paid_cycle(&mut system, cycle.clone()));
-    assert_eq!(system.sovereignty.links.segments.len(), 1);
-    assert_eq!(system.sovereignty.links.segments[0].end, 2);
+    assert_eq!(system.sovereignty.links.targets.entry(1).or_default().segments.len(), 1);
+    assert_eq!(system.sovereignty.links.targets.entry(1).or_default().segments[0].end, 2);
     assert!(blocks(&system, 2));
-    system.sovereignty.links.frozen = None;
+    system.sovereignty.links.targets.entry(1).or_default().frozen = None;
     system.sovereignty.readiness.as_ref().unwrap().store(false, std::sync::atomic::Ordering::Release);
     assert!(!paid_cycle(&mut system, cycle));
-    assert_eq!(system.sovereignty.links.segments.len(), 1);
+    assert_eq!(system.sovereignty.links.targets.entry(1).or_default().segments.len(), 1);
     assert!(blocks(&system, 2));
 }

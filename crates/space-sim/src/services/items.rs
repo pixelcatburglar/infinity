@@ -1,5 +1,6 @@
 //! Shared item transfer policy for market and combat services, not a direct client module mirror.
-//! Uses game.items and game.characters through the item DAO and types from the loaded SDE.
+//! Uses game.items, game.item_soul_bindings and game.characters through the item DAO
+//! and types from the loaded SDE. Deposits require explicit binding identity.
 //! Callers own transactions; non-hull item destinations are locked and revalidated
 //! before deposit, while general inventory authorization remains with callers.
 //! Market callers deliver corporate purchases to station Deliveries and use the returned
@@ -27,6 +28,9 @@ pub(crate) async fn take_items<X: Send>(db: &(impl Executor + ?Sized), outbox: &
     let available = infinity_service::item_volume::stack_size(item.singleton, item.quantity);
     if quantity <= 0 || quantity > available || (item.singleton && quantity != 1) {
         return Err(notify_error(infinity_core::messages::INSUFFICIENT_ITEM_QUANTITY));
+    }
+    if !infinity_storage::dao::items::soul_bound::descendant_bindings(db, &[item.item_id]).await.map_err(db_err)?.is_empty() {
+        return Err(notify_error(infinity_core::messages::ITEM_NOT_AT_ORIGINAL_LOCATION));
     }
     let corporate = corporate_custody(db, None, item.item_id).await?.is_some();
     // Enacted corporation locks and pending vote-case reservations exist only on
@@ -73,6 +77,7 @@ pub(in crate::services) fn is_static_location(sde: &Sde, location: i64) -> bool 
 pub(in crate::services) struct DepositPreparation {
     pub(in crate::services) destination: Destination,
     pub(in crate::services) type_id: i32,
+    pub(in crate::services) binding_owner: Option<i64>,
     classification: DestinationClassification,
     progress: DepositProgress,
 }
@@ -91,7 +96,7 @@ enum DepositProgress {
 
 impl DepositPreparation {
     pub(in crate::services) async fn capture(
-        ex: &(impl Executor + ?Sized), sde: &Sde, destination: &Destination, type_id: i32,
+        ex: &(impl Executor + ?Sized), sde: &Sde, destination: &Destination, type_id: i32, binding_owner: Option<i64>,
     ) -> Result<Self, CallError> {
         let classification = if is_static_location(sde, destination.location) {
             DestinationClassification::Excluded
@@ -104,15 +109,15 @@ impl DepositPreparation {
             {
                 DestinationClassification::Excluded
             } else {
-                let candidate = transfers::deposit_candidate(ex, destination.location, destination.flag, type_id, destination.item_owner).await.map_err(db_err)?;
+                let candidate = transfers::deposit_candidate(ex, destination.location, destination.flag, type_id, destination.item_owner, binding_owner).await.map_err(db_err)?;
                 DestinationClassification::Item(observed, candidate)
             }
         };
-        Ok(Self { destination: *destination, type_id, classification, progress: DepositProgress::Captured })
+        Ok(Self { destination: *destination, type_id, binding_owner, classification, progress: DepositProgress::Captured })
     }
 
     pub(in crate::services) fn fresh_attempt(&self) -> Self {
-        Self { destination: self.destination, type_id: self.type_id,
+        Self { destination: self.destination, type_id: self.type_id, binding_owner: self.binding_owner,
             classification: self.classification.clone(), progress: DepositProgress::Captured }
     }
 
@@ -218,7 +223,7 @@ pub(in crate::services) async fn deposit_prepared<X: Send>(
         preparation.progress = DepositProgress::Created(infinity_storage::dao::items::parent_locks::Parent {
             item_id: item.item_id, type_id: item.type_id, owner_id: item.owner_id,
             location_id: item.location_id, flag_id: item.flag_id, quantity: item.quantity,
-            singleton: false, jump_clone_id: None,
+            singleton: false, jump_clone_id: None, binding_owner: item.binding_owner,
         });
     } else if let Some(merged) = &receipt.merged {
         match &mut preparation.progress {
@@ -280,14 +285,14 @@ async fn deposit_statement<X: Send>(
         }
     };
     deposit_write(db, sde, outbox, &preparation.destination, preparation.type_id, quantity, from,
-        candidate, write_locks).await
+        candidate, write_locks, preparation.binding_owner).await
 }
 
 /// Deposit into a hull locked by admission, without capturing or point-locking a stack.
 pub(in crate::services) async fn deposit_held<X: Send>(
     db: &(impl Executor + ?Sized), sde: &Arc<Sde>, outbox: &mut Outbox<X>,
     destination: &Destination, type_id: i32, quantity: i64, from: i64,
-    held: Option<&infinity_storage::dao::items::parent_locks::LockedItems<'_>>, source: CapacitySource,
+    held: Option<&infinity_storage::dao::items::parent_locks::LockedItems<'_>>, source: CapacitySource, binding_owner: Option<i64>,
 ) -> Result<DepositReceipt, CallError> {
     let refuse = || notify_error(infinity_core::messages::ITEM_NOT_AT_ORIGINAL_LOCATION);
     let admitted = super::inventory::hold_storage::check_destination(db, sde, destination.capacity_owner,
@@ -302,23 +307,31 @@ pub(in crate::services) async fn deposit_held<X: Send>(
     {
         return Err(refuse());
     }
-    deposit_write(db, sde, outbox, destination, type_id, quantity, from, transfers::DepositCandidate::InStatement, Some(locks)).await
+    deposit_write(db, sde, outbox, destination, type_id, quantity, from, transfers::DepositCandidate::InStatement, Some(locks), binding_owner).await
 }
 
 async fn deposit_write<X: Send>(
     db: &(impl Executor + ?Sized), sde: &Sde, outbox: &mut Outbox<X>, destination: &Destination,
     type_id: i32, quantity: i64, from: i64, candidate: transfers::DepositCandidate<'_>,
-    locks: Option<&infinity_storage::dao::items::parent_locks::LockedItems<'_>>,
+    locks: Option<&infinity_storage::dao::items::parent_locks::LockedItems<'_>>, binding_owner: Option<i64>,
 ) -> Result<DepositReceipt, CallError> {
     if quantity <= 0 { return Err(notify_error(infinity_core::messages::INSUFFICIENT_ITEM_QUANTITY)); }
     let Destination { item_owner, location, flag, .. } = *destination;
-    let result = transfers::deposit_stack(db, location, flag, type_id, item_owner, quantity, candidate, locks).await.map_err(db_err)?;
+    if binding_owner.is_some_and(|owner| owner != item_owner) {
+        return Err(notify_error(infinity_core::messages::ITEM_NOT_AT_ORIGINAL_LOCATION));
+    }
+    let result = transfers::deposit_stack(db, location, flag, type_id, item_owner, quantity, binding_owner, candidate, locks).await.map_err(db_err)?;
     let receipt = enrich_deposit(sde, result, quantity)?;
     if receipt.rows().any(|row| row.item.type_id != type_id || row.item.owner_id != item_owner
         || row.item.location_id != location || row.item.flag_id != flag) {
         return Err(CallError::Internal(anyhow::anyhow!("invalid deposit destination")));
     }
     for row in receipt.rows() {
+        if row.old_quantity.is_none() {
+            if let Some(owner) = binding_owner {
+                infinity_service::soul_bound::notify_changed(outbox, row.item.item_id, owner, true);
+            }
+        }
         let change = match row.old_quantity {
             Some(old) => vec![(IX_STACK_SIZE, Value::Int(old))],
             None => vec![(IX_LOCATION_ID, Value::Int(from)), (IX_FLAG, Value::Int(i64::from(flag)))],
@@ -332,13 +345,21 @@ async fn deposit_write<X: Send>(
     }
     Ok(receipt)
 }
-pub(crate) async fn deliver<X: Send>(db: &(impl Executor + ?Sized), sde: &Sde, outbox: &mut Outbox<X>, owner: i64, station: i64, type_id: i32, quantity: i64) -> Result<DepositReceipt, CallError> {
+pub(crate) async fn deliver<X: Send>(db: &(impl Executor + ?Sized), sde: &Sde, outbox: &mut Outbox<X>, owner: i64, station: i64, type_id: i32, quantity: i64, binding_owner: Option<i64>) -> Result<DepositReceipt, CallError> {
     if quantity <= 0 { return Err(notify_error(infinity_core::messages::INSUFFICIENT_ITEM_QUANTITY)); }
-    let result = transfers::deposit_stack(db, station, FLAG_HANGAR, type_id, owner, quantity, transfers::DepositCandidate::InStatement, None).await.map_err(db_err)?;
+    if binding_owner.is_some_and(|bound| bound != owner) {
+        return Err(notify_error(infinity_core::messages::ITEM_NOT_AT_ORIGINAL_LOCATION));
+    }
+    let result = transfers::deposit_stack(db, station, FLAG_HANGAR, type_id, owner, quantity, binding_owner, transfers::DepositCandidate::InStatement, None).await.map_err(db_err)?;
     let receipt = enrich_deposit(sde, result, quantity)?;
     if receipt.rows().any(|row| row.item.type_id != type_id || row.item.owner_id != owner
         || row.item.location_id != station || row.item.flag_id != FLAG_HANGAR) {
         return Err(CallError::Internal(anyhow::anyhow!("invalid deposit destination")));
+    }
+    if let Some(bound) = binding_owner {
+        for row in receipt.rows().filter(|row| row.old_quantity.is_none()) {
+            infinity_service::soul_bound::notify_changed(outbox, row.item.item_id, bound, true);
+        }
     }
     let docked = transfers::docked(db, owner).await.map_err(db_err)?;
     if docked == Some(station) {
@@ -348,13 +369,13 @@ pub(crate) async fn deliver<X: Send>(db: &(impl Executor + ?Sized), sde: &Sde, o
     }
     Ok(receipt)
 }
-pub(crate) async fn deposit<X: Send>(db: &(impl Executor + ?Sized), sde: &Arc<Sde>, outbox: &mut Outbox<X>, destination: &Destination, type_id: i32, quantity: i64, from: i64) -> Result<DepositReceipt, CallError> {
-    deposit_with_capacity(db, sde, outbox, destination, type_id, quantity, from, Replaced::default(), CapacitySource::Current).await
+pub(crate) async fn deposit<X: Send>(db: &(impl Executor + ?Sized), sde: &Arc<Sde>, outbox: &mut Outbox<X>, destination: &Destination, type_id: i32, quantity: i64, from: i64, binding_owner: Option<i64>) -> Result<DepositReceipt, CallError> {
+    deposit_with_capacity(db, sde, outbox, destination, type_id, quantity, from, Replaced::default(), CapacitySource::Current, binding_owner).await
 }
 
 /// Returns every physical row changed by the atomic deposit.
-pub(crate) async fn deposit_with_capacity<X: Send>(db: &(impl Executor + ?Sized), sde: &Arc<Sde>, outbox: &mut Outbox<X>, destination: &Destination, type_id: i32, quantity: i64, from: i64, replaced: Replaced<'_>, source: CapacitySource) -> Result<DepositReceipt, CallError> {
-    let preparation = DepositPreparation::capture(db, sde, destination, type_id).await?;
+pub(crate) async fn deposit_with_capacity<X: Send>(db: &(impl Executor + ?Sized), sde: &Arc<Sde>, outbox: &mut Outbox<X>, destination: &Destination, type_id: i32, quantity: i64, from: i64, replaced: Replaced<'_>, source: CapacitySource, binding_owner: Option<i64>) -> Result<DepositReceipt, CallError> {
+    let preparation = DepositPreparation::capture(db, sde, destination, type_id, binding_owner).await?;
     deposit_planned(db, sde, outbox, &preparation, quantity, from, replaced, source, &[]).await
 }
 

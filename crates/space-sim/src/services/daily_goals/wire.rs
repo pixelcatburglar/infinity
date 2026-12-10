@@ -74,13 +74,13 @@ fn attributes(parent: &DynamicMessage, field: &str, view: &GoalView) -> Result<D
     }
     set(&mut a, "payment", Value::List(payments))?;
     set(&mut a, "target", Value::U64(view.goal.target))?;
-    timestamp(&mut a, "active_after", view.goal.period_start)?; timestamp(&mut a, "active_until", view.goal.period_end)?;
+    timestamp(&mut a, "active_after", view.goal.period_start)?; timestamp(&mut a, "active_until", view.goal.voided_at.map_or(view.goal.period_end, |at| at.min(view.goal.period_end)))?;
     set(&mut a, "omega", Value::Bool(view.snapshot.template.omega_required))?;
     Ok(a)
 }
 fn earnings(parent: &mut DynamicMessage, view: &GoalView, notice: bool) -> Result<()> {
     let mut values = Vec::new();
-    for row in view.rewards.iter().filter(|r| r.earned && r.claimed_at.is_none()) {
+    for row in view.rewards.iter().filter(|r| view.goal.voided_at.is_none() && r.earned && r.claimed_at.is_none()) {
         let mut earning = child(&parent.descriptor(), "earnings")?;
         let value = unit(&earning, row)?; nested(&mut earning, "unit", value)?;
         if !notice { set(&mut earning, "omega_required", Value::Bool(row.omega_required && !(view.goal.earned_omega || view.current_omega)))?; }

@@ -8,6 +8,8 @@ mod capacity;
 mod organizations;
 mod regressions;
 mod welcome_atomicity;
+mod alliance_mail;
+mod charges;
 use marshal::Value;
 // Client protocol boundary fixtures, not a second production policy.
 const MAX_LIST_NAME: usize = 60;
@@ -21,7 +23,7 @@ use crate::services::tests::fixture;
 
 async fn rpc(c: &mut Client, service: &str, method: &str, args: &[Value]) -> Result<Value, CallError> {
     let kwargs = Value::None;
-    crate::services::dispatch(c, &Call { service, method, args, kwargs: &kwargs, bound: false, bind_params: None }).await
+    crate::services::dispatch(c, &Call { request: None, service, method, args, kwargs: &kwargs, bound: false, bind_params: None }).await
 }
 async fn list(c: &mut Client, method: &str, args: &[Value]) -> Result<Value, CallError> {
     rpc(c, "mailingListsMgr", method, args).await

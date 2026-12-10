@@ -41,7 +41,7 @@ async fn alpha_injector_uses_full_sde_points_without_cap_or_booster_adjustment()
     inject(&mut c, f.character, &[Value::Int(item), Value::Int(1)], false).await.unwrap();
     let after = infinity_storage::dao::characters::attributes::free_points(&db, f.character).await.unwrap();
     assert_eq!(after - before, points as i64);
-    assert_eq!(infinity_storage::dao::trades::reserved(&db, &[item]).await.unwrap().len(), 0);
+    assert_eq!(infinity_storage::dao::items::reservations::reserved(&db, &[item]).await.unwrap().len(), 0);
     cleanup(&db, f).await;
 }
 

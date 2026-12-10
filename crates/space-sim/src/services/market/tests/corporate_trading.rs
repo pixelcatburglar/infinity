@@ -6,6 +6,18 @@ use infinity_core::consts::{FLAG_CORP_SAG1, FLAG_CORP_DELIVERIES, FLAG_HANGAR, R
 use infinity_service::identity::Identity;
 use crate::services::{ tests::client};
 
+async fn committed_fill(db: &Db, order: i64) -> infinity_service::facts::MarketFillDetails {
+    let row = db.query_one("SELECT schema_version,kind,payload::text AS payload FROM game.progress_events WHERE kind='MarketOrderFilled' AND (payload->'MarketOrderFilled'->>'order_id')::bigint=$1", &[&order]).await.unwrap();
+    let event = crate::progress::codec::decode(row.get("schema_version"), &row.get::<_, String>("kind"), &row.get::<_, String>("payload")).unwrap();
+    let crate::lua::events::GameEvent::MarketOrderFilled { quantity, price, details: Some(details), .. } = event else { panic!("committed fill must retain settlement details"); };
+    assert_eq!(details.gross, price.checked_mul(quantity).unwrap());
+    assert!(details.regional);
+    let trade = db.query_one("SELECT quantity,date FROM game.market_transactions WHERE transaction_id=$1", &[&details.fill_id]).await.unwrap();
+    assert_eq!(trade.get::<_, i64>("quantity"), quantity);
+    assert_eq!(trade.get::<_, i64>("date"), details.occurred_at);
+    details
+}
+
 #[tokio::test]
 #[ignore = "requires dedicated INFINITY_TEST_DATABASE_URL with SDE and external flock"]
 async fn personal_seller_fills_corporate_escrow_without_second_debit() {
@@ -35,6 +47,12 @@ async fn personal_seller_fills_corporate_escrow_without_second_debit() {
         assert_eq!(row.get::<_,i64>("owner_id2"), f.counterparty.character);
         let delivery = test_db.query_one("SELECT quantity FROM game.items WHERE owner_id=$1 AND location_id=$2 AND flag_id=$3 AND type_id=$4", &[&f.corporation, &f.at.id, &FLAG_CORP_DELIVERIES, &f.type_id]).await.unwrap();
         assert_eq!(delivery.get::<_, i64>("quantity"), 1);
+        let details = committed_fill(&test_db, order.id).await;
+        assert_eq!((details.buyer_issuer_id, details.seller_issuer_id), (Some(f.issuer.character), Some(f.counterparty.character)));
+        assert_eq!((details.buyer_owner_id, details.buyer_wallet_key), (f.corporation, key));
+        assert_eq!((details.seller_owner_id, details.seller_wallet_key), (f.counterparty.character, ACCOUNT_CASH));
+        assert_eq!(details.gross, infinity_core::isk::IskAmount::parse_decimal("100000.00").unwrap());
+        assert_eq!(details.sales_tax, expected_sales_tax(&test_db, &seller.sde, f.counterparty.character, details.gross).await);
     }).await;
     f.cleanup(&db).await;
     scenario.unwrap();
@@ -71,6 +89,12 @@ async fn personal_buyer_lifts_corporate_office_ask() {
         assert_eq!(trade.get::<_,i64>("owner_id2"), f.corporation);
         let conservation = test_db.query_one("SELECT (w.balance-10000000-sum(j.amount))::text AS difference FROM game.corp_wallets w JOIN game.wallet_accounts a ON a.owner_id=w.corporation_id AND a.account_key=w.account_key JOIN game.wallet_journal j USING(account_id) WHERE w.corporation_id=$1 AND w.account_key=$2 GROUP BY w.balance", &[&f.corporation, &key]).await.unwrap();
         assert_eq!(conservation.get::<_,String>("difference"), "0.00");
+        let order: i64 = test_db.query_one("SELECT order_id FROM game.market_transactions WHERE buyer_id=$1 AND seller_id=$2", &[&f.counterparty.character, &f.issuer.character]).await.unwrap().get("order_id");
+        let details = committed_fill(&test_db, order).await;
+        assert_eq!((details.buyer_issuer_id, details.seller_issuer_id), (Some(f.counterparty.character), Some(f.issuer.character)));
+        assert_eq!((details.buyer_owner_id, details.buyer_wallet_key), (f.counterparty.character, ACCOUNT_CASH));
+        assert_eq!((details.seller_owner_id, details.seller_wallet_key), (f.corporation, key));
+        assert_eq!(details.sales_tax, expected_sales_tax(&test_db, &corp.sde, f.issuer.character, details.gross).await);
     }).await;
     f.cleanup(&db).await;
     scenario.unwrap();
@@ -237,6 +261,10 @@ async fn same_account_is_skipped_but_cross_division_projects_both_sides() {
         assert_eq!(history.get::<_, i64>("char_id"), f.issuer.character);
         assert_eq!(history.get::<_, Option<i64>>("corporation_id"), Some(f.corporation));
         assert_eq!(history.get::<_, i32>("wallet_key"), seller_key);
+        let details = committed_fill(&test_db, ask).await;
+        assert_eq!(details.buyer_issuer_id, details.seller_issuer_id);
+        assert_eq!((details.buyer_owner_id, details.seller_owner_id), (f.corporation, f.corporation));
+        assert_eq!((details.buyer_wallet_key, details.seller_wallet_key), (buyer_key, seller_key));
     }).await;
     f.cleanup(&db).await;
     scenario.unwrap();
@@ -360,7 +388,7 @@ async fn distinct_corporations_fill_offline_issuer_order_at_current_tax() {
         for (viewer, method, account) in [(&mut seller_viewer, "CorpGetTransactions", seller_account), (&mut purchaser, "CorpGetTransactions", buyer_account)] {
             let args = [Value::Int(0), Value::Int(i64::from(key))];
             let kwargs = Value::None;
-            let call = Call { service: "marketProxy", method, args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+            let call = Call { request: None, service: "marketProxy", method, args: &args, kwargs: &kwargs, bound: false, bind_params: None };
             let wire = marshal::loads(&marshal::dumps(&crate::services::market::dispatch(viewer, &call).await.unwrap().unwrap())).unwrap();
             let Value::Reduce { data, .. } = wire else { panic!("expected transaction CRowset") };
             let args = data.items().unwrap()[1].items().unwrap();
@@ -373,7 +401,7 @@ async fn distinct_corporations_fill_offline_issuer_order_at_current_tax() {
         let (mut former_issuer, _former_peer) = client(test_db.clone(), seller.issuer.character).await;
         let args = [Value::Int(0)];
         let kwargs = Value::None;
-        let call = Call { service: "marketProxy", method: "CharGetTransactions", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+        let call = Call { request: None, service: "marketProxy", method: "CharGetTransactions", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
         let wire = marshal::loads(&marshal::dumps(&crate::services::market::dispatch(&mut former_issuer, &call).await.unwrap().unwrap())).unwrap();
         let Value::Reduce { data, .. } = wire else { panic!("expected transaction CRowset") };
         let args = data.items().unwrap()[1].items().unwrap();

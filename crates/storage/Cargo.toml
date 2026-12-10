@@ -6,6 +6,7 @@ version.workspace = true
 license.workspace = true
 
 [features]
+test-support = []
 # Error shape only; runtime fault injection remains with the server test owner.
 test-faults = []
 

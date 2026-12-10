@@ -43,7 +43,7 @@ async fn setattr_targets_other_character_and_requires_gm_role() {
     assert_eq!(respec.bases.as_deref(), Some(&[0; 5][..]));
     assert_eq!(infinity_storage::dao::characters::attributes::respec(&db, gm.character).await.unwrap().unwrap().bases.as_deref(), Some(&[9; 5][..]), "setattr must not touch the caller's own bases");
     let empty: &[Value] = &[];
-    let read = Call { service: crate::services::skills::SKILL_HANDLER, method: "GetAttributes", args: empty, kwargs: &kwargs, bound: false, bind_params: None };
+    let read = Call { request: None, service: crate::services::skills::SKILL_HANDLER, method: "GetAttributes", args: empty, kwargs: &kwargs, bound: false, bind_params: None };
     let mut reader = c;
     reader.session.apply(vec![("charid", Value::Int(target.character))]);
     let Some(Ok(Value::Dict(attrs))) = crate::services::skills::dispatch(&mut reader, &read).await else { panic!("GetAttributes failed") };

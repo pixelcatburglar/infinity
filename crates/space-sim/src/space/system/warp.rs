@@ -12,6 +12,7 @@ const MIN_OBJECT_WARP_CLEARANCE: f64 = 2500.0;
 pub(crate) enum WarpDestination {
     Ordinary { point: infinity_core::vector::V3, object_radius: Option<f64>, min_range: f64 },
     Exact(infinity_core::vector::V3),
+    Site { point: infinity_core::vector::V3, min_range: f64, site_id: i64 },
 }
 
 impl WarpDestination {
@@ -20,6 +21,7 @@ impl WarpDestination {
             Self::Ordinary { point, object_radius, min_range } => point.iter().all(|v| v.is_finite())
                 && object_radius.is_none_or(f64::is_finite) && min_range.is_finite(),
             Self::Exact(point) => point.iter().all(|v| v.is_finite()),
+            Self::Site { point, min_range, site_id } => point.iter().all(|v| v.is_finite()) && min_range.is_finite() && site_id > 0,
         }
     }
 }
@@ -30,6 +32,8 @@ pub(super) struct WarpIntent {
     pub(super) ordinary: bool,
     pub(super) full: bool,
     pub(super) arrival: Option<WarpArrivalId>,
+    pub(super) legacy_fact: Option<u64>,
+    pub(super) site_id: Option<i64>,
 }
 
 /// Stand-off for an ordinary warp: object clearance against hull surfaces, or a
@@ -49,6 +53,7 @@ fn warp_command(b: &mut Ball, t: i64, factor: i64, destination: WarpDestination)
             (point, ordinary_warp_standoff(object_radius, b.radius as f64, min_range))
         }
         WarpDestination::Exact(point) => (point, 0.0),
+        WarpDestination::Site { point, min_range, .. } => (point, ordinary_warp_standoff(None, b.radius as f64, min_range)),
     };
     let outcome = b.warp_to(point, stand_off, factor);
     let events = match outcome {
@@ -70,6 +75,7 @@ fn warp_command(b: &mut Ball, t: i64, factor: i64, destination: WarpDestination)
 impl System {
     pub(super) fn cancel_warp_intent(&mut self, ship: i64) {
         if let Some(intent) = self.warp_exits.remove(&ship) {
+            if let Some(token) = intent.legacy_fact { self.cancel_warp_completed(token); }
             if let Some(id) = intent.arrival { self.release_warp_arrival(id); }
         }
     }
@@ -105,6 +111,7 @@ impl System {
         let arrival = arrival.filter(|id| self.retain_warp_arrival(*id));
         let token = self.capture_ball(ship).expect("existing warp ship");
         let generation = (self.persistent_generation(ship), self.combat_membership_generation(ship));
+        let site_id = match destination { WarpDestination::Site { site_id, .. } => Some(site_id), _ => None };
         self.actions.push_back((self.current_time, Box::new(move |s, stamp| {
             if !s.ball_token_current(token) || (s.persistent_generation(ship), s.combat_membership_generation(ship)) != generation {
                 if let Some(id) = arrival { s.release_warp_arrival(id); }
@@ -126,7 +133,7 @@ impl System {
             match outcome {
                 WarpOutcome::Align => {
                     s.cancel_warp_intent(ship);
-                    s.warp_exits.insert(ship, WarpIntent { generation, ordinary: true, pending: true, full: true, arrival });
+                    s.warp_exits.insert(ship, WarpIntent { generation, ordinary: true, pending: true, full: true, arrival, legacy_fact: None, site_id });
                 }
                 WarpOutcome::Approach => {
                     s.cancel_warp_intent(ship);
@@ -135,10 +142,11 @@ impl System {
                 WarpOutcome::Ignored => {
                     s.detach_warp_arrival(ship);
                     if let Some(intent) = s.warp_exits.get_mut(&ship) {
+                        intent.site_id = site_id;
                         if intent.full { intent.arrival = arrival; }
                         else if let Some(id) = arrival { s.release_warp_arrival(id); }
                     } else if let Some(id) = arrival {
-                        s.warp_exits.insert(ship, WarpIntent { generation, ordinary: false, pending: false, full: true, arrival: Some(id) });
+                        s.warp_exits.insert(ship, WarpIntent { generation, ordinary: false, pending: false, full: true, arrival: Some(id), legacy_fact: None, site_id });
                     }
                 }
             }

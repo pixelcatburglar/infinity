@@ -4,7 +4,7 @@ use marshal::{self, Value};
 async fn rpc(client: &mut Client, method: &str, args: &[Value], bind: i64) -> CallResult {
     let kwargs = Value::Dict(Vec::new());
     let binding = Value::Int(bind);
-    let call = Call { service: "corpRegistry", method, args, kwargs: &kwargs, bound: true, bind_params: Some(&binding) };
+    let call = Call { request: None, service: "corpRegistry", method, args, kwargs: &kwargs, bound: true, bind_params: Some(&binding) };
     super::super::dispatch(client, &call).await.expect("corporation method routed")
 }
 
@@ -150,7 +150,7 @@ async fn bulk_self_inclusion_refuses_without_changes() {
         let args = [Value::list([Value::Int(victim.character), Value::Int(ceo.character)])];
         let kwargs = Value::Dict(Vec::new());
         let binding = Value::Int(corp);
-        let call = Call { service: "corpRegistry", method: "KickOutMembers", args: &args, kwargs: &kwargs, bound: true, bind_params: Some(&binding) };
+        let call = Call { request: None, service: "corpRegistry", method: "KickOutMembers", args: &args, kwargs: &kwargs, bound: true, bind_params: Some(&binding) };
         let error = crate::services::dispatch(&mut client, &call).await.unwrap_err();
         let infinity_service::call::CallError::User { msg, dict } = error else { panic!("expected native self-inclusion refusal") };
         assert_eq!(msg, infinity_core::messages::corporations::CANNOT_KICK_SELF_IN_MULTIKICK);

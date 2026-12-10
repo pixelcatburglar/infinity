@@ -19,7 +19,7 @@ use crate::services::tests::market_station;
 async fn read_call(c: &Client, method: &str, args: &[Value]) -> CallResult {
     infinity_economy::market::dispatch(&infinity_economy::market::RequestContext {
         db: &c.db, world: &*c.world, sde: &c.sde, session: &c.session,
-    }, &Call { service: "marketProxy", method, args, kwargs: &Value::None, bound: false, bind_params: None }).await.unwrap()
+    }, &Call { request: None, service: "marketProxy", method, args, kwargs: &Value::None, bound: false, bind_params: None }).await.unwrap()
 }
 
 async fn expected_sales_tax(db: &Db, sde: &infinity_sde::Sde, character: i64, gross: infinity_core::isk::IskAmount) -> infinity_core::isk::IskAmount {
@@ -66,14 +66,14 @@ fn sell_line(station: i64, ty: i32, item: i64, price: f64, quantity: i64, office
 async fn buy_rpc(c: &mut Client, station: i64, rows: Vec<Value>, corporate: Value) -> CallResult {
     let args = [Value::Int(station), Value::List(rows), corporate];
     let kwargs = Value::None;
-    let call = Call { service: "marketProxy", method: "BuyMultipleItems", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+    let call = Call { request: None, service: "marketProxy", method: "BuyMultipleItems", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
     super::dispatch(c, &call).await.unwrap()
 }
 
 async fn sell_rpc(c: &mut Client, rows: Vec<Value>, corporate: bool, duration: i64) -> CallResult {
     let args = [Value::List(rows), Value::Bool(corporate), Value::Int(duration), Value::None];
     let kwargs = Value::None;
-    let call = Call { service: "marketProxy", method: "PlaceMultiSellOrder", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+    let call = Call { request: None, service: "marketProxy", method: "PlaceMultiSellOrder", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
     super::dispatch(c, &call).await.unwrap()
 }
 
@@ -111,8 +111,8 @@ async fn plex_orders_match_regional_order_book() {
     let mut first_book = None;
     for region in [region, -1] {
         client.session.apply(vec![("regionid", Value::Int(region))]);
-        let plex_call = Call { service: "marketProxy", method: "GetPlexOrders", args: &[], kwargs: &kwargs, bound: false, bind_params: None };
-        let orders_call = Call { service: "marketProxy", method: "GetOrders", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+        let plex_call = Call { request: None, service: "marketProxy", method: "GetPlexOrders", args: &[], kwargs: &kwargs, bound: false, bind_params: None };
+        let orders_call = Call { request: None, service: "marketProxy", method: "GetOrders", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
         let plex = dispatch(&mut client, &plex_call).await.unwrap().unwrap();
         let ordinary = dispatch(&mut client, &orders_call).await.unwrap().unwrap();
         let plex = cached_result(&plex, false);

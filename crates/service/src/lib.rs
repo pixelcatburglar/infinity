@@ -15,3 +15,5 @@ pub mod security;
 pub mod inventory;
 pub mod standings;
 pub mod subscriptions;
+pub mod soul_bound;
+pub mod killmails;

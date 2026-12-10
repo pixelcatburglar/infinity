@@ -6,6 +6,7 @@ use super::*;
 
 impl System {
     pub(crate) fn unload_blocked(&self) -> Option<&'static str> {
+        if self.abyssal.is_some() { return Some("abyssal_room"); }
         if !self.pilots.is_empty() { return Some("pilots"); }
         if self.observers.keys().any(|&client| self.observer_token(client).is_some()) { return Some("observers"); }
         if self.balls.values().any(|ball| ball.char_id.is_some()) { return Some("character_ball"); }

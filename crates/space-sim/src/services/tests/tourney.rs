@@ -16,7 +16,7 @@ async fn tournament_setup_dispatch_preserves_keyed_state() {
         let owner_state = crate::dao::tests::structure_snapshot(&test_db, owner.character).await.unwrap();
         let foreign_state = crate::dao::tests::structure_snapshot(&test_db, foreign.character).await.unwrap();
         let kwargs = Value::Dict(vec![]);
-        let call = Call { service: "tourneyMgr", method: "GetTourneySetup", args: &[], kwargs: &kwargs, bound: false, bind_params: None };
+        let call = Call { request: None, service: "tourneyMgr", method: "GetTourneySetup", args: &[], kwargs: &kwargs, bound: false, bind_params: None };
         let expected = Value::Tuple(vec![Value::Dict(vec![]), Value::Dict(vec![]), Value::List(vec![])]);
         assert_eq!(fixed::root(&call).unwrap().unwrap(), expected);
         for docked in [true, false] {

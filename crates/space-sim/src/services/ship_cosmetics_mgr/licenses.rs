@@ -7,7 +7,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use marshal::Value;
 use infinity_core::{consts::IX_STACK_SIZE, messages::{self, ship_skins as text}};
-use {infinity_storage::{dao::{items::{loading::ItemQuery, quantities::{self, QuantityChange}}, ship_skins, trades}, Executor}, crate::{db::outbox::Outbox, services::inventory::reachability::{Endpoint, Reachability}}}; use infinity_service::call::{db_err, notify_error, user_error, CallError}; use infinity_service::identity::Identity; use infinity_service::items::load_items;
+use {infinity_storage::{dao::{items::{loading::ItemQuery, quantities::{self, QuantityChange}}, ship_skins}, Executor}, crate::{db::outbox::Outbox, services::inventory::reachability::{Endpoint, Reachability}}}; use infinity_service::call::{db_err, notify_error, user_error, CallError}; use infinity_service::identity::Identity; use infinity_service::items::load_items;
 use infinity_sde::Sde;
 
 pub(super) async fn grant_tx(ex: &(impl Executor + ?Sized), sde: &Sde, region: &str, character: i64, skin: i32, duration: Option<i64>, now: i64) -> Result<(), CallError> {
@@ -37,7 +37,7 @@ pub(super) async fn grant_tx(ex: &(impl Executor + ?Sized), sde: &Sde, region: &
 pub(super) async fn activate_tx<X: Send>(ex: &(impl Executor + ?Sized), identity: &Identity, sde: &Sde, region: &str, reachability: &Reachability, item_ids: &[i64], now: i64, outbox: &mut Outbox<X>) -> Result<(), CallError> {
     let items = load_items(ex, sde, ItemQuery::Ids(item_ids)).await.map_err(db_err)?;
     if identity.char_id <= 0 || items.len() != item_ids.len() { return Err(notify_error(text::INVALID_ITEM)); }
-    if !trades::reserved(ex, item_ids).await.map_err(db_err)?.is_empty() { return Err(notify_error(messages::trade::TRADE_ITEM_RESERVED)); }
+    if !infinity_storage::dao::items::reservations::reserved(ex, item_ids).await.map_err(db_err)?.is_empty() { return Err(notify_error(messages::trade::TRADE_ITEM_RESERVED)); }
     let mut skins = BTreeSet::new();
     let mut grants = Vec::new();
     let mut permanent = BTreeSet::new();

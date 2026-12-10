@@ -252,6 +252,13 @@ impl System {
                     FitDeltaSources::Character(inputs) => character_seed_attrs(sde, inputs, &mut seeds),
                     FitDeltaSources::Projections(projections) => projection_seed_attrs(sde, projections, &mut seeds),
                     FitDeltaSources::Runtime(changes) => runtime_seed_attrs(sde, changes.iter().map(|c| c.collection_id), &mut seeds),
+                    FitDeltaSources::System(modifiers) => {
+                        seeds.extend(modifiers.iter().filter_map(|modifier| modifier.attribute_id));
+                        // Every overload operand can alter its effect's destination.
+                        for (_, node) in record.fit.dogma.nodes() {
+                            effect_seed_attrs(sde, node.type_id, &mut seeds);
+                        }
+                    }
                     FitDeltaSources::Owner(inputs) => {
                         let (character, nodes, runtime) = inputs.notification_sources();
                         character_seed_attrs(sde, character, &mut seeds);
@@ -365,6 +372,7 @@ impl System {
                 .then(|| crate::services::dogma::brain::compile(&record.fit, owner, ship));
             (motion, brain, stance)
         };
+        self.reconcile_auto_compression(ship);
         // Controlled drones share the owner's ship domain; the same committed
         // delta lands on their resident copies without touching their own
         // drone, projected or condition state, and each publishes only its own
@@ -523,6 +531,7 @@ impl System {
 
     fn repair_condition_inner(&mut self, target: i64, layer: usize, amount: f64, source: RepairSource) -> Result<RepairOutcome, crate::space::combat_facts::Refusal> {
         if layer >= 3 || !amount.is_finite() || amount <= 0.0 { return Ok(RepairOutcome::NotApplied); }
+        if self.mercenary_den_immune(target) {return Ok(RepairOutcome::NotApplied);}
         let at = if matches!(source, RepairSource::Remote(_)) { self.observe_combat_utc()?; self.combat_observed_time() } else { self.combat_fact_time() };
         let Some(record) = self.actor_combat.get(&target) else { return Ok(RepairOutcome::NotApplied) };
         if !matches!(record.phase, CombatPhase::Live) { return Ok(RepairOutcome::NotApplied); }

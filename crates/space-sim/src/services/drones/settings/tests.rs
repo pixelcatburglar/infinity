@@ -48,7 +48,7 @@ async fn dogma_dispatch_uses_real_sde_and_session_owner() {
     let defaults = defaults(&fixture.sde).ok().unwrap();
     let args = dict(vec![setting(ATTR_DRONE_IS_AGGRESSIVE, !defaults.aggressive)]);
     let kwargs = Value::None;
-    let call = Call { service: "dogmaIM", method: "ChangeDroneSettings", args: &args, kwargs: &kwargs, bound: true, bind_params: None };
+    let call = Call { request: None, service: "dogmaIM", method: "ChangeDroneSettings", args: &args, kwargs: &kwargs, bound: true, bind_params: None };
     assert_eq!(crate::services::dogma::dispatch(&mut fixture.client, &call).await.ok().unwrap(), Value::None);
     assert_eq!(current(owner), DroneSettings { aggressive: !defaults.aggressive, focus_fire: defaults.focus_fire });
     let invalid = dict(vec![setting(ATTR_DRONE_FOCUS_FIRE, false), (Value::Int(42), Value::Bool(true))]);

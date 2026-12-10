@@ -42,7 +42,7 @@ async fn selected_candidate_merges_only_the_locked_duplicate() {
     let mut client = connection().await;
     let tx = client.transaction().await.unwrap();
     let destination = Destination::owned(owner, parent, FLAG_CARGO);
-    let mut prep = DepositPreparation::capture(&tx, &sde, &destination, kind).await.unwrap();
+    let mut prep = DepositPreparation::capture(&tx, &sde, &destination, kind, None).await.unwrap();
     let snapshot = ParentSnapshot { item: load_items(&tx, &sde, ItemQuery::Id(parent)).await.unwrap().pop().unwrap(), ancestry: infinity_storage::dao::items::deliveries::ancestry(&tx, parent).await.unwrap() };
     assert_eq!(prep.candidate_id(), Some(first));
     let requests = [LockRequest { item_id: parent, strength: LockStrength::Update }, prep.candidate_request().unwrap()];
@@ -84,7 +84,7 @@ async fn deleted_or_moved_candidate_inserts_without_merging_another_stack() {
         let mut client = connection().await;
         let tx = client.transaction().await.unwrap();
         let destination = Destination::owned(owner, parent, FLAG_CARGO);
-        let mut prep = DepositPreparation::capture(&tx, &sde, &destination, kind).await.unwrap();
+        let mut prep = DepositPreparation::capture(&tx, &sde, &destination, kind, None).await.unwrap();
         let snapshot = ParentSnapshot { item: load_items(&tx, &sde, ItemQuery::Id(parent)).await.unwrap().pop().unwrap(), ancestry: infinity_storage::dao::items::deliveries::ancestry(&tx, parent).await.unwrap() };
         assert_eq!(prep.candidate_id(), Some(chosen));
         let separate = connection().await;
@@ -140,7 +140,7 @@ async fn stale_mandatory_parent_refuses_without_effects() {
     let ancestry = infinity_storage::dao::items::deliveries::ancestry(&tx, parent).await.unwrap();
     let snapshot = ParentSnapshot { item, ancestry };
     let destination = Destination::owned(owner, parent, FLAG_CARGO);
-    let mut prep = DepositPreparation::capture(&tx, &sde, &destination, kind).await.unwrap();
+    let mut prep = DepositPreparation::capture(&tx, &sde, &destination, kind, None).await.unwrap();
     assert_eq!(prep.candidate_id(), Some(candidate));
     let separate = connection().await;
     separate.execute("UPDATE game.items SET flag_id = $2 WHERE item_id = $1", &[&parent, &FLAG_CARGO]).await.unwrap();
@@ -181,7 +181,7 @@ async fn candidate_also_mandatory_source_drift_refuses_during_lock_acquisition()
     let operation = b.transaction().await.unwrap();
     let pid = crate::dao::items::parent_locks::tests::backend_pid(&holder).await;
     let destination = Destination::owned(owner, parent, FLAG_CARGO);
-    let mut prep = DepositPreparation::capture(&operation, &sde, &destination, kind).await.unwrap();
+    let mut prep = DepositPreparation::capture(&operation, &sde, &destination, kind, None).await.unwrap();
     let snapshot = ParentSnapshot { item: load_items(&operation, &sde, ItemQuery::Id(parent)).await.unwrap().pop().unwrap(), ancestry: infinity_storage::dao::items::deliveries::ancestry(&operation, parent).await.unwrap() };
     assert_eq!(prep.candidate_id(), Some(source));
     holder.execute("UPDATE game.items SET location_id = $2 WHERE item_id = $1", &[&source, &station]).await.unwrap();
@@ -240,7 +240,7 @@ async fn concurrent_held_hull_deposits_merge_in_commit_order() {
         let additions = [Addition { type_id: kind, singleton: false, quantity: 2 }];
         let held = hold_storage::check_destination(&first, &sde, owner, hull, FLAG_CARGO, &additions, Default::default(), source).await.unwrap().unwrap();
         let mut outbox: Outbox = Outbox::default();
-        let receipt = deposit_held(&first, &sde, &mut outbox, &destination, kind, 2, 0, Some(&held), source).await.unwrap();
+        let receipt = deposit_held(&first, &sde, &mut outbox, &destination, kind, 2, 0, Some(&held), source, None).await.unwrap();
         let row = receipt.merged.as_ref().unwrap();
         assert_eq!((row.item.item_id, row.old_quantity), (original, Some(5)));
         ready_tx.send(()).unwrap();
@@ -252,7 +252,7 @@ async fn concurrent_held_hull_deposits_merge_in_commit_order() {
         let additions = [Addition { type_id: kind, singleton: false, quantity: 3 }];
         let held = hold_storage::check_destination(&second, &sde, owner, hull, FLAG_CARGO, &additions, Default::default(), source).await.unwrap().unwrap();
         let mut outbox: Outbox = Outbox::default();
-        let receipt = deposit_held(&second, &sde, &mut outbox, &destination, kind, 3, 0, Some(&held), source).await.unwrap();
+        let receipt = deposit_held(&second, &sde, &mut outbox, &destination, kind, 3, 0, Some(&held), source, None).await.unwrap();
         let row = receipt.merged.as_ref().unwrap();
         assert_eq!((row.item.item_id, row.old_quantity), (original, Some(7)));
         second.commit().await.unwrap();
@@ -276,7 +276,7 @@ async fn created_guard_miss_rolls_back_and_fresh_attempt_discards_created_id() {
     let owner = fixture.character;
     let (parent, kind) = box_fixture(&db, &sde, owner, station).await;
     let destination = Destination::owned(owner, parent, FLAG_CARGO);
-    let mut prep = DepositPreparation::capture(&db, &sde, &destination, kind).await.unwrap();
+    let mut prep = DepositPreparation::capture(&db, &sde, &destination, kind, None).await.unwrap();
     let snapshot = ParentSnapshot { item: load_items(&db, &sde, ItemQuery::Id(parent)).await.unwrap().pop().unwrap(), ancestry: infinity_storage::dao::items::deliveries::ancestry(&db, parent).await.unwrap() };
     let mut client = connection().await;
     let tx = client.transaction().await.unwrap();

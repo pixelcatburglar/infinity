@@ -1,4 +1,6 @@
-//! CharacterSkillEntry wire projection for real and effective skill state.
+//! CharacterSkillEntry wire projection for effective and including-lapsed reads.
+//! Mirrors skillsvc.py using shared grade snapshots of game skills and grants;
+//! projection never mutates trained rows. Active training points remain interpolated.
 use super::training; use infinity_service::call::CallError;
 use infinity_core::time::filetime_now;
 use infinity_sde::Sde;
@@ -63,19 +65,43 @@ pub fn incremental_skill_info(
     skill_info(sde, type_id, level, points, virtual_level, now)
 }
 
+/// Effective trained wire fields shared by full reads and incremental updates.
+/// `points` optionally supplies the interpolated current-training contribution.
+pub fn trained_contribution(sde: &Sde, type_id: i32, entry: &infinity_service::skills::SkillEntry, points: Option<i64>) -> (Option<i32>, Option<i64>) {
+    let Some(trained) = &entry.trained else { return (None, None) };
+    let points = if trained.level > entry.trained_level {
+        super::formulas::sp_for_level(training::skill_type(sde, type_id).rank, i64::from(entry.trained_level))
+    } else {
+        points.unwrap_or(trained.skill_points)
+    };
+    (Some(entry.trained_level), Some(points))
+}
+
 pub async fn skills_dict(db: &(impl infinity_storage::Executor + ?Sized), sde: &Sde, char_id: i64) -> Result<Value, CallError> {
+    skill_dictionary(db, sde, char_id, false).await
+}
+
+/// Include dormant trained levels without changing their persisted rows.
+pub async fn all_skills_dict(db: &(impl Executor + ?Sized), sde: &Sde, char_id: i64) -> Result<Value, CallError> {
+    skill_dictionary(db, sde, char_id, true).await
+}
+
+async fn skill_dictionary(db: &(impl Executor + ?Sized), sde: &Sde, char_id: i64, include_lapsed: bool) -> Result<Value, CallError> {
     let now = filetime_now();
     let snapshot = infinity_service::skills::snapshot_at(db, sde, char_id, now).await?;
     let training = training::in_training_sp(db, char_id, now).await?;
     let mut entries = Vec::new();
     for (type_id, entry) in snapshot.iter() {
-        let (trained_level, mut points) = entry.trained.as_ref()
+        let (mut trained_level, mut points) = entry.trained.as_ref()
             .map(|skill| (Some(skill.level), Some(skill.skill_points)))
             .unwrap_or((None, None));
         if let Some((training_type, trained_points)) = training {
             if training_type == type_id {
                 points = points.map(|stored| stored.max(trained_points));
             }
+        }
+        if !include_lapsed {
+            (trained_level, points) = trained_contribution(sde, type_id, entry, points);
         }
         entries.push((
             Value::Int(type_id as i64),

@@ -3,8 +3,11 @@
 use infinity_service::{call::CallError, outbox::Notifications};
 use infinity_sde::Sde;
 use std::sync::Arc;
+pub trait ContactEvents: Notifications {
+    fn contact_added(&mut self, owner: i64, contact_id: i64, occurred_at: i64);
+}
 pub trait CharacterRuntime: Sync {
-    type Outbox: Default + Notifications + infinity_economy::wallets::WalletEvents + Send;
+    type Outbox: Default + ContactEvents + infinity_economy::wallets::WalletEvents + Send;
     fn dispatch<T>(&self, value: T, outbox: Self::Outbox) -> Result<T, CallError>;
     fn is_agent(&self, id: i64) -> bool;
 }

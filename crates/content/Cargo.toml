@@ -5,6 +5,9 @@ edition.workspace = true
 version.workspace = true
 license.workspace = true
 
+[features]
+test-support = []
+
 [dependencies]
 marshal = { path = "../marshal" }
 infinity-core = { path = "../core" }

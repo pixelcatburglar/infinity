@@ -18,7 +18,7 @@ fn context() -> FactContext {
 fn snapshot() -> FirstLethalSnapshot {
     let victim = entity(2, None);
     FirstLethalSnapshot { token: 3, item_id: 2, condition: Condition {
-        stats: ShipStats { max: [10.0; 3], resonance: [[1.0; 4]; 3], shield_tau_ms: 0.0 },
+        stats: ShipStats { max: [10.0; 3], resonance: [[1.0; 4]; 3], shield_tau_ms: 0.0, shield_uniformity: 1.0 },
         now: [10.0; 3], shield_at: 1 }, contributions: vec![], undo_contributions: vec![],
         source: Default::default(), position: [0.0; 3], identity: None, owner_id: 1, corp_id: 1,
         is_drone: false, is_npc: true, expected_online_session: None, kind: Some(10), lethal_at: 10,
@@ -45,7 +45,7 @@ fn npc_killer_requires_real_frozen_controller() {
     assert!(death_event(&s, 1, f64::NAN).is_err());
 }
 #[test]
-fn lethal_events_are_layer_only_and_keep_original_settlement() {
+fn uncontrolled_lethal_events_keep_original_layer_settlement() {
     let mut s = snapshot();
     let source = CombatSource { actual_actor_character: None, entity: entity(5, None), context: context(), source_is_npc: true,
         controller_assembly_id: None,
@@ -53,7 +53,7 @@ fn lethal_events_are_layer_only_and_keep_original_settlement() {
     let mut amount = ExactBinarySum::default();
     assert!(amount.try_add(0.5));
     s.pending_damage = Some(PendingDamage { settlement: crate::lua::events::combat::SettlementId {
-        source_instance: source.activation, generation: 3, sequence: 7, target_id: 2, target_incarnation: s.victim.incarnation },
+        source_instance: source.activation, generation: u64::from_be_bytes(source.activation[8..].try_into().unwrap()), sequence: 7, target_id: 2, target_incarnation: s.victim.incarnation },
         source, target: s.victim, occurred_at: 10, amounts: [amount.clone(), ExactBinarySum::default(), amount],
         slice: 4, qualification_epoch: 5, boundary_at: 6 });
     let mut outbox: Outbox = Outbox::default();

@@ -65,7 +65,7 @@ async fn grants_the_entire_set_once_and_catches_up_offline() {
         assert_eq!(notified, candidates[1..], "the permanent row is skipped without a notice");
         assert!(gm_rx.try_recv().is_err());
         let args: [Value; 0] = []; let kwargs = Value::Dict(vec![]);
-        let call = infinity_service::call::Call { service: "shipCosmeticsMgr", method: "GetLicencedSkins", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+        let call = infinity_service::call::Call { request: None, service: "shipCosmeticsMgr", method: "GetLicencedSkins", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
         let Ok(Value::List(rows)) = crate::services::dispatch(&mut tc, &call).await else { panic!("license list") };
         let mut owned = Vec::new();
         for row in &rows {

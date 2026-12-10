@@ -22,6 +22,9 @@ use game::GameConfig;
 #[serde(default, deny_unknown_fields)]
 pub struct NestedGameConfig {
     pub daily_goals: game::daily_goals::DailyGoalsConfig,
+    pub projects: game::projects::ProjectsConfig,
+    pub fitting: game::fitting::FittingConfig,
+    pub safe_logoff: game::safe_logoff::SafeLogoffConfig,
 }
 
 /// Strict root schema. Game fields are explicit because serde flatten cannot
@@ -227,6 +230,8 @@ impl Config {
         override_env!("COMBAT_PROGRESS_PENDING_BATCHES", config.combat.progress_pending_batches);
         override_env!("COMBAT_NPC_WRECK_ID_BLOCK_SIZE", config.combat.npc_wreck_id_block_size);
         override_env!("COMBAT_NPC_WRECK_ID_RETRY_MS", config.combat.npc_wreck_id_retry_ms);
+        override_env!("DAILY_GOALS_ENABLED", config.game.daily_goals.enabled);
+        override_env!("DAILY_GOALS_PAYMENTS_ENABLED", config.game.daily_goals.payments_enabled);
         override_env!("DAILY_GOALS_HISTORY_PAGE_MAXIMUM", config.game.daily_goals.history_page_maximum);
         override_env!("DAILY_GOALS_ROLLOVER_BATCH_SIZE", config.game.daily_goals.rollover_batch_size);
         if let Some(value) = env("DAILY_GOALS_QA_ACCOUNT_IDS") {
@@ -268,6 +273,9 @@ impl Config {
             map: self.map.clone(),
             shared_settings: self.shared_settings.clone(),
             daily_goals: self.game.daily_goals.clone(),
+            projects: self.game.projects.clone(),
+            fitting: self.game.fitting.clone(),
+            safe_logoff: self.game.safe_logoff.clone(),
             accounts: self.accounts.clone(),
             characters: self.characters.clone(),
             market: self.market.clone(),
@@ -305,7 +313,11 @@ impl Config {
             ("imageserverurl", marshal::Value::str(format!("http://{}:{}/", self.server.public_host, self.images.port))),
             ("banned_words_enabled", marshal::Value::str(if self.chat.banned_words { "1" } else { "0" })),
             ("expert_system_feature_enabled", marshal::Value::str(if self.expert_systems.enabled { "1" } else { "0" })),
+            ("character_rename_enabled", marshal::Value::str(if self.characters.rename_enabled { "1" } else { "0" })),
+            ("ld-daily-goals-enabled-feature-flag", marshal::Value::str(if self.game.daily_goals.enabled { "1" } else { "0" })),
+            ("ld-daily-goal-payment-enabled-feature-flag", marshal::Value::str(if self.game.daily_goals.enabled && self.game.daily_goals.payments_enabled { "1" } else { "0" })),
             ("ld-global_plex_market_experiment_enabled", marshal::Value::str("1")),
+            ("soul_bound_system_unbind_enabled", marshal::Value::str("1")),
             ("world_task_enabled", marshal::Value::str("0")),
         ])
     }

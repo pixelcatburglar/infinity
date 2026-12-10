@@ -42,7 +42,7 @@ async fn loss_excludes_mode_item_and_deletes_stance_state() {
         move |tx, outbox: &mut Outbox<OnlineChanged>| {
             let (sde, input) = (sde.clone(), input.clone());
             Box::pin(async move {
-                let prepared = prepare_player_loss(tx, &sde, &identity, &input, None, &Default::default(), outbox).await?.expect("piloted loss must prepare");
+                let prepared = prepare_player_loss(tx, &sde, &identity, &input, None, &Default::default(), outbox, None).await?.expect("piloted loss must prepare");
                 destroy_ship_in_transaction(tx, outbox, &identity, &sde, &input, prepared, None, &[], &[]).await.map(|(outcome, _)| outcome)
             })
         },

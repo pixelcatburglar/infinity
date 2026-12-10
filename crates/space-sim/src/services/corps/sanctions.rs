@@ -20,16 +20,21 @@ pub(crate) async fn activate(identity: &Identity, db: &Db, world: &World, sde: &
     // The market guard, the single business transaction and the law
     // publication are owned here; a dropped caller cannot split them.
     super::super::crimewatch::law::owned(async move {
-    let _market = infinity_economy::market::lock().await;
+    loop {
     let prepared = vote_dao::case(&db, case_id).await.map_err(db_err)?.ok_or_else(invalid)?;
-    // Preparation only: the member an expulsion names decides the acknowledged
-    // scope. The transaction revalidates the case, option and authority.
     let kick_target = if prepared.vote_type == vote_request::VOTE_KICK {
         let action = dao::get(&db, case_id).await.map_err(db_err)?.ok_or_else(invalid)?;
         Some(business::winning_option(&db, case_id, action.option_id).await?.parameter.ok_or_else(invalid)?)
-    } else {
-        None
-    };
+    } else { None };
+    let resources = if kick_target.is_some() { Some(crate::services::projects::Resources::from_world(&transaction_world).map_err(CallError::from)?) } else { None };
+    let departure = if let Some(target) = kick_target {
+        match crate::services::projects::departure::Prepared::prepare(resources.as_ref().ok_or_else(invalid)?, prepared.corporation_id, &[target]).await {
+            Ok(value) => Some(Arc::new(value)),
+            Err(crate::services::projects::Error::Conflict) => continue,
+            Err(error) => return Err(error.into()),
+        }
+    } else { None };
+    let _market = infinity_economy::market::lock().await;
     let receipt = match kick_target {
         Some(target) => {
             let scope = crate::space::combat::law::LawScope {
@@ -42,23 +47,41 @@ pub(crate) async fn activate(identity: &Identity, db: &Db, world: &World, sde: &
     };
     let attempt = receipt.as_ref().map(|receipt| receipt.attempt());
     let post = Arc::clone(&transaction_world);
-    let written = db.transaction(|tx, outbox: &mut Outbox| {
+    let written = db.transaction::<_, _, crate::services::projects::Error, Outbox, _, _, _>(|tx, outbox| {
         if let Some(attempt) = &attempt { outbox.law_attempt(attempt.clone()); }
         let attempt = attempt.clone();
         let world = Arc::clone(&transaction_world);
         let sde = Arc::clone(&sde);
+        let departure = departure.clone();
+        let resources = resources.clone();
         Box::pin(async move {
+            if let Some(departure) = &departure {
+                let target = kick_target.ok_or_else(invalid)?;
+                departure.prelock(tx, &[actor, target]).await?;
+            }
             business::activate_in(tx, &sde, outbox, actor, case_id, kick_target,
                 |target| world.is_online(target),
-                || { if let Some(attempt) = &attempt { attempt.mark_written(); } }).await
+                || { if let Some(attempt) = &attempt { attempt.mark_written(); } },
+                move |tx, outbox| Box::pin(async move {
+                    let departure = departure.ok_or_else(invalid)?;
+                    let resources = resources.ok_or_else(invalid)?;
+                    departure.settle(tx, outbox, &resources, None).await
+                })).await
         })
     }, |value, outbox| std::future::ready({
-        let result = dispatch_world(value, outbox, &post);
+        if let Err(error) = dispatch_world((), outbox, &post) { tracing::warn!(?error, "committed sanctioned action publication failed"); }
         scheduler::wake();
-        result
+        Ok(value)
     })).await;
+    if matches!(&written, Err(crate::services::projects::Error::Conflict)) {
+        if let Some(receipt) = receipt { receipt.restore(&transaction_world).await; }
+        drop(_market);
+        continue;
+    }
+    drop(_market);
+    let written = written.map_err(CallError::from);
     let Some(receipt) = receipt else { return written.map(|_| ()); };
-    match written {
+    return match written {
         Ok(Some(school)) => {
             let target = kick_target.ok_or_else(invalid)?;
             let intervals = crate::services::crimewatch::law::wars_by_subjects(&db, &[target, school]).await?;
@@ -70,7 +93,7 @@ pub(crate) async fn activate(identity: &Identity, db: &Db, world: &World, sde: &
                     _ => None,
                 };
                 if let Some((character, security)) = rebind {
-                    inputs.owner = crate::space::combat::law::OwnerKind::Character { character, corporation: school, alliance: None, friendly_fire: false, security };
+                    inputs.owner = crate::space::combat::law::OwnerKind::Character { character, corporation: school, alliance: None, friendly_fire: Default::default(), security };
                     inputs.wars = intervals.clone();
                 }
                 inputs
@@ -79,6 +102,7 @@ pub(crate) async fn activate(identity: &Identity, db: &Db, world: &World, sde: &
         }
         Ok(None) => { receipt.restore(&transaction_world).await; Ok(()) }
         Err(error) => { receipt.prove(&db, &transaction_world).await; Err(error) }
+    };
     }
     }).await
 }

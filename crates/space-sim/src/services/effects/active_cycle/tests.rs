@@ -148,7 +148,7 @@ pub(super) async fn unfit(client: &mut Client, module: i64, ship: i64) -> CallRe
     let bind = Value::tuple([Value::Int(ship)]);
     let kwargs = Value::dict([("flag", Value::Int(i64::from(consts::FLAG_CARGO)))]);
     let args = [Value::Int(module), Value::Int(ship)];
-    crate::services::dispatch(client, &infinity_service::call::Call {
+    crate::services::dispatch(client, &infinity_service::call::Call { request: None,
         service: crate::services::inventory::INVENTORY, method: "Add",
         args: &args, kwargs: &kwargs, bound: true, bind_params: Some(&bind) }).await
 }
@@ -233,3 +233,5 @@ mod siege;
 mod panic;
 mod microjump;
 mod cyno;
+mod auxiliary;
+mod defender;

@@ -5,7 +5,7 @@ use marshal::Value;
 
 async fn rpc(c: &mut crate::client::Client, method: &str, args: &[Value]) -> Value {
     let kwargs = Value::None;
-    let call = infinity_service::call::Call { service: "repairableShipMgr", method, args, kwargs: &kwargs, bound: false, bind_params: None };
+    let call = infinity_service::call::Call { request: None, service: "repairableShipMgr", method, args, kwargs: &kwargs, bound: false, bind_params: None };
     crate::services::dispatch(c, &call).await.unwrap()
 }
 
@@ -237,7 +237,7 @@ async fn real_loss_purchase_and_first_withdrawal() {
         for (service, flag, binding) in [("invInventory", Value::Int(i64::from(FLAG_HANGAR)), &inventory), ("charMgr", Value::None, &global)] {
             let args = [flag];
             let kwargs = Value::None;
-            let call = infinity_service::call::Call { service, method: "ListServiceLifeDamage", args: &args, kwargs: &kwargs, bound: true, bind_params: Some(binding) };
+            let call = infinity_service::call::Call { request: None, service, method: "ListServiceLifeDamage", args: &args, kwargs: &kwargs, bound: true, bind_params: Some(binding) };
             let Value::Dict(rows) = crate::services::dispatch(&mut f.client, &call).await.unwrap() else { panic!("life map") };
             assert!(rows.contains(&(Value::Int(new_module.get()), Value::Float(damages[&module.item]))));
         }
@@ -315,7 +315,7 @@ async fn dispatcher_rejects_unselected_character() {
         f.client.session.apply(vec![("charid", Value::None)]);
         f.client.outbox.clear();
         let kwargs = Value::None;
-        let call = infinity_service::call::Call { service: "repairableShipMgr", method: "CallRequested", args: &[], kwargs: &kwargs, bound: false, bind_params: None };
+        let call = infinity_service::call::Call { request: None, service: "repairableShipMgr", method: "CallRequested", args: &[], kwargs: &kwargs, bound: false, bind_params: None };
         let result = crate::services::dispatch(&mut f.client, &call).await;
         assert!(matches!(result, Err(infinity_service::call::CallError::User { msg, dict }) if msg == infinity_core::messages::MSG_CUSTOM_NOTIFY && dict == vec![("notify".into(), Value::unicode(infinity_core::messages::repairable_ship::SELECTION_INVALID))]));
         assert!(f.client.outbox.is_empty());
@@ -332,7 +332,7 @@ async fn dispatcher_rejects_invalid_service_life_argument() {
     let result = crate::tests::catch_scenario(async {
         let kwargs = Value::None;
         let args = [Value::str("invalid")];
-        let call = infinity_service::call::Call { service: "repairableShipMgr", method: "GetServiceLifeDamage", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+        let call = infinity_service::call::Call { request: None, service: "repairableShipMgr", method: "GetServiceLifeDamage", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
         let result = crate::services::dispatch(&mut f.client, &call).await;
         assert!(matches!(result, Err(infinity_service::call::CallError::User { msg, dict }) if msg == infinity_core::messages::MSG_CUSTOM_NOTIFY && dict == vec![("notify".into(), Value::unicode(infinity_core::messages::repairable_ship::SELECTION_INVALID))]));
     }).await;

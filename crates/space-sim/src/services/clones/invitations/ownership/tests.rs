@@ -769,7 +769,7 @@ async fn replacement_binding_succeeds_while_the_old_owner_is_pending() {
     let bound = world.bind_pilot(guest, held.offered.client.notify_tx.clone(), None, None).expect("the replacement binds while the old owner is pending");
     held.offered.client.binding = Some(std::sync::Arc::clone(&bound));
     world.register_pilot(guest, held.offered.client.notify_tx.clone());
-    world.set_online_session(guest, Some(infinity_core::session::OnlineSession {
+    world.set_online_session(guest, Some(infinity_core::session::OnlineSession { corp_account_key: None,
         character_id: guest, user_id: Some(guest), session_id: held.offered.client.session.sid, ship_id: Some(ship), station_id: None,
         system_id: Some(system), corporation_id: None, alliance_id: None, faction_id: None, fleet_id: None, role: 0, corporation_role: 0,
     }));

@@ -422,18 +422,24 @@ is cancelled and must never be stored for later use.
 
 ### Sovereignty content
 
-The shipped sovereignty RPC script claims four exact `sovMgr` reads and the bound alliance structure and capital reads; `ctx:content_snapshot('sovereignty')` returns the host's typed, already encoded result for the current request. It is not a generic selector or a grant of authority. For the two bound alliance reads, the request must be bound with exactly `Tuple(Int(allianceID), Int(1))` and no arguments or keyword arguments. The host checks the character's current database corporation-to-alliance membership for that request against the selector. OID provenance, session fallback and the second tuple value do not grant authority. Context expiry applies to this host function too; the existing call ABI is unchanged.
+The shipped sovereignty RPC script claims four exact `sovMgr` reads, bound alliance structure/capital/prime reads, and capital selection/cancellation and prime writes. `ctx:content_snapshot('sovereignty')` and `ctx:content_commit('sovereignty')` use the authenticated original request; neither accepts arbitrary selectors or operations from Lua. Bound policy methods require exactly `Tuple(Int(allianceID), Int(1))`; reads/cancellation take no arguments and selection/prime writes take one integer, with no keyword arguments. Writes recheck the current executor-corporation director under canonical organization admission; reads require current alliance membership. Expired contexts and session identity changes cannot authorize writes.
 
-The authored sovereignty policy package defines capital initialization, capital loss and self-destruct rules. Policy evaluation uses restricted immutable inputs; deployment and capture obligations retain their required frozen parameters and content identity. Package versions are immutable: reusing a namespace and version for different bytes is refused. Reload prepares and persists the replacement before publication, and a failed reload keeps the old generation; only the current generation admits new writes. Referenced older packages are retained and reopened for existing obligations. Missing, corrupt or incompatible packages fail closed rather than substituting the latest policy.
+The authored sovereignty policy package defines capital initialization/loss, seven-day pending choices, independent thirty-day appointment/loss cooldowns, prime hours 9 through 21 with a forty-eight-hour delay, symmetric eighteen-hours/ADM daily windows, and self-destruct rules. These values exist only in versioned Lua/JSON, compiled into immutable typed package values; there are no Config/environment overrides or fallback policy. Low-frequency plans run before locks; actor capture cycles read cached projections and make zero Lua calls. Pending decisions and windows retain their original package versions. Old retained packages without council capability remain usable only for their original Hub obligations, never as substitute council policy. Package versions are immutable; a failed reload preserves the complete previous generation.
+
+The initial prime hour is the server-authored noon UTC value in the package, not a reconstructed retail default. Existing stored prime hours are retained; subsequent player choices use the delayed transition.
+
+The initial claim-day window is prepared from the actual new claim time and ownership epoch, current index projection, resulting capital status and initialized prime hour, then saved with the claim and its jobs in the same transaction. Claiming inside that window makes its remaining interval immediately vulnerable; claiming outside does not admit enemy capture. This initial-day snapshot is the exception to the usual previous-day prime freeze, not a reason to recompute an existing frozen window or change the following day's freeze schedule.
+
+Campaign policy in the same sovereignty package owns the forty-eight-hour reinforcement delay, four initial nodes, seven integer score units per node, sixty initial defender units, five-minute growth attempts with probability 0.2, and the five-per-system/twenty-total live-node limits. The closed Lua planner receives a frozen defender-day window, ordered legal system/count candidates and stable entropy supplied by Rust; it chooses the reinforcement offset and eligible spawn system. Plans run only at low-frequency boundaries outside locks. Rust retains the immutable typed parameters, persistent seed/ordinal/deadlines, source Hub epoch/ADM, score arithmetic, actor capture and transactional victory/cleanup. Entosis capture durations and passive regeneration are read from the startup static components, including the unpublished server-spawned Structure Command Node; the beacon is not substituted. Historical packages without campaign capability remain valid for their original obligations but cannot start a campaign. Retain each campaign's authenticated package across reload and restart; missing historical content is an error, not a current-policy fallback.
 
 The separate sovereignty-indices package combines server-authored Lua policy
-with the external dataset. The original sovereignty package and older version-one
-roots remain unchanged. Activated historical packages are retained for replay,
+with the external dataset. The expanded sovereignty council is a new package
+version; retained original version-one obligations remain readable. Activated historical packages are retained for replay,
 including when the current root no longer contains the dataset. A missing host,
 never-activated capability or missing retained package is unavailable; invalid
 available data is an error, not an omitted or fabricated multiplier.
 
-Startup recovery validates referenced packages before opening Hub admission, cancels unfinished self-destruct requests and reanchors capture without offline progress. Shutdown closes admission before the existing market fence drains. For rollback, preserve a mutually compatible server binary, database and every referenced authored policy package; an older binary or database alone is not a safe rollback.
+Startup recovery validates referenced packages before opening Hub admission, advances existing due capital/prime obligations at actual processing time, restores durable daily freeze jobs, cancels unfinished self-destruct requests and reanchors capture without offline progress. It never recreates a cancelled singleton selection. With Lua disabled, persisted current/pending capital and already-frozen windows remain readable; policy-dependent jobs remain pending and new policy operations are refused. Shutdown closes admission before the existing market fence drains. For rollback, preserve a mutually compatible server binary, database and every referenced authored policy package; an older binary or database alone is not a safe rollback.
 
 Capture business inputs are frozen for transaction retries. Organization invalidation timestamps are sampled after mutation under the canonical organization ordering lock on each attempt, and roll back with that attempt. Checkpoints validate the complete historical contributor proof; bounded retained history freezes unresolved progress rather than discarding proof. Dirty targets are coalesced per system into a guarded transaction per interval, not a global batch. General module fuel consumption uses effective dogma attributes 713 and 714 and retains the existing single in-space fit load per cycle.
 
@@ -655,6 +661,63 @@ use the server's service operations and transaction/outbox rules. Once a
 multi-step mutation has been dequeued, the execution deadline cannot interrupt
 its transaction and post-commit effects: it finishes before a timeout is
 reported, and the script is not resumed after its deadline.
+
+## Corporation project content
+
+Authored Lua/JSON supplies matching policy and content; Rust owns authenticated operations, exact money, durable rights, custody and progress mechanics. Existing projects and receipts retain their original policy and content version across reload and restart, including terminal projects with unpaid rights. Startup loads the retained versions; a missing retained package fails explicitly rather than acknowledging a fact under the current policy. Policy preparation runs outside economic, admission and database locks.
+
+## Workforce content
+
+`workforce.lua` registers the `workforce` namespace and the four exact
+Hub-workforce gateway claims. `content/workforce/data/policy.json` is the sole
+source-count policy: its version-one limit is three importing sources.
+`content/workforce/policy.lua` compiles it into the Registry's immutable typed
+`Policy`; neither Config nor environment variables override these terms.
+The existing package archive retains registration, policy source, authored JSON,
+compiled values, compiler identity and fingerprint. Reopening checks that the
+same source reconstructs the same projection.
+
+Gateway reads invoke `context:content_read('workforce')`; Configure invokes
+`context:content_commit('workforce')` exactly once. The scoped host executes the
+captured Rust operation with its authenticated identity, not Lua-supplied Hub
+ownership, amounts or roles. Policy preparation happens before organization,
+system and orbital locks. The shared engine owns network reachability, both-end
+configuration changes, checked capacity arithmetic, SQL and post-commit notices.
+No Lua executes in actor timers or inside a workforce transaction.
+
+The startup catalogue also decodes the authenticated compiled policy without a
+VM. When Lua is disabled, persisted configuration/state queries and mechanical
+revocation/recovery remain real; new Configure requests do not bypass the
+disabled content host. Definition publication prelocks the affected network
+before settling skyhook rows and reconciles capacity in the same transaction.
+
+## Sovereignty upgrade content
+
+`sov_upgrades.lua` registers the `sov_upgrades` namespace and exactly six upgrade
+and fuel gateway requests. `content/sov_upgrades/data/policy.json` contains the
+public catalogue and the explicitly authored private spawn policy; its closed
+Lua `Compile` selects forward-priority, local-only resource conversion.
+There are no Config or environment overrides for costs, effects or site rules.
+
+The shared Registry compiles published SDE type names, dogma attributes and
+explicit dungeon selectors into one immutable `Definitions`. Publication rejects
+missing or ambiguous type references and missing playable layouts, including
+references still needed by retained upgrade versions. The normal package archive,
+compiler identity, fingerprint, activation history and Catalogue retain both the
+authored JSON/source and the resolved projection. Restart and disabled-Lua reads
+restore the authenticated mechanical projection without Lua, filesystem fallback
+or static SQL. Existing sites retain their own dungeon content version.
+
+Read claims use `context:content_read('sov_upgrades')`; configuration, destruction
+and fuel deposits use `context:content_commit('sov_upgrades')` once per request.
+The captured Rust operation validates current ownership/ACL and changes real
+assets, exact fuel phases and allocation atomically. Lua cannot supply authority,
+recipients or an arbitrary effect callback. A disabled host does not authorize
+new writes; it does preserve real reads, fuel settlement and effect recovery.
+No Lua runs in actor timers, combat, module cycles, mining or NPC decisions.
+
+See [sovereignty upgrade content](sov-upgrades-content.md) for the public sources,
+all six families, original probability/geometry policy and fuel-display boundary.
 
 ## Carrier fighter policy
 

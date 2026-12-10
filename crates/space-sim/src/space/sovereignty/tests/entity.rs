@@ -47,13 +47,13 @@ async fn neutral_hub_uses_actual_type_and_one_capture_slim() {
     assert!(!super::super::is_ready(&world));
     let (tx, mut notifications) = tokio::sync::mpsc::unbounded_channel();
     world.register_pilot(22, tx);
-    world.set_online_session(22, Some(infinity_core::session::OnlineSession {
+    world.set_online_session(22, Some(infinity_core::session::OnlineSession { corp_account_key: None,
         character_id: 22, user_id: None, session_id: 22, ship_id: None, station_id: None,
         system_id: None, corporation_id: Some(20), alliance_id: Some(30), faction_id: None,
         fleet_id: None, role: 0, corporation_role: 0,
     }));
     let policy = infinity_storage::dao::sovereignty::policy::PolicyRow { alliance_id: 30, current_capital_system: Some(7),
-        last_capital_changed_at: Some(1), capital_lost_at: None, capital_change_not_before: None, revision: 1 };
+        last_capital_changed_at: Some(1), capital_lost_at: None, capital_change_not_before: None, revision: 1, ..Default::default() };
     let publication = |changed| CommittedPublication { capitals: vec![crate::services::sovereignty::CapitalPublication {
         policy: policy.clone(), changed,
     }], ..Default::default() };
@@ -67,6 +67,7 @@ async fn neutral_hub_uses_actual_type_and_one_capture_slim() {
     let fit = crate::services::fit::Fit::for_space_type(sde.clone(), hub.type_id, Vec::new());
     let stats = crate::services::combat::groups_health::ShipStats {
         max: [100.0; 3], resonance: [[1.0; 4]; 3], shield_tau_ms: 1e30,
+        shield_uniformity: 1.0,
     };
     let condition = crate::services::combat::groups_health::Condition {
         now: stats.max, stats, shield_at: infinity_core::time::filetime_now(),
@@ -110,7 +111,7 @@ async fn neutral_hub_uses_actual_type_and_one_capture_slim() {
     let claimed_target = claimed.capture.as_mut().unwrap();
     claimed_target.ownership_epoch += 1;
     claimed_target.defender_team = 30;
-    let expected = crate::services::sovereignty::wire::structures(std::slice::from_ref(claimed.hub.as_ref().unwrap()), std::slice::from_ref(&policy), None).unwrap();
+    let expected = crate::services::sovereignty::wire::structures(std::slice::from_ref(claimed.hub.as_ref().unwrap()), std::slice::from_ref(&policy), None, &[], &[]).unwrap();
     super::super::apply(&mut actor, claimed, false, std::slice::from_ref(&policy)).unwrap();
     let (event, args) = notifications.try_recv().unwrap();
     assert_eq!(event, "OnSolarSystemSovStructuresUpdated");

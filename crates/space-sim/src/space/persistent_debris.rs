@@ -1,7 +1,7 @@
-//! Current persistent loss-debris scene projection. The durable item, lifecycle
-//! and CW2 rights remain authoritative; a missing or expired root is never
-//! recreated from the historical kill report. This projection does not load a
-//! cold solar system or generate NPC loot.
+//! Current persistent debris and positioned loot-container scene projection.
+//! Durable items, loss lifecycle metadata where present, and CW2 rights remain
+//! authoritative; expired loss roots are never recreated from a kill report.
+//! This projection does not load cold systems or generate loot.
 use super::World;
 
 impl World {
@@ -39,15 +39,15 @@ impl World {
     }
 
     pub(crate) async fn publish_persistent_debris(&self, root_id: i64) -> anyhow::Result<()> {
-        let Some(meta) = infinity_storage::dao::items::persistent_debris::get(&self.db, root_id).await? else { return Ok(()) };
-        if meta.expires_at <= infinity_core::time::filetime_now() { return Ok(()); }
+        let meta = infinity_storage::dao::items::persistent_debris::get(&self.db, root_id).await?;
+        if meta.as_ref().is_some_and(|meta| meta.expires_at <= infinity_core::time::filetime_now()) { return Ok(()); }
         let Some(root) = infinity_storage::dao::items::loot_rights::root(&self.db, root_id).await? else { return Ok(()) };
         if self.sde.map.system(root.location_id).is_none() { return Ok(()); }
-        let ball = self.persistent_debris_ball(&root, Some(&meta)).await?;
+        let ball = self.persistent_debris_ball(&root, meta.as_ref()).await?;
         let system = root.location_id;
         let position = root.pos;
         let empty = root.empty;
-        let corpse = meta.kind == infinity_storage::dao::items::persistent_debris::DebrisKind::Corpse;
+        let corpse = meta.as_ref().is_some_and(|meta| meta.kind == infinity_storage::dao::items::persistent_debris::DebrisKind::Corpse);
         self.with(system, move |s| {
             if !s.contains(root_id) {
                 s.add_ship(ball);

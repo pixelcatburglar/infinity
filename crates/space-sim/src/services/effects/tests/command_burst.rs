@@ -184,6 +184,7 @@ async fn pulse_consumes_one_charge_and_lands_on_source_and_in_range_member() {
     f.world.with(f.system, move |s| {
         s.insert(fixture::ball(drone_item, drone_ty, member, None, 0.0));
         s.register_drone(drone_item, crate::space::drone::DroneSpec { type_id: drone_ty, bandwidth: 5.0, scan_resolution: 100.0,
+            cruise_speed: 0.0, chase_distance: 0.0,
             control_range: 1000.0, max_target_range: 1000.0, optimal_range: 100.0, orbit_range: 50.0, duration_ms: 1000.0, effect_id: Some(1) },
             Arc::new(|_, _| None), Some(member_ship), Some(member), false);
         let stats = ShipStats::from_fit(&drone_fit.dogma, Key::Drone(drone_item));
@@ -195,15 +196,15 @@ async fn pulse_consumes_one_charge_and_lands_on_source_and_in_range_member() {
     fixture::admit(&f.db, &f.world, f.system, fixture::ball(far_ship, far_ty, far, Some(far), 1e9)).await;
     let (ftx, _frx) = tokio::sync::mpsc::unbounded_channel();
     f.world.register_pilot(far, ftx);
-    f.world.set_online_session(far, Some(infinity_core::session::OnlineSession { character_id: far, user_id: None, session_id: far,
+    f.world.set_online_session(far, Some(infinity_core::session::OnlineSession { corp_account_key: None, character_id: far, user_id: None, session_id: far,
         ship_id: Some(far_ship), station_id: None, system_id: Some(f.system), corporation_id: Some(1), alliance_id: None, faction_id: None, fleet_id: None, role: 0, corporation_role: 0 }));
     let params = Value::Int(fleet);
     let kwargs = Value::None;
-    let invite = infinity_service::call::Call { service: "fleetObjectHandler", method: "Invite", args: &[Value::Int(far), Value::None, Value::None, Value::None], kwargs: &kwargs, bound: true, bind_params: Some(&params) };
+    let invite = infinity_service::call::Call { request: None, service: "fleetObjectHandler", method: "Invite", args: &[Value::Int(far), Value::None, Value::None, Value::None], kwargs: &kwargs, bound: true, bind_params: Some(&params) };
     crate::services::fleets::dispatch(&mut f.client, &invite).await.unwrap().unwrap();
     f.client.session.apply(vec![("charid", Value::Int(far)), ("shipid", Value::Int(far_ship)), ("fleetid", Value::None), ("corpid", Value::Int(1)),
         ("allianceid", Value::None), ("warfactionid", Value::None), ("solarsystemid2", Value::Int(f.system)), ("role", Value::Int(0)), ("corprole", Value::Int(0))]);
-    let accept = infinity_service::call::Call { service: "fleetObjectHandler", method: "AcceptInvite", args: &[Value::Int(i64::from(far_ty))], kwargs: &kwargs, bound: true, bind_params: Some(&params) };
+    let accept = infinity_service::call::Call { request: None, service: "fleetObjectHandler", method: "AcceptInvite", args: &[Value::Int(i64::from(far_ty))], kwargs: &kwargs, bound: true, bind_params: Some(&params) };
     crate::services::fleets::dispatch(&mut f.client, &accept).await.unwrap().unwrap();
     f.world.unregister_pilot_generation(far, None);
     assert!(crate::services::fleets::same_fleet(f.owner, far));

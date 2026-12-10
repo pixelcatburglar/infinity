@@ -4,6 +4,7 @@
 //! Purchases use `game.lp_balances`, wallets and the character's station hangar
 //! even when a corporation pays. Analysis Kredits cannot be spent, so offers
 //! requiring them remain visible but cannot be purchased.
+//! Bound required items bind the purchased reward to the consuming character.
 use super::change_lp;
 use infinity_service::call::{db_err, notify_error, CallError, CallResult}; use infinity_service::values::keyval;
 use std::future::Future;
@@ -130,6 +131,8 @@ where O: Default + MarketInventory + WalletEvents + LoyaltyEvents,
             let types: Vec<i32> = cost.items.keys().copied().collect();
             let items = infinity_storage::dao::items::loyalty::requirement_stacks(tx, &sde, me, station, &types).await.map_err(db_err)?;
             let Some(changes) = plan(&items, &cost.items) else { return Err(notify_error(messages::INSUFFICIENT_ITEM_QUANTITY)); };
+            let consumed: Vec<_> = changes.keys().copied().collect();
+            let binding_owner = infinity_service::soul_bound::inheritance(tx, &consumed, me).await?;
             if !quantities::apply(tx, &changes).await.map_err(db_err)? { return Err(notify_error(messages::INSUFFICIENT_ITEM_QUANTITY)); }
             for item in items {
                 if let Some(change) = changes.get(&item.item_id) {
@@ -145,7 +148,7 @@ where O: Default + MarketInventory + WalletEvents + LoyaltyEvents,
                 occurred_at: infinity_core::time::filetime_now(),
                 context: infinity_service::facts::FactContext { corporation_id: None, alliance_id: None, faction_id: None, ship_id: fact_ship, ship_type_id: None, system_id: fact_system, station_id: Some(station), origin: infinity_service::facts::FactOrigin::Natural },
             }).await?;
-            outbox.deposit(tx, &sde, true, me, station, infinity_core::consts::FLAG_HANGAR, offer.type_id, cost.output).await?;
+            outbox.deposit(tx, &sde, true, me, station, infinity_core::consts::FLAG_HANGAR, offer.type_id, cost.output, binding_owner).await?;
             Ok(())
         })
     }, dispatch).await?;

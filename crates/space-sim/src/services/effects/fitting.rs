@@ -6,6 +6,7 @@
 use std::{collections::HashSet, sync::Arc};
 use marshal::Value;
 use infinity_core::{consts::{*, dogma::*}, messages};
+use infinity_core::consts::dogma::subsystems::{SUBSYSTEM_SLOT, FITS_TO_SHIP_TYPE};
 use infinity_storage::{dao::items::fit::{self as fit_dao, Module}, Executor};
 use infinity_sde::Sde;
 use super::super::{fit::{Fit}}; use infinity_service::call::{db_err, notify_error, user_error, CallError};
@@ -17,8 +18,6 @@ const EFFECT_SUBSYSTEM: i32 = 3772;
 const RACKS: [(i32, i32, i32); 5] = [(EFFECT_LO_POWER, ATTR_LOW_SLOTS, FLAG_FITTING_FIRST), (EFFECT_MED_POWER, ATTR_MED_SLOTS, FLAG_MED_SLOT_FIRST), (EFFECT_HI_POWER, ATTR_HI_SLOTS, FLAG_HI_SLOT_FIRST), (EFFECT_RIG_SLOT, ATTR_RIG_SLOTS, FLAG_RIG_FIRST), (EFFECT_SUBSYSTEM, 1367, FLAG_SUBSYSTEM_FIRST)];
 /// Client inventory rack width.
 pub(crate) const RACK_WIDTH: i32 = 8;
-/// Client visible subsystem slots.
-const VISIBLE_SUBSYSTEMS: i32 = 4;
 /// Client inventory service rack, used in cascade ordering.
 const SERVICE_FIRST: i32 = 164;
 /// Client fitting resource tolerance, online.py.
@@ -47,10 +46,6 @@ const MAX_SHIP_GROUP_ACTIVE_ID: i32 = 909;
 const MAX_SHIP_GROUP_ACTIVE: i32 = 910;
 /// Client dogma.const.attributeRigSize.
 const RIG_SIZE: i32 = 1547;
-/// Client dogma.const.attributeSubSystemSlot.
-const SUBSYSTEM_SLOT: i32 = 1366;
-/// Client dogma attributeFitsToShipType, used by subsystems.
-const FITS_TO_SHIP_TYPE: i32 = 1380;
 
 fn typed(tag: i64, id: i32) -> Value { Value::tuple([Value::Int(tag), Value::Int(i64::from(id))]) }
 fn int(value: i32) -> Value { Value::Int(i64::from(value)) }

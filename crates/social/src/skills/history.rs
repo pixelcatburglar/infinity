@@ -15,7 +15,7 @@ pub(super) const REMOVED: i32 = 177;
 /// Client appConst.py skillbook injection.
 pub(super) const INJECTED: i32 = 56;
 /// Client appConst.py free skill points applied.
-pub(super) const FREE_POINTS_USED: i32 = 307;
+pub const FREE_POINTS_USED: i32 = 307;
 /// Client appConst.py skill extraction.
 pub(super) const EXTRACTED: i32 = 431;
 /// skillHistoryPanel.py default request.

@@ -351,6 +351,7 @@ async fn npc_deaths_record_distinct_occurrences_and_exclude_other_balls() {
 
         db.execute("UPDATE game.items SET location_id=$2, flag_id=0, x=0, y=0, z=0 WHERE item_id=$1 AND owner_id=$3", &[&drone, &system, &owner]).await.unwrap();
         let spec = crate::space::drone::DroneSpec { type_id: drone_type, bandwidth: 1.0, scan_resolution: 1.0,
+            cruise_speed: 0.0, chase_distance: 0.0,
             control_range: 1.0, max_target_range: 1.0, optimal_range: 1.0, orbit_range: 1.0,
             duration_ms: 1.0, effect_id: None };
         let mut b = ball(drone, drone_type, None);

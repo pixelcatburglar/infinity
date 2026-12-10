@@ -13,6 +13,34 @@ use super::*;
 #[cfg(feature = "tests-combat")] mod nested_loss;
 #[cfg(feature = "tests-combat")] mod probe_launch;
 
+#[cfg(feature = "tests-combat")]
+pub(in crate::services) fn lock_attempt_state(owner: i64, target: i64) -> (Option<(u64, bool)>, bool) {
+    let st = state();
+    (st.locking.get(&(owner, target)).map(|lock| (lock.attempt, lock.committed)),
+     st.targets.get(&owner).is_some_and(|targets| targets.contains(&target)))
+}
+
+/// Read the real pending/completed attempt and actor admission predicates without
+/// changing a lock, its timer or either body.
+#[cfg(feature = "tests-combat")]
+pub(in crate::services) fn lock_attempt_diagnostic(actor: &mut crate::space::System, owner: i64, ship: i64, target: i64,
+    tokens: (Option<crate::space::system::observers::BallToken>, Option<crate::space::system::observers::BallToken>),
+    origin: ([f64; 3], [f64; 3])) -> String {
+    let (pending, locked) = lock_attempt_state(owner, target);
+    let sensors = actor.with_combat_fit(ship, |fit, _, _| (
+        fit.dogma.value(infinity_dogma::Key::Ship, ATTR_MAX_TARGET_RANGE),
+        fit.dogma.value(infinity_dogma::Key::Ship, ATTR_SCAN_RESOLUTION)));
+    let displacement = actor.sample_position(ship).zip(actor.sample_position(target)).map(|(source, victim)|
+        (crate::space::dist(source, origin.0), crate::space::dist(victim, origin.1), crate::space::dist(source, victim)));
+    let body = |id| actor.sampled_ball(id).map(|ball|
+        (ball.pos, ball.vel, ball.max_vel, ball.radius, ball.cloak, ball.mode, ball.follow_id, ball.follow_range));
+    format!("actor_ms={} pending(attempt,committed)={pending:?} locked={locked} source={:?} target={:?} tokens_current={:?}/{:?} phases={:?}/{:?} visible={} jammed={} sensors={:?} source_displacement,target_displacement,gap={displacement:?}",
+        actor.now_ms(), body(ship), body(target), tokens.0.map(|token| actor.ball_token_current(token)),
+        tokens.1.map(|token| actor.ball_token_current(token)), actor.combat_phase(ship), actor.combat_phase(target),
+        actor.visible_to(owner, target), jamming::is_jammed(ship, actor.now_ms()),
+        sensors)
+}
+
 /// Owner item identity used to compare reservation rows before and after completion.
 #[cfg(feature = "tests-combat")]
 async fn rows(db: &Db, owner: i64) -> Vec<(i64, i32, i64, i64, i32, i64, bool)> {
@@ -57,7 +85,7 @@ async fn refused_unload_preserves_charge_and_emits_nothing() {
     let mut outbox: Outbox = Outbox::default();
     use infinity_storage::dao::items::{deliveries, parent_locks::{LockRequest, LockStrength}};
     let destination = crate::services::inventory::destination::Destination::owned(owner, ship, infinity_core::consts::FLAG_FRIGATE_ESCAPE_BAY);
-    let mut deposit = crate::services::items::DepositPreparation::capture(&tx, &sde, &destination, kind).await.unwrap();
+    let mut deposit = crate::services::items::DepositPreparation::capture(&tx, &sde, &destination, kind, None).await.unwrap();
     let ancestry = deliveries::ancestry(&tx, ship).await.unwrap();
     let mut requests = infinity_service::items::custody::parent_requests(&sde, ancestry.iter().map(|row| (row.item_id, row.type_id)), LockStrength::Update, LockStrength::Share).unwrap();
     requests.push(LockRequest { item_id: id, strength: LockStrength::Share });
@@ -69,7 +97,7 @@ async fn refused_unload_preserves_charge_and_emits_nothing() {
     assert!(matches!(unload(&tx, &sde, &mut outbox, owner, ship, &module, ship, infinity_core::consts::FLAG_FRIGATE_ESCAPE_BAY, &mut deposit, &locks).await,
         Err(CallError::User { msg, .. }) if msg == infinity_core::messages::MSG_CANNOT_STORE_DESTINATION_RESTRICTED));
     assert!(outbox.into_entries().is_empty());
-    assert_eq!(loaded(&tx, ship, flag).await.unwrap(), Some((kind, 1)));
+    assert_eq!(loaded(&tx, ship, flag).await.unwrap(), Some((kind, 1, None)));
     let after = load_items(&tx, &sde, ItemQuery::Id(source)).await.unwrap().pop().unwrap();
     assert_eq!((after.location_id, after.flag_id, after.quantity), (before.location_id, before.flag_id, before.quantity));
     tx.rollback().await.unwrap();
@@ -107,7 +135,7 @@ async fn replacement_reload_refuses_overfilled_cargo_atomically() {
     let module: i64 = db.query_one("INSERT INTO game.items (type_id, owner_id, location_id, flag_id, quantity, singleton) VALUES ($1, $2, $3, $4, 1, true) RETURNING item_id", &[&module_type, &owner, &ship, &flag]).await.unwrap().get("item_id");
     let old_quantity = i64::from(i32::MAX) / 2;
     db.execute("INSERT INTO game.module_charges (ship_id, flag_id, type_id, quantity) VALUES ($1, $2, $3, $4)", &[&ship, &flag, &old_type, &old_quantity]).await.unwrap();
-    let pending = infinity_storage::dao::items::pending_reloads::insert(&db, owner, ship, module, flag, charge_type, 1, FLAG_CARGO, ship).await.unwrap();
+    let pending = infinity_storage::dao::items::pending_reloads::insert(&db, owner, ship, module, flag, charge_type, 1, FLAG_CARGO, ship, None).await.unwrap();
     let world = World::new(db.clone(), sde.clone(), 1);
     let (notify, mut rx) = tokio::sync::mpsc::unbounded_channel();
     for source_flag in [FLAG_CARGO, FLAG_SPECIALIZED_AMMO_HOLD] {
@@ -118,7 +146,7 @@ async fn replacement_reload_refuses_overfilled_cargo_atomically() {
             } else { None };
             let result = reloading::reload(&db, &world, &notify, sde.clone(), ship, vec![module], vec![source], Some(ship), Some(ship), None, Some(owner), None, false, None, None, None).await;
             assert!(matches!(result, Err(CallError::User { .. })));
-            assert_eq!(loaded(&db, ship, flag).await.unwrap(), Some((old_type, old_quantity)));
+            assert_eq!(loaded(&db, ship, flag).await.unwrap(), Some((old_type, old_quantity, None)));
             let rows = infinity_storage::dao::items::pending_reloads::for_flags(&db, ship, &[flag]).await.unwrap();
             assert_eq!(rows.len(), 1);
             assert_eq!(rows[0].reload_id, pending);
@@ -315,10 +343,10 @@ fn cancel_target_publishes_one_ui_failure() {
 #[cfg(feature = "tests-combat")] #[test]
 fn reload_groups_use_each_modules_deadline_and_charge_type() {
     let loads = vec![
-        PendingLoad { owner: 1, reload_ids: vec![1, 5], external_sources: vec![], external_facts: Vec::new(), load: (1, 1, 10, 5, 0) },
-        PendingLoad { owner: 1, reload_ids: vec![2], external_sources: vec![], external_facts: Vec::new(), load: (2, 2, 10, 3, 0) },
-        PendingLoad { owner: 1, reload_ids: vec![3], external_sources: vec![], external_facts: Vec::new(), load: (3, 3, 10, 1, 0) },
-        PendingLoad { owner: 1, reload_ids: vec![4], external_sources: vec![], external_facts: Vec::new(), load: (4, 4, 11, 1, 0) },
+        PendingLoad { owner: 1, reload_ids: vec![1, 5], external_sources: vec![], external_facts: Vec::new(), load: (1, 1, 10, 5, 0, None) },
+        PendingLoad { owner: 1, reload_ids: vec![2], external_sources: vec![], external_facts: Vec::new(), load: (2, 2, 10, 3, 0, None) },
+        PendingLoad { owner: 1, reload_ids: vec![3], external_sources: vec![], external_facts: Vec::new(), load: (3, 3, 10, 1, 0, None) },
+        PendingLoad { owner: 1, reload_ids: vec![4], external_sources: vec![], external_facts: Vec::new(), load: (4, 4, 11, 1, 0, None) },
     ];
     let groups = group_loads(loads, |id| if id == 2 { 2000.0 } else { 1000.0 });
     let ids = |key| groups[&key].iter().map(|(load, _)| load.load.0).collect::<Vec<_>>();
@@ -330,9 +358,9 @@ fn reload_groups_use_each_modules_deadline_and_charge_type() {
 #[cfg(feature = "tests-combat")] #[test]
 fn exhausted_stock_only_counts_modules_with_reservations() {
     let item = Item { item_id: 1, type_id: 10, owner_id: 1, location_id: 2, flag_id: FLAG_CARGO,
-        quantity: 6, singleton: false, group_id: 0, category_id: 0, custom_info: None };
+        quantity: 6, singleton: false, group_id: 0, category_id: 0, custom_info: None, binding_owner: None };
     let mut items = BTreeMap::from([(1, (item, 6))]);
-    let reservations: Vec<_> = (0..3).filter_map(|_| reserve_load(&mut items, &[1], 10, 5, 0).map(|(now, _)| now)).collect();
+    let reservations: Vec<_> = (0..3).filter_map(|_| reserve_load(&mut items, &[1], 10, 5, 0, None).map(|(now, _)| now)).collect();
     assert_eq!(reservations, vec![5, 1]);
     assert_eq!(reservations.len(), 2);
     assert_eq!(items[&1].1, 0);
@@ -472,7 +500,7 @@ async fn shared_guest_reload_reservation_refunds_actor_without_changing_guest_re
     let ship = f.ship;
     let args = [Value::Int(ship), Value::Int(module), Value::list([Value::Int(source)]), Value::Int(ship)];
     let kwargs = Value::None;
-    let call = Call { service: "dogmaIM", method: "LoadAmmo", args: &args, kwargs: &kwargs, bound: true, bind_params: None };
+    let call = Call { request: None, service: "dogmaIM", method: "LoadAmmo", args: &args, kwargs: &kwargs, bound: true, bind_params: None };
     crate::services::dispatch(&mut f.client, &call).await.unwrap();
     let pending = infinity_storage::dao::items::pending_reloads::for_ship(&f.db, ship).await.unwrap();
     assert_eq!(pending.len(), 1);
@@ -533,9 +561,9 @@ async fn selected_unload_capacity_refusal_rolls_back_and_shared_hull_accepts() {
         let module = infinity_storage::dao::items::creation::rookie_ship(&f.db, module_type, f.owner, ship, flag).await.unwrap();
         let second_flag = flag + 1;
         let second = infinity_storage::dao::items::creation::rookie_ship(&f.db, module_type, f.owner, ship, second_flag).await.unwrap();
-        infinity_storage::dao::items::combat::apply_loads(&f.db, ship, &[(module, flag, charge_type, 2, 0), (second, second_flag, charge_type, 2, 0)]).await.unwrap();
+        assert!(infinity_storage::dao::items::combat::apply_loads(&f.db, ship, &[(module, flag, charge_type, 2, 0, None), (second, second_flag, charge_type, 2, 0, None)]).await.unwrap());
         let source = infinity_storage::dao::items::transfers::insert(&f.db, charge_type, f.owner, ship, FLAG_CARGO, 5).await.unwrap();
-        let pending_id = infinity_storage::dao::items::pending_reloads::insert(&f.db, f.owner, ship, module, flag, charge_type, 1, FLAG_CARGO, ship).await.unwrap();
+        let pending_id = infinity_storage::dao::items::pending_reloads::insert(&f.db, f.owner, ship, module, flag, charge_type, 1, FLAG_CARGO, ship, None).await.unwrap();
         let pending_before = infinity_storage::dao::items::pending_reloads::for_ship(&f.db, ship).await.unwrap();
         assert!(pending_before.len() == 1 && pending_before[0].reload_id == pending_id);
         assert!(infinity_storage::dao::items::pending_reloads::intersecting(&f.db, &[ship]).await.unwrap() == pending_before);
@@ -547,11 +575,11 @@ async fn selected_unload_capacity_refusal_rolls_back_and_shared_hull_accepts() {
         assert_eq!(crate::services::inventory::hold_storage::capacity(&f.db, &f.sde, f.owner, host, FLAG_FLEET_HANGAR).await.unwrap().unwrap().0, crate::services::inventory::holds::CapacityLimit::Finite(0.0));
         let args = [Value::Int(ship), Value::list([Value::Int(module), Value::Int(second)]), Value::tuple([Value::Int(host), Value::Int(i64::MAX), Value::Int(i64::from(FLAG_FLEET_HANGAR))])];
         let kwargs = Value::None;
-        let call = Call { service: "dogmaIM", method: "UnloadAmmo", args: &args, kwargs: &kwargs, bound: true, bind_params: None };
+        let call = Call { request: None, service: "dogmaIM", method: "UnloadAmmo", args: &args, kwargs: &kwargs, bound: true, bind_params: None };
         let before = f.client.outbox.len();
         assert!(crate::services::dispatch(&mut f.client, &call).await.is_err());
-        assert_eq!(loaded(&f.db, ship, flag).await.unwrap(), Some((charge_type, 2)));
-        assert_eq!(loaded(&f.db, ship, second_flag).await.unwrap(), Some((charge_type, 2)));
+        assert_eq!(loaded(&f.db, ship, flag).await.unwrap(), Some((charge_type, 2, None)));
+        assert_eq!(loaded(&f.db, ship, second_flag).await.unwrap(), Some((charge_type, 2, None)));
         assert!(infinity_storage::dao::items::pending_reloads::for_ship(&f.db, ship).await.unwrap() == pending_before);
         assert!(received.try_recv().is_err());
         assert_eq!(f.client.outbox.len(), before);
@@ -587,7 +615,7 @@ async fn selected_unload_locks_destination_hull_before_module() {
     f.set(host, infinity_core::consts::dogma::ATTR_FLEET_HANGAR_CAPACITY, 1_000_000.0).await;
     let flag = infinity_core::consts::FLAG_FITTING_FIRST;
     let module = infinity_storage::dao::items::creation::rookie_ship(&f.db, module_type, f.owner, ship, flag).await.unwrap();
-    infinity_storage::dao::items::combat::apply_loads(&f.db, ship, &[(module, flag, charge_type, 2, 0)]).await.unwrap();
+    assert!(infinity_storage::dao::items::combat::apply_loads(&f.db, ship, &[(module, flag, charge_type, 2, 0, None)]).await.unwrap());
 
     let config = crate::tests::database::test_database().to_pg_config().unwrap();
     let (mut holder_client, connection) = config.connect(tokio_postgres::NoTls).await.unwrap();
@@ -601,7 +629,7 @@ async fn selected_unload_locks_destination_hull_before_module() {
             Value::Int(host), Value::Int(i64::MAX), Value::Int(i64::from(FLAG_FLEET_HANGAR)),
         ])];
         let kwargs = Value::None;
-        let call = Call { service: "dogmaIM", method: "UnloadAmmo", args: &args, kwargs: &kwargs, bound: true, bind_params: None };
+        let call = Call { request: None, service: "dogmaIM", method: "UnloadAmmo", args: &args, kwargs: &kwargs, bound: true, bind_params: None };
         let result = crate::services::dispatch(&mut f.client, &call).await;
         (f, result)
     });

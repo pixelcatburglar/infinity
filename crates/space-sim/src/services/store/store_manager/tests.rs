@@ -22,7 +22,7 @@ async fn unavailable_crates_are_not_listed_or_purchasable() {
     let token_ids: Vec<_> = tokens.iter().map(|t| t.token_id).collect();
     let kwargs = Value::Dict(vec![]);
     for method in ["get_products", "get_offers"] {
-        let call = Call { service: "storeManager", method, args: &[], kwargs: &kwargs, bound: false, bind_params: None };
+        let call = Call { request: None, service: "storeManager", method, args: &[], kwargs: &kwargs, bound: false, bind_params: None };
         let reply = crate::services::dispatch(&mut client, &call).await.unwrap();
         assert_eq!(marshal::loads(&marshal::dumps(&reply)).unwrap(), reply);
         for row in reply.items().unwrap() {
@@ -36,7 +36,7 @@ async fn unavailable_crates_are_not_listed_or_purchasable() {
         for keyword in [false, true] {
             let args = if keyword { vec![] } else { vec![id.clone(), Value::str("period")] };
             let kwargs = if keyword { Value::dict([("offer_id", id.clone())]) } else { Value::Dict(vec![]) };
-            let call = Call { service: "storeManager", method, args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+            let call = Call { request: None, service: "storeManager", method, args: &args, kwargs: &kwargs, bound: false, bind_params: None };
             let reply = crate::services::dispatch(&mut client, &call).await.unwrap();
             assert_eq!(reply, expected);
             assert_eq!(marshal::loads(&marshal::dumps(&reply)).unwrap(), expected);
@@ -49,7 +49,7 @@ async fn unavailable_crates_are_not_listed_or_purchasable() {
         ("is_offer_purchasable", Value::Int(-1), Value::Bool(false)),
     ] {
         let args = [id];
-        let call = Call { service: "storeManager", method, args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+        let call = Call { request: None, service: "storeManager", method, args: &args, kwargs: &kwargs, bound: false, bind_params: None };
         let reply = crate::services::dispatch(&mut client, &call).await.unwrap();
         assert_eq!(reply, expected);
         assert_eq!(marshal::loads(&marshal::dumps(&reply)).unwrap(), expected);
@@ -61,11 +61,11 @@ async fn unavailable_crates_are_not_listed_or_purchasable() {
         ("is_offer_purchasable", Value::Int(ordinary.id), Value::Bool(true)),
     ] {
         let args = [id];
-        let call = Call { service: "storeManager", method, args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+        let call = Call { request: None, service: "storeManager", method, args: &args, kwargs: &kwargs, bound: false, bind_params: None };
         assert_eq!(crate::services::dispatch(&mut client, &call).await.unwrap(), expected);
     }
     let args = [Value::Int(i64::from(type_id)), Value::str("PLX"), Value::Int(1)];
-    let call = Call { service: "storeManager", method: "buy_offer", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+    let call = Call { request: None, service: "storeManager", method: "buy_offer", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
     let reply = crate::services::dispatch(&mut client, &call).await.unwrap();
     assert_eq!(reply, Value::Bool(false));
     assert_eq!(marshal::loads(&marshal::dumps(&reply)).unwrap(), reply);
@@ -74,14 +74,14 @@ async fn unavailable_crates_are_not_listed_or_purchasable() {
     assert_eq!(infinity_storage::dao::store::purchases::tokens(&db, actor.account).await.unwrap().iter().map(|t| t.token_id).collect::<Vec<_>>(), token_ids);
     assert!(client.outbox.is_empty());
     let args = [Value::Int(DAILY_GIFT_OFFER)];
-    let call = Call { service: "storeManager", method: "free_to_get", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+    let call = Call { request: None, service: "storeManager", method: "free_to_get", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
     assert_eq!(crate::services::dispatch(&mut client, &call).await.unwrap(), Value::Bool(true));
     for (method, id, expected) in [
         ("can_purchase_offer", Value::str("VEVC-1"), Value::dict([("canPurchase", Value::Bool(false))])),
         ("is_offer_purchasable", Value::Int(DAILY_GIFT_OFFER), Value::Bool(false)),
     ] {
         let args = [id];
-        let call = Call { service: "storeManager", method, args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+        let call = Call { request: None, service: "storeManager", method, args: &args, kwargs: &kwargs, bound: false, bind_params: None };
         assert_eq!(crate::services::dispatch(&mut client, &call).await.unwrap(), expected);
     }
     let token_ids: Vec<_> = infinity_storage::dao::store::purchases::tokens(&db, actor.account).await.unwrap().iter().map(|t| t.token_id).collect();
@@ -106,7 +106,7 @@ async fn external_period_marking_is_refused_without_side_effects() {
     assert!(client.outbox.is_empty());
     let args = [Value::Int(DAILY_GIFT_OFFER), Value::str("2026-01-01T00:00:00Z")];
     let kwargs = Value::Dict(vec![]);
-    let call = Call { service: "storeManager", method: "set_offer_purchased", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+    let call = Call { request: None, service: "storeManager", method: "set_offer_purchased", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
     match crate::services::dispatch(&mut client, &call).await {
         Err(CallError::User { msg, dict }) => {
             assert_eq!(msg, messages::MSG_CUSTOM_NOTIFY);

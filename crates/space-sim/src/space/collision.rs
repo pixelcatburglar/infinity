@@ -5,8 +5,10 @@
 //! because detailed shape data is unavailable; enabled collisions use one
 //! sphere per ball. Nonmassive balls do not occlude native
 //! CheckVisibility queries (carbonengine destiny Ballpark.cpp:5299-5346).
-//! No shipped client caller of CheckVisibility was found. Miniballs, force
-//! fields, collision callbacks and bump events are absent.
+//! No shipped client caller of CheckVisibility was found. Initial overlaps
+//! resolve over multiple ticks with bounded separation acceleration, rather
+//! than converting arbitrary penetration depth into a single-tick impulse.
+//! Miniballs, force fields, collision callbacks and bump events are absent.
 
 use super::*;
 
@@ -30,6 +32,11 @@ const MASS_RATIO_LIMIT: f64 = 25.0;
 const RELATIVE_SPEED_SQUARED: f64 = 0.0001;
 /// Ballpark::Potential maximum overlap recursion depth.
 const MAX_RECURSION: usize = 2;
+/// Server numerical safety design: overlap correction is limited to 100 m/s²
+/// before RESPONSE_SCALE (85 m/s² applied). Over the one-second destiny tick
+/// this adds at most 85 m/s before drag, independent of penetration depth.
+/// This is not a contact-impact limit: swept collisions retain native response.
+const MAX_OVERLAP_ACCELERATION: f64 = 100.0;
 
 #[derive(Clone, Copy)]
 pub(super) struct Snapshot {
@@ -133,6 +140,21 @@ pub(super) fn collide_two_spheres(p0: infinity_core::vector::V3, p1: infinity_co
 
 struct Fold { collision: f64, acceleration: infinity_core::vector::V3 }
 
+fn bounded_overlap(acceleration: infinity_core::vector::V3) -> infinity_core::vector::V3 {
+    // Saturate overflow, then normalize at unit scale so neither a squared
+    // length nor the sum of very large finite components can overflow.
+    let acceleration = acceleration.map(|a| a.clamp(-f64::MAX, f64::MAX));
+    let largest = acceleration.into_iter().map(f64::abs).fold(0.0, f64::max);
+    if largest > MAX_OVERLAP_ACCELERATION {
+        scale(norm(scale(acceleration, 1.0 / largest)), MAX_OVERLAP_ACCELERATION)
+    } else {
+        let magnitude = len(acceleration);
+        if magnitude > MAX_OVERLAP_ACCELERATION {
+            scale(acceleration, MAX_OVERLAP_ACCELERATION / magnitude)
+        } else { acceleration }
+    }
+}
+
 fn potential(mut me: Snapshot, mut other: Snapshot, depth: usize, state: &mut Fold) {
     let radius = me.radius + other.radius;
     let Some(s) = collide_two_spheres(me.pos, me.endpoint, other.pos, other.endpoint, radius) else { return };
@@ -171,12 +193,20 @@ fn potential(mut me: Snapshot, mut other: Snapshot, depth: usize, state: &mut Fo
             me.endpoint = integrate(me.pos, me.vel, me.acceleration, m1, DESTINY_FRICTION, me.time_factor, 1.0).0;
             other.endpoint = integrate(other.pos, other.vel, other.acceleration, m2, DESTINY_FRICTION, other.time_factor, 1.0).0;
             potential(me, other, depth + 1, state);
-            if m2 / m1 > MASS_RATIO_LIMIT { state.acceleration = scale(norm(state.acceleration), distance); }
+            if m2 / m1 > MASS_RATIO_LIMIT { state.acceleration = scale(norm(state.acceleration), distance.min(MAX_OVERLAP_ACCELERATION * RESPONSE_SCALE)); }
             let relative = sub(me.vel, other.vel);
-            if dot(relative, relative) > RELATIVE_SPEED_SQUARED { return; }
+            if dot(relative, relative) > RELATIVE_SPEED_SQUARED {
+                // Recursive swept contacts are still consequences of this
+                // initial overlap, so their escape impulse has the same cap.
+                state.acceleration = scale(bounded_overlap(scale(state.acceleration, 1.0 / RESPONSE_SCALE)), RESPONSE_SCALE);
+                return;
+            }
         }
         let tmp = 1.0 / (m1 + DESTINY_FRICTION);
-        sub(sub(scale(normal, -d1 / (tmp * m1)), me.vel), scale(normal, dot(me.acceleration, normal)))
+        // Saturate the scalar before multiplication: 0 * infinity would
+        // otherwise contaminate the normal's zero components with NaN.
+        let separation = (d1 / (tmp * m1)).min(f64::MAX);
+        bounded_overlap(sub(sub(scale(normal, -separation), me.vel), scale(normal, dot(me.acceleration, normal))))
     };
     if (me.mode != MODE_MISSILE || other.id != me.follow) && s >= state.collision {
         let candidate = scale(a1, RESPONSE_SCALE);

@@ -16,6 +16,10 @@ mod vote_elections;
 mod item_locks;
 mod governance_kicks;
 mod governance_exit;
+mod medals;
+mod recruitment;
+mod aggression;
+mod headquarters;
 #[test]
 fn player_corporation_id_range_is_inclusive() {
     for id in [98_000_000, 98_500_000, 98_999_999] {

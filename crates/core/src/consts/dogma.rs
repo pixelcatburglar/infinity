@@ -1,7 +1,11 @@
 //! Shared SDE and client dogma/skills IDs; no lookup, state or runtime mechanics.
 pub mod operations;
+pub mod subsystems;
 pub mod jump_drive;
 pub mod remote_repair;
+pub mod auxiliary;
+pub mod dynamic_items; pub mod mining;
+pub mod interdiction;
 /// Client dogma/const.py `attributeRefitTicketType`.
 pub const ATTR_REFIT_TICKET_TYPE: i32 = 5665;
 /// Client dogma/const.py `attributeRefitTicketQuantity`.
@@ -78,7 +82,6 @@ pub const ATTR_SPECIAL_SUBSYSTEM_HOLD_CAPACITY: i32 = 2675;
 /// attributePerception and attributeWillpower. Charisma-to-willpower order is
 /// required for remap and bloodline value mapping.
 pub const CHAR_ATTRIBUTES: [i64; 5] = [164, 165, 166, 167, 168];
-
 /// Client dogma/const.py attributeImplantness.
 pub const ATTR_IMPLANTNESS: i32 = 331;
 /// Client dogma/const.py attributeBoosterness.
@@ -172,7 +175,6 @@ pub const EFFECT_LO_POWER: i32 = 11;
 pub const EFFECT_HI_POWER: i32 = 12;
 /// Client dogma/const.py `effectMedPower`.
 pub const EFFECT_MED_POWER: i32 = 13;
-
 /// SDE dgmAttributeTypes: damageMultiplier.
 pub const ATTR_DAMAGE_MULTIPLIER: i32 = 64;
 /// SDE dgmAttributeTypes: rateOfFire.
@@ -215,7 +217,6 @@ pub const ATTR_WARP_SCRAMBLE_STATUS: i32 = 104;
 pub const ATTR_GATE_SCRAMBLE_STATUS: i32 = 1973;
 /// SDE dgmAttributeTypes: warpScrambleRange (interdiction probe field radius).
 pub const ATTR_WARP_SCRAMBLE_RANGE: i32 = 103;
-
 /// SDE dgmAttributeTypes: stasisWebifierResistance (default 1.0).
 pub const ATTR_STASIS_WEBIFIER_RESISTANCE: i32 = 2115;
 
@@ -539,6 +540,8 @@ pub const ATTR_RECHARGE_RATE: i32 = 55;
 pub const ATTR_CAPACITOR_NEED: i32 = 6;
 /// SDE dgmAttributeTypes: shield_recharge_rate.
 pub const ATTR_SHIELD_RECHARGE_RATE: i32 = 479;
+/// Client dogma/const.py `attributeShieldUniformity`.
+pub const ATTR_SHIELD_UNIFORMITY: i32 = 484;
 /// SDE dgmAttributeTypes: reload_time.
 pub const ATTR_RELOAD_TIME: i32 = 1795;
 /// SDE dgmAttributeTypes: next_activation_time.
@@ -763,7 +766,6 @@ pub const EFFECT_EMERGENCY_HULL_ENERGIZER: i32 = 6484;
 pub const EFFECT_TARGET_SPECTRUM_BREAKER_BONUS: i32 = 8109;
 /// SDE dgmEffects: interdictionNullifierBonus.
 pub const EFFECT_INTERDICTION_NULLIFIER_BONUS: i32 = 8117;
-
 // Superweapon dogma attributes (client `dogma/const.py` attribute* rows).
 /// SDE dgmAttributeTypes: disallowInEmpireSpace.
 pub const ATTR_DISALLOW_IN_EMPIRE_SPACE: i32 = 1074;
@@ -795,6 +797,4 @@ pub const ATTR_DOOMSDAY_NO_JUMP_OR_CLOAK_DURATION: i32 = 2427;
 pub const ATTR_DOOMSDAY_IMMOBILITY_DURATION: i32 = 2428;
 /// SDE dgmAttributeTypes: doomsdayEnergyNeutResistanceID.
 pub const ATTR_DOOMSDAY_ENERGY_NEUT_RESISTANCE_ID: i32 = 2609;
-pub mod recloner;
-pub mod disruptive_lance;
-pub mod hostile_area;
+pub mod recloner; pub mod disruptive_lance; pub mod hostile_area;

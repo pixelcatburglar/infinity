@@ -2,6 +2,10 @@
 //! Client counterparts are named in `dogma/const.py` and `dogma/pythonEffects`.
 //! Out-of-scope effects are rejected even if they contain modifier rows;
 //! classifying a later-wave kind does not implement its lifecycle behavior.
+//! Sensor arrays, the zero-point mass entangler and power-system polarization
+//! use the modifier fallback: their SDE modifiers own warp restrictions, and
+//! effective attribute 906 owns cloak/hull-exit commitment. They do not borrow
+//! stationary ship-mode stopping or acquire a cooldown absent attribute 669.
 use infinity_core::{consts::{*, dogma::*}};
 use infinity_core::consts::dogma::disruptive_lance::EFFECT_DEBUFF_LANCE;
 use infinity_sde::Sde;

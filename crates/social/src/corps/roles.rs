@@ -432,9 +432,10 @@ where C: TransactionContext<O>, O: Default + runtime::GovernanceEffects, D: FnOn
 pub async fn potential_ceos(db: &(impl Executor + ?Sized), sde: &infinity_sde::Sde, corp: i64, ceo: i64) -> Result<Vec<i64>, CallError> {
     let candidates = role_dao::potential_ceos(db, corp, ceo).await.map_err(db_err)?;
     if candidates.is_empty() { return Ok(Vec::new()); }
+    let ids: Vec<_> = candidates.iter().map(|candidate| candidate.character_id).collect();
     let now = filetime_now();
-    let trained = infinity_storage::dao::skills::training::current_many(db, &candidates).await.map_err(db_err)?;
-    let installations = infinity_storage::dao::skills::expert_systems::active_many(db, &candidates, now).await.map_err(db_err)?;
+    let trained = infinity_storage::dao::skills::training::current_many(db, &ids).await.map_err(db_err)?;
+    let installations = infinity_storage::dao::skills::expert_systems::active_many(db, &ids, now).await.map_err(db_err)?;
     let mut trained_by_character = std::collections::HashMap::<i64, Vec<_>>::new();
     for (character_id, skill) in trained {
         trained_by_character.entry(character_id).or_default().push(skill);
@@ -444,14 +445,18 @@ pub async fn potential_ceos(db: &(impl Executor + ?Sized), sde: &infinity_sde::S
         installations_by_character.entry(installation.character_id).or_default().push(installation);
     }
     let minimum = infinity_config::game().corporations.min_management_skill_level;
-    Ok(candidates.into_iter().filter(|&character_id| {
-        let snapshot = infinity_service::skills::project(
+    Ok(candidates.into_iter().filter_map(|candidate| {
+        let character_id = candidate.character_id;
+        let snapshot = infinity_service::skills::project_for_grade(
             trained_by_character.get(&character_id).map_or(&[], Vec::as_slice),
             installations_by_character.get(&character_id).map_or(&[], Vec::as_slice),
             sde,
+            infinity_service::skills::CloneState { race_id: candidate.race_id,
+                clone_grade: candidate.clone_grade.unwrap_or(infinity_service::subscriptions::OMEGA),
+                grace_until: candidate.grace_until },
             now,
         );
-        i64::from(snapshot.level(SKILL_CORPORATION_MANAGEMENT)) >= minimum
+        (i64::from(snapshot.level(SKILL_CORPORATION_MANAGEMENT)) >= minimum).then_some(character_id)
     }).collect())
 }
 

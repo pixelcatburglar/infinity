@@ -1,13 +1,11 @@
-//! Game-data constants shared by server modules, grouped by source.
-//!
-//! IDs follow the SDE and the client's inventorycommon, dogma and corporation
-//! constants, including the client owner ID ranges. FILETIME durations use
-//! Windows 100 ns ticks; AU is in metres.
-//! Runtime configuration, formulas and module-owned wire protocol constants do
-//! not belong here. Shared gateway protocol units are included. This module
-//! provides no data lookup or runtime state.
-pub mod dogma;
-pub mod fighters;
+//! Shared SDE and client inventory, container, dogma, corporation and owner-range constants.
+//! FILETIME uses Windows 100 ns ticks; AU uses metres. Shared gateway units are included.
+//! Runtime settings, formulas, module-owned wire constants, data lookup and runtime state do not belong here.
+pub mod containers; pub mod dogma; pub mod fighters;
+pub mod sovereignty; pub mod mercenary_dens; pub mod wallets;
+pub mod search; pub mod deployables;
+/// Client `mutator_clear_dialog.py`: MUTATOR_CLEAR_TYPE_ID, one clearing material.
+pub const MUTATOR_CLEAR_TYPE_ID: i32 = 76356;
 /// RFC 4122: UUIDs contain 16 bytes.
 pub const UUID_LEN: usize = 16;
 /// Client inventorycommon/const.py `groupSolarSystem`, used in location monikers.
@@ -323,8 +321,6 @@ pub const GROUP_SUN: i32 = 6;
 pub const GROUP_CONTROL_TOWER: i32 = 365;
 /// `inventorycommon/const.py`: groupStargate.
 pub const GROUP_STARGATE: i32 = 10;
-
-
 /// `dogma/const.py` dgmGroupableGroupIDs: weapon groups permitted in banks.
 pub const GROUPABLE_GROUP_IDS: [i64; 19] = [53, 55, 56, 74, 506, 507, 508, 509, 510, 511, 512, 524, 771, 1245, 1327, 1328, 1562, 1673, 1674];
 
@@ -482,6 +478,8 @@ pub const GROUP_FREIGHT_CONTAINER: i32 = 649;
 /// SDE invGroups: Spew Container (inventorycommon/const.py:groupSpewContainer,
 /// crimewatch/const.py:containerGroupsWithLootRights).
 pub const GROUP_SPEW_CONTAINER: i32 = 1207;
+/// inventorycommon.const.groupSpawnContainer: exploration hackable container.
+pub const GROUP_SPAWN_CONTAINER: i32 = 306;
 /// Cargo-container groups recognized by inventory and repair.
 pub const CARGO_CONTAINER_GROUPS: [i32; 4] = [GROUP_CARGO_CONTAINER, GROUP_SECURE_CARGO_CONTAINER, GROUP_AUDIT_LOG_SECURE_CONTAINER, GROUP_FREIGHT_CONTAINER];
 /// crimewatch/const.py:containerGroupsWithLootRights: the exact groups whose
@@ -578,6 +576,8 @@ pub const FLAG_SUBSYSTEM_LAST: i32 = 132;
 /// Client inventorycommon/const.py `flagSubSystemSlot3`; the repairable-ship
 /// service-life flag ranges cover subsystem slots 0-3, not the full fitted range.
 pub const FLAG_SUBSYSTEM_SLOT3: i32 = 128;
+/// Client inventorycommon/const.py `numVisibleSubsystems`.
+pub const VISIBLE_SUBSYSTEMS: i32 = 4;
 /// Client inventorycommon/const.py `flagFixedSlot` (also `flagSlotLast`); the
 /// repairable-ship flag ranges treat slots 11-35 as fitting slots.
 pub const FLAG_FIXED_SLOT: i32 = 35;
@@ -595,12 +595,18 @@ pub const FLAG_CORP_SAG1: i32 = 115;
 pub const CORP_HANGAR_DIVISIONS: i32 = 7;
 /// Client inventorycommon.const.flagCorpDeliveries.
 pub const FLAG_CORP_DELIVERIES: i32 = 62;
+/// Client inventorycommon.const.flagCorpGoalDeliveries: office project deposits.
+pub const FLAG_CORP_GOAL_DELIVERIES: i32 = 184;
 /// Client `inventorycommon/const.py` flagAssetSafety.
 pub const FLAG_ASSET_SAFETY: i32 = 36;
 /// Client `inventorycommon/const.py` flagCapsuleerDeliveries.
 pub const FLAG_CAPSULEER_DELIVERIES: i32 = 187;
+/// Client inventorycommon.const.containerCapsuleerDeliveries: station project deliveries.
+pub const CONTAINER_CAPSULEER_DELIVERIES: i64 = 10015;
 /// Client inventorycommon.const.locationJunkyard: deleted items.
 pub const LOCATION_JUNKYARD: i64 = 10;
+/// Client carbon/common/lib/const.py ixTypeID: inventory row type column.
+pub const IX_TYPE_ID: i64 = 1;
 /// Client carbon const.ixOwnerID: inventory row owner column.
 pub const IX_OWNER_ID: i64 = 2;
 /// Client carbon const.ixLocationID: inventory row location column.
@@ -613,7 +619,6 @@ pub const IX_QUANTITY: i64 = 5;
 pub const IX_STACK_SIZE: i64 = 9;
 /// Client inventorycommon.const.ixSingleton: inventory singleton change key.
 pub const IX_SINGLETON: i64 = 10;
-
 /// PostgreSQL bigint, inventory DBRow I8 and client carbon/common/lib/const.py
 /// `maxBigint` share this signed 64-bit limit for an ordinary physical stack.
 pub const MAX_STACK_QUANTITY: i64 = i64::MAX;
@@ -660,6 +665,8 @@ pub const BLUEPRINT_INFINITE_RUNS: i32 = -1;
 // Client corporation and service roles.
 /// Client appConst.corpRoleDirector.
 pub const ROLE_DIRECTOR: i64 = 1;
+/// Client corporation/common/roles.py: corporation project management role.
+pub const ROLE_PROJECT_MANAGER: i64 = 1_i64 << 60;
 /// Client appConst.corpRoleContractManager.
 pub const ROLE_CONTRACT_MANAGER: i64 = 72_057_594_037_927_936;
 /// Client appConst.corpRoleAccountant.
@@ -668,6 +675,8 @@ pub const ROLE_ACCOUNTANT: i64 = 256;
 pub const ROLE_HANGAR_CAN_TAKE_1: i64 = 8192;
 /// Client industry/const.py: ROLE_FACTORY_MANAGER.
 pub const ROLE_FACTORY_MANAGER: i64 = 1024;
+/// Client appConst.corpRoleStationManager.
+pub const ROLE_STATION_MANAGER: i64 = 2048;
 /// Client industry/const.py: ROLE_FACTORY_MANUFACTURING.
 pub const ROLE_FACTORY_MANUFACTURING: i64 = 1_125_899_906_842_624;
 /// Client industry/const.py: ROLE_FACTORY_SCIENCE.
@@ -751,9 +760,10 @@ pub const UE_LOC: i64 = 101;
 pub const OWNER_SCC: i64 = 1_000_132;
 /// `inventorycommon/const.py:3368`: ownerDED.
 pub const OWNER_DED: i64 = 1_000_137;
+/// Client appConst.typeCredits.
+pub const TYPE_CREDITS: i64 = 29;
 /// Client appConst.rentalPeriodOffice, in days.
 pub const RENTAL_DAYS: i64 = 30;
-
 // Client appConst.billType* values; only billTypeRental is produced by the
 // server's billing scan while the rest are settled as existing debts.
 /// Client appConst.billTypeMarketFine.
@@ -777,7 +787,6 @@ pub const SETTLED_BILL_TYPES: [i32; 7] = [
     BILL_TYPE_WAR, BILL_TYPE_ALLIANCE_MAINTENANCE, BILL_TYPE_SOVEREIGNTY_MARKER,
     BILL_TYPE_INFRASTRUCTURE_HUB,
 ];
-
 // Server bill statuses in game.bills.status. Values 0-2 mirror the client's
 // appConst.bill* (billUnpaid, billPaid, billCancelled); 3 is the client's
 // billHidden and is never produced, 4 is the server-only terminal expiry.

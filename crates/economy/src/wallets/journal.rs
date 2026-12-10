@@ -16,6 +16,38 @@ pub async fn credit(ex:&(impl Executor + ?Sized), outbox:&mut (impl Notification
     let account = accounts::ensure(ex,owner.id,owner.wallet_key).await.map_err(db_err)?;
     journal::append(ex,account.id,amount,entry).await.map_err(db_err)
 }
+/// Move an exact amount and append both journal snapshots in the caller's
+/// transaction. Callers authorize owners and hold the economy lock; writes to
+/// the same wallet table follow primary-key order. Any failure must roll back
+/// the caller's whole transaction, including a credit performed before a debit.
+pub async fn transfer(ex: &(impl Executor + ?Sized), outbox: &mut (impl Notifications + WalletEvents + ?Sized), from: FinancialOwner, to: FinancialOwner, amount: IskAmount, entry: &Entry<'_>) -> Result<(), CallError> {
+    if is_player_corp(from.id) == is_player_corp(to.id) && (to.id, to.wallet_key) < (from.id, from.wallet_key) {
+        credit(ex, outbox, to, amount, entry).await?;
+        debit(ex, outbox, from, amount, entry).await
+    } else {
+        debit(ex, outbox, from, amount, entry).await?;
+        credit(ex, outbox, to, amount, entry).await
+    }
+}
+
+
+/// Rewards with a positive gross amount retain their parent row even when
+/// corporation tax consumes the whole reward. accountsvc derives its tax row
+/// from that parent's description; callers must skip genuinely absent rewards.
+pub async fn credit_reward(ex: &(impl Executor + ?Sized), outbox: &mut (impl Notifications + WalletEvents + ?Sized), owner: FinancialOwner, net: IskAmount, entry: &Entry<'_>) -> Result<(), CallError> {
+    if !net.is_zero() { return credit(ex, outbox, owner, net, entry).await; }
+    let account = accounts::ensure(ex, owner.id, owner.wallet_key).await.map_err(db_err)?;
+    journal::append(ex, account.id, net, entry).await.map_err(db_err)?;
+    announce_balance(ex, outbox, owner).await
+}
+async fn announce_balance(ex: &(impl Executor + ?Sized), outbox: &mut (impl Notifications + ?Sized), owner: FinancialOwner) -> Result<(), CallError> {
+    let balance = if is_player_corp(owner.id) {
+        super::corp_balance(ex, owner.id, owner.wallet_key).await?
+    } else {
+        super::balance(ex, owner.id).await?
+    };
+    super::announce(ex, outbox, owner, balance).await
+}
 pub async fn debit(ex:&(impl Executor + ?Sized), outbox:&mut (impl Notifications + WalletEvents + ?Sized), owner:FinancialOwner, amount:IskAmount, entry:&Entry<'_>)->Result<(),CallError> {
     if amount.is_negative() { return Err(AmountError.into()); }
     if amount.is_zero() { return Ok(()); }
@@ -40,12 +72,7 @@ pub async fn credit_sale(ex:&(impl Executor + ?Sized), outbox:&mut (impl Notific
     journal::append_sale(ex,account_id,gross,tax,entry).await.map_err(db_err)?;
     // accountsvc.py OnAccountChange invalidates the personal and corporation journal caches.
     if net.is_zero() {
-        let balance = if is_player_corp(owner.id) {
-            super::corp_balance(ex, owner.id, owner.wallet_key).await?
-        } else {
-            super::balance(ex, owner.id).await?
-        };
-        super::announce(ex, outbox, owner, balance).await?;
+        announce_balance(ex, outbox, owner).await?;
     }
     Ok(())
 }

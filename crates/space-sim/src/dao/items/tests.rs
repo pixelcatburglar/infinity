@@ -80,10 +80,10 @@ async fn charge_quantities_round_trip_above_i32() {
     let tx = client.transaction().await.unwrap();
     let ship: i64 = tx.query_one("SELECT nextval('game.items_item_id_seq') AS id", &[]).await.unwrap().get("id");
     let quantity = i64::from(i32::MAX) + 2;
-    infinity_storage::dao::items::combat::apply_loads(&tx, ship, &[(0, 1, 1, quantity, 0), (0, 2, 1, 0, 0)]).await.unwrap();
+    assert!(infinity_storage::dao::items::combat::apply_loads(&tx, ship, &[(0, 1, 1, quantity, 0, None), (0, 2, 1, 0, 0, None)]).await.unwrap());
     assert_eq!(infinity_storage::dao::items::charges::loaded(&tx, ship, 1).await.unwrap().unwrap().quantity, quantity);
     assert_eq!(infinity_storage::dao::items::charges::all(&tx, ship).await.unwrap().len(), 2);
-    let write = |type_id: i32, quantity: i64| infinity_storage::dao::items::charges::LoadedWrite { ship, module: 0, flag: 1, type_id, incarnation: 0, quantity };
+    let write = |type_id: i32, quantity: i64| infinity_storage::dao::items::charges::LoadedWrite { ship, module: 0, flag: 1, type_id, incarnation: 0, quantity, binding_owner: None };
     let matched = infinity_storage::dao::items::charges::save_absolute(&tx, &[write(1, quantity - 1)]).await.unwrap();
     assert_eq!(matched, vec![infinity_storage::dao::items::charges::LoadedSlotKey { ship, module: 0, flag: 1 }]);
     assert_eq!(infinity_storage::dao::items::charges::loaded(&tx, ship, 1).await.unwrap().unwrap().quantity, quantity - 1);
@@ -91,7 +91,7 @@ async fn charge_quantities_round_trip_above_i32() {
     assert_eq!(infinity_storage::dao::items::charges::loaded(&tx, ship, 1).await.unwrap().unwrap().quantity, quantity - 1);
     assert_eq!(infinity_storage::dao::items::charges::save_absolute(&tx, &[write(1, 0)]).await.unwrap().len(), 1);
     assert!(infinity_storage::dao::items::charges::loaded(&tx, ship, 1).await.unwrap().is_none());
-    let reserved = std::collections::BTreeMap::from([(2, (1, 0, 0))]);
+    let reserved = std::collections::BTreeMap::from([(2, (1, 0, 0, None))]);
     assert!(infinity_storage::dao::items::combat::delete_reserved(&tx, ship, &reserved).await.unwrap());
     assert!(infinity_storage::dao::items::charges::all(&tx, ship).await.unwrap().is_empty());
     tx.rollback().await.unwrap();

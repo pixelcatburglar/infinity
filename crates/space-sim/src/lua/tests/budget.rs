@@ -33,7 +33,7 @@ async fn rpc_and_command_budget_abort_and_later_calls_succeed() {
     let login = crate::handshake::Login { user_id: 1, user_name: "test".into(), role: GM_ROLES, client_id: 1, session_id: 1, language_id: "EN".into() };
     let mut client = Client::new(conn, Arc::new(config), db, sde, chat, world, login);
     let kwargs = marshal::Value::Dict(vec![]);
-    let call = |method| infinity_service::call::Call { service: "budget", method, args: &[], kwargs: &kwargs, bound: false, bind_params: None };
+    let call = |method| infinity_service::call::Call { request: None, service: "budget", method, args: &[], kwargs: &kwargs, bound: false, bind_params: None };
     assert!(matches!(dispatch(&mut client, &call("loop")).await, Some(Err(_))));
     assert!(matches!(dispatch(&mut client, &call("ok")).await, Some(Ok(marshal::Value::Int(42)))));
     assert!(matches!(command(&mut client, "budgetloop", &[]).await, Some(Err(_))));

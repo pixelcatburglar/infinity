@@ -8,6 +8,7 @@
 //! system starts; there is no second initialization path or live refresh.
 //! Persistent debris, including legacy containers without lifecycle rows, shares
 //! the position snapshot registration so in-place movement survives restoration.
+//! Space agents restore committed scene identities and positions, never inventory.
 use infinity_core::time::{now_ms};
 use super::*;
 use marshal::{DbRowDescriptor, DbType};
@@ -60,7 +61,15 @@ impl World {
             })?;
         let mut persistent_ships = self.restore_persistent_ships(system_id).await?;
         let restored_fighter_rows = infinity_storage::dao::items::fighters::positioned(&self.db, system_id).await?;
+        let space_agents = infinity_storage::dao::space_agents::list_for_system(&self.db, system_id).await?
+            .iter().map(|location| agents::ball(&self.sde, location)).collect::<Result<Vec<_>>>()?;
         let (sovereignty, policies, indices) = sovereignty::cold(self, system_id).await?;
+        let mut skyhooks = crate::services::skyhooks::recovery::cold(self, system_id).await
+            .map_err(|error| anyhow::anyhow!("cold skyhook projection: {error:?}"))?;
+        let mut mercenary_dens = crate::services::mercenary_dens::recovery::cold(self, system_id).await
+            .map_err(|error| anyhow::anyhow!("cold mercenary den projection: {error:?}"))?;
+        let upgrade_snapshot = crate::services::sov_upgrades::recovery::for_system(&self.db, self, system_id).await
+            .map_err(|error| anyhow::anyhow!("cold upgrade source: {error:?}"))?;
         let dungeon_scene = crate::services::exploration::dungeons::cold::prepare(&self.db, &self.sde, system_id).await
             .map_err(|error| anyhow::anyhow!("cold dungeon content: {error:?}"))?;
         let inputs = Arc::new(asteroids::cold_inputs(&self.sde, system_id).map_err(|error| match error {
@@ -95,6 +104,30 @@ impl World {
             infinity_service::call::CallError::User { msg, .. } => anyhow::anyhow!(msg),
         })?;
         let cold = crate::services::crimewatch::law::LawCold::acquire(self).await;
+        let sleeping_waves = {
+            let sleeping = infinity_core::poison::lock_or_exit(self.sleeping_npcs.lock());
+            let mut waves = Vec::new();
+            if let Some(payload) = sleeping.get(&system_id) {
+                for (&group_id, group) in &payload.groups {
+                    let Some(crate::space::system::npc_sleep::NpcSpawnOrigin::Exploration(site_id)) = group.origin else { continue };
+                    let mut members = Vec::new();
+                    for (&id, groups) in &payload.member_groups {
+                        if !groups.contains(&group_id) { continue; }
+                        let ball = payload.survivors.iter().find(|ball| ball.id == id)
+                            .ok_or_else(|| anyhow::anyhow!("sleeping activity group has no body"))?;
+                        if !payload.brains.contains_key(&id) || !payload.actor_combat.contains_key(&id) {
+                            anyhow::bail!("sleeping activity group has no brain or condition");
+                        }
+                        members.push((id, ball.type_id));
+                    }
+                    waves.push(crate::services::exploration::dungeons::cold::SleepingWave { site_id, members });
+                }
+            }
+            waves
+        };
+        let dungeon_npcs = crate::services::exploration::dungeons::cold::prepare_npcs(
+            &self.db, self, self.weak.clone(), system_id, &cold, &sleeping_waves).await
+            .map_err(|error| anyhow::anyhow!("cold dungeon NPC preparation: {error:?}"))?;
         for ship in &mut persistent_ships {
             crate::services::ship::balls::bind_law(ship, self, &cold).await.map_err(|error| match error {
                 infinity_service::call::CallError::Internal(error) => error,
@@ -114,6 +147,12 @@ impl World {
                 infinity_service::call::CallError::Internal(error) => error,
                 infinity_service::call::CallError::User { msg, .. } => anyhow::anyhow!(msg),
             })?;
+        }
+        for skyhook in &mut skyhooks {
+            skyhook.bind_law(self, &cold).await.map_err(|error| anyhow::anyhow!("cold skyhook law: {error:?}"))?;
+        }
+        for den in &mut mercenary_dens {
+            den.bind_law(self, &cold).await.map_err(|error| anyhow::anyhow!("cold mercenary den law: {error:?}"))?;
         }
         // Persistent debris roots (GM containers, salvage leftovers and any
         // other positioned loot root) resolve fully before the systems guard:
@@ -226,7 +265,9 @@ impl World {
                 },
             );
         }
+        for ball in space_agents { system.insert(ball); }
         sovereignty::initialize(&mut system, sovereignty, policies, self.sovereignty_ready.clone(), indices)?;
+        if let Some(snapshot) = upgrade_snapshot { upgrade_effects::recover(&mut system, snapshot); }
         let effects = crate::services::drones::worker::effects(self.db.clone(), self.weak.clone(), system_id);
         for (mut prepared, inputs) in restored.into_iter().zip(drone_laws) {
             let id = prepared.ball.id;
@@ -242,6 +283,12 @@ impl World {
             if !system.contains(ship.ball.id) { ship.install(&mut system, |s, ball| s.add_persistent_ship(ball)); }
         }
         system.install_cold_deployables(deployables)?;
+        for skyhook in skyhooks {
+            skyhook.install(&mut system).map_err(|error| anyhow::anyhow!("cold skyhook installation: {error:?}"))?;
+        }
+        for den in mercenary_dens {
+            den.install(&mut system).map_err(|error| anyhow::anyhow!("cold mercenary den installation: {error:?}"))?;
+        }
         drop(scope);
         for row in restored_fighter_rows {
             let Some(fighter) = crate::services::fighters::prepare::restore_in_system(&self.db, &self.sde, system_id, row, &mut system).await.map_err(|error| anyhow::anyhow!("{error:?}"))? else { continue; };
@@ -264,6 +311,8 @@ impl World {
             Some(_) => anyhow::bail!("space actor stop in progress"),
             None => {}
         }
+        let dungeon_rosters = dungeon_npcs.install(&mut system)
+            .map_err(|error| anyhow::anyhow!("cold dungeon NPC installation: {error:?}"))?;
         {
             let mut sleeping = infinity_core::poison::lock_or_exit(self.sleeping_npcs.lock());
             if let Some(payload) = sleeping.get(&system_id) {
@@ -282,10 +331,24 @@ impl World {
             system.register_persistent_position(root.item_id, root.pos);
             system.insert(ball);
         }
+        crate::services::exploration::dungeons::cold::publish_rosters(dungeon_rosters);
         // Every restored ball lists at once; dynamic inserts queue births.
         system.commit_cold_scene();
         let handle = actor::start(system, system_id, Arc::downgrade(&self.systems), self.db.clone());
         systems.insert(system_id, handle);
+        Ok(())
+    }
+}
+
+impl System {
+    /// Pre-publication NPC body admission uses the canonical NPC skin projection.
+    pub(crate) fn install_cold_npc_ball(&mut self, ball: Ball) -> Result<()> {
+        let id = ball.id;
+        if self.contains(id) { anyhow::bail!("cold NPC identity conflict"); }
+        let skin = ship_cosmetics::PreparedSkin::npc(&ball);
+        self.insert(ball);
+        let token = self.capture_ball(id).ok_or_else(|| anyhow::anyhow!("cold NPC body missing"))?;
+        self.install_skin(token, skin);
         Ok(())
     }
 }

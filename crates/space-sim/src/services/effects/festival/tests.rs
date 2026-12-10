@@ -106,10 +106,10 @@ async fn scene(firework: i64, snowball: i64, cargo: i64, duration_ms: f64) -> Sc
     let duration = sde.dogma.effect(EFFECT_USE_MISSILES).and_then(|row| row.duration_attribute_id).expect("useMissiles duration attribute");
     infinity_storage::dao::items::dogma::set_override(&db, fixture.items[0], duration, duration_ms).await.unwrap();
     infinity_storage::dao::items::dogma::set_override(&db, fixture.items[1], duration, duration_ms).await.unwrap();
-    infinity_storage::dao::items::combat::apply_loads(&db, fixture.ship, &[
-        (fixture.items[0], FLAG_HI_SLOT_FIRST, FIREWORK, firework, 0),
-        (fixture.items[1], FLAG_HI_SLOT_FIRST + 1, NEGATIVE, snowball, 0),
-    ]).await.unwrap();
+    assert!(infinity_storage::dao::items::combat::apply_loads(&db, fixture.ship, &[
+        (fixture.items[0], FLAG_HI_SLOT_FIRST, FIREWORK, firework, 0, None),
+        (fixture.items[1], FLAG_HI_SLOT_FIRST + 1, NEGATIVE, snowball, 0, None),
+    ]).await.unwrap());
     let (mut client, _peer) = crate::services::tests::client(db.clone(), fixture.character).await;
     client.session.apply(vec![("userid", Value::Int(fixture.account)), ("role", Value::Int(0)), ("corpid", Value::Int(1)), ("charid", Value::Int(fixture.character)),
         ("shipid", Value::Int(fixture.ship)), ("solarsystemid", Value::Int(system)), ("solarsystemid2", Value::Int(system))]);
@@ -148,7 +148,7 @@ async fn scene(firework: i64, snowball: i64, cargo: i64, duration_ms: f64) -> Sc
     fixture::admit(&db, &world, system, fixture::ball(target, hull, fixture.character, None, center)).await;
     let sde = world.sde().clone();
     world.with(system, move |s| s.install_condition(target, crate::services::combat::groups_health::Condition {
-        now: [1.0, 1.0, 75.0], stats: crate::services::combat::groups_health::ShipStats { max: [1.0, 1.0, 100.0], resonance: [[1.0; 4]; 3], shield_tau_ms: 0.0 }, shield_at: 0,
+        now: [1.0, 1.0, 75.0], stats: crate::services::combat::groups_health::ShipStats { max: [1.0, 1.0, 100.0], resonance: [[1.0; 4]; 3], shield_tau_ms: 0.0, shield_uniformity: 1.0 }, shield_at: 0,
     }, crate::services::fit::Fit::for_space_type(sde, hull, Vec::new()))).await.expect("target condition");
     dogma_call(&mut client, "AddTarget", &[Value::Int(target)]).await.ok().expect("target request");
     tokio::time::timeout(std::time::Duration::from_secs(30), async {
@@ -290,7 +290,7 @@ async fn launch_drone(scene: &mut Scene) {
     let args = [Value::list([Value::tuple([Value::Int(scene.drone), Value::Int(1)])]), Value::None, Value::Bool(false)];
     let kwargs = Value::None;
     let bind = Value::tuple([Value::Int(scene.system), Value::Int(5)]);
-    let launched = crate::services::ship::dispatch(&mut scene.client, &infinity_service::call::Call { service: "ship", method: "LaunchDrones", args: &args, kwargs: &kwargs, bound: true, bind_params: Some(&bind) }).await.expect("drone dispatch").expect("drone launch");
+    let launched = crate::services::ship::dispatch(&mut scene.client, &infinity_service::call::Call { request: None, service: "ship", method: "LaunchDrones", args: &args, kwargs: &kwargs, bound: true, bind_params: Some(&bind) }).await.expect("drone dispatch").expect("drone launch");
     let Value::Dict(rows) = &launched else { panic!("launch mapping {launched:?}") };
     let [(Value::Int(requested), Value::List(ids))] = rows.as_slice() else { panic!("drone launch refused: {launched:?}") };
     assert!(*requested == scene.drone && ids == &[Value::Int(scene.drone)]);
@@ -497,7 +497,7 @@ async fn festival_held_permit_stop_reload_drone_and_dirty_boundary() {
         assert_eq!(dirty_row, (NEGATIVE, remainder));
         scene.world.flush_positions().await.expect("dirty flush");
         assert!(dirty(&scene, module).await.is_none(), "flush clears the matched row");
-        assert_eq!(crate::services::combat::targeting_charges::loaded(&scene.db, scene.fixture.ship, FLAG_HI_SLOT_FIRST).await.unwrap(), Some((NEGATIVE, remainder)));
+        assert_eq!(crate::services::combat::targeting_charges::loaded(&scene.db, scene.fixture.ship, FLAG_HI_SLOT_FIRST).await.unwrap(), Some((NEGATIVE, remainder, None)));
         activation_retired(&scene, module).await;
         assert_eq!(activate(&mut scene, module, 0).await.expect("new dirty shot"), Value::None);
         let again = paid_flight(&scene, module, NEGATIVE, remainder - 1, Some(fresh.0)).await;

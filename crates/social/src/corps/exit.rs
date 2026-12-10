@@ -1,6 +1,7 @@
 //! Corporation exit admission and durable intent policy for corpRegistry.
 //! Uses current membership, projected roles and stored docking/cooldown facts. The caller
-//! supplies its live online observation; law acknowledgement and publication stay upper.
+//! supplies its live online observation and an earned-right settlement hook invoked
+//! only after exact exit admission; law acknowledgement and publication stay upper.
 use super::*;
 use infinity_service::call::user_error;
 use std::future::Future;
@@ -67,9 +68,12 @@ pub fn refusal(result: Admission) -> CallError {
 pub fn job_id(character: i64) -> String { format!("corporations.pending_kick:{character}") }
 
 /// Execute or maintain an admitted exit intent inside the caller's law-fenced transaction.
-pub async fn execute_in(tx: &(impl Executor + ?Sized), sde: &Sde, outbox: &mut impl runtime::GovernanceEffects, expected: i64, target: i64, issuer: i64, stamp: Option<i64>, now: i64, online: impl Fn() -> bool + Send + Sync, mark_written: impl FnOnce() + Send) -> Result<(Admission, Option<i64>), CallError> {
+pub async fn execute_in<X, E, F, S>(tx: &X, sde: &Sde, outbox: &mut E, expected: i64, target: i64, issuer: i64, stamp: Option<i64>, now: i64, online: impl Fn() -> bool + Send + Sync, mark_written: impl FnOnce() + Send, settle: F) -> Result<(Admission, Option<i64>), S>
+where X: Executor + ?Sized, E: runtime::GovernanceEffects, S: From<CallError> + Send,
+    F: for<'a> FnOnce(&'a X, &'a mut E) -> infinity_storage::transaction::TxFuture<'a, (), S> + Send,
+{
                 if !infinity_storage::dao::corporations::registry::lock_admission(tx, &[], &[expected], &[issuer, target]).await.map_err(db_err)? {
-                    return Err(CallError::Internal(anyhow::anyhow!("corporation association changed during pending kick execution")));
+                    return Err(CallError::Internal(anyhow::anyhow!("corporation association changed during pending kick execution")).into());
                 }
                 infinity_storage::dao::characters::selection::lock_character(tx, target).await.map_err(db_err)?;
                 let pending = infinity_storage::dao::corporations::pending_kicks::get(tx, expected, target).await.map_err(db_err)?;
@@ -83,6 +87,7 @@ pub async fn execute_in(tx: &(impl Executor + ?Sized), sde: &Sde, outbox: &mut i
                 mark_written();
                 match admission {
                     Admission::Ready => {
+                        settle(tx, outbox).await?;
                         destination = Some(super::leave_inner(tx, &sde, outbox, target, issuer, now).await?);
                         if let Some(row) = pending {
                             super::pending_kicks::cancel(tx, &row).await.map_err(db_err)?;

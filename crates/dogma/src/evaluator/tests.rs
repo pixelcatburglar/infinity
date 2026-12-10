@@ -1,5 +1,6 @@
 use super::apply;
 mod resistance_floor;
+mod system_source;
 #[test]
 fn operations_and_stacking() {
     // 3 x 5% damage skill bonus (PostPercent, unpenalized) on 2.0
@@ -101,7 +102,7 @@ fn synthetic_reference_fits_with_active_brain_modifiers() {
     ];
     for (bases, expected) in fixtures {
         for (base, expected) in bases.into_iter().zip(expected) {
-            let meta = super::Attribute { attribute_id: 1, default_value: Some(base), stackable: Some(true) };
+            let meta = super::Attribute { attribute_id: 1, default_value: Some(base), stackable: Some(true), high_is_good: None };
             let ship = fixture_node(super::Location::Space);
             let modifier = fixture_modifier("OwnerRequiredSkillModifier", "charID");
             let mut mods = Vec::new();
@@ -150,8 +151,8 @@ fn authored_bases_do_not_use_or_replace_ordinary_memo() {
         module.overloaded = true;
         fit.insert_node(Key::Module(2), module);
         assert_eq!(fit.value(Key::Ship, ATTR_ARMOR_HP), ordinary);
-        assert_eq!(fit.apply_root(Key::Ship, ATTR_ARMOR_HP, 10.0, &mut std::collections::HashSet::from([(Key::Ship, ATTR_ARMOR_HP)])), first);
-        assert_eq!(fit.apply_root(Key::Ship, ATTR_ARMOR_HP, 20.0, &mut std::collections::HashSet::from([(Key::Ship, ATTR_ARMOR_HP)])), second);
+        assert_eq!(fit.value_with_base(Key::Ship, ATTR_ARMOR_HP, 10.0), first);
+        assert_eq!(fit.value_with_base(Key::Ship, ATTR_ARMOR_HP, 20.0), second);
         assert_eq!(fit.value(Key::Ship, ATTR_ARMOR_HP), ordinary);
     }
 }
@@ -160,7 +161,7 @@ fn authored_bases_do_not_use_or_replace_ordinary_memo() {
 fn drone_node_overrides_are_independent_of_owner_bonus() {
     let mut drone = fixture_node(super::Location::Space);
     drone.overrides = vec![(1, 200.0)];
-    let base = super::Attribute { attribute_id: 1, default_value: Some(100.0), stackable: Some(true) };
+    let base = super::Attribute { attribute_id: 1, default_value: Some(100.0), stackable: Some(true), high_is_good: None };
     let owner_bonus = [(infinity_core::consts::dogma::operations::OP_POST_PERCENT, 20.0, false)];
     assert_eq!(apply(drone.base(None, Some(&base), 1), &owner_bonus), 240.0);
     drone.overrides.clear();
@@ -235,7 +236,7 @@ fn item_and_location_domains_select_correct_nodes() {
         assert!(applies(source, None, &group, Key::Drone(1), &drone, Some(10), false));
         assert!(!applies(source, None, &group, Key::Drone(1), &drone, Some(11), false));
         let required = fixture_modifier("LocationRequiredSkillModifier", domain);
-        assert!(applies(source, None, &required, Key::Drone(1), &drone, None, true));
+        assert!(!applies(source, None, &required, Key::Drone(1), &drone, None, true));
         assert!(!applies(source, None, &required, Key::Drone(1), &drone, None, false));
     }
     let owner = fixture_modifier("OwnerRequiredSkillModifier", "charID");
@@ -244,6 +245,45 @@ fn item_and_location_domains_select_correct_nodes() {
     assert!(applies(source, None, &owner, Key::Drone(1), &drone, None, true));
     assert!(!applies(source, None, &owner, Key::Implant(1), &brain, None, true));
     assert!(!applies(source, None, &owner, Key::Ship, &ship, None, false));
+}
+
+#[test]
+fn ice_booster_location_and_owner_skill_modifiers_do_not_double_apply_to_drones() {
+    use super::{effect_running, modifier_applies, Key, Location, Modifier};
+
+    // Native booster effects 1190 and 6763 respectively modify duration (73)
+    // using ice-harvester (16281) and ice-drone (43702) required-skill selectors.
+    let modifiers = [
+        (1190, Modifier {
+            func: "LocationRequiredSkillModifier".into(), domain: "shipID".into(),
+            op: 6, modified: 73, modifying: 780, skill: Some(16281),
+            group: None, target_category: None,
+        }),
+        (6763, Modifier {
+            func: "OwnerRequiredSkillModifier".into(), domain: "charID".into(),
+            op: 6, modified: 73, modifying: 293, skill: Some(43702),
+            group: None, target_category: None,
+        }),
+    ];
+    let source = Key::Booster(1);
+    let mut booster = fixture_node(Location::Char);
+    booster.overrides = vec![(293, -5.0), (780, -5.0)];
+    for (target, location, skills) in [
+        (Key::Drone(1), Location::Space, &[43702, 16281][..]),
+        (Key::Module(1), Location::Ship, &[16281][..]),
+    ] {
+        let node = fixture_node(location);
+        let mut collected = Vec::new();
+        for (effect, modifier) in &modifiers {
+            let required = modifier.skill.is_some_and(|skill| skills.contains(&skill));
+            if effect_running(source, &booster, *effect, 0, &modifier.domain)
+                && modifier_applies(source, None, modifier, target, &node, None, required) {
+                collected.push((modifier.op, booster.base(None, None, modifier.modifying), false));
+            }
+        }
+        assert_eq!(collected.len(), 1, "{target:?}");
+        assert!((apply(100.0, &collected) - 95.0).abs() < 1e-9, "{target:?}");
+    }
 }
 
 #[test]
@@ -345,7 +385,7 @@ fn projection_script_uses_injected_value_and_target_domain() {
     source.overrides = vec![(2, -30.0)];
     let victim = fixture_node(Location::Space);
     let script = fixture_modifier("ItemModifier", "targetID");
-    let default = super::Attribute { attribute_id: 2, default_value: Some(-10.0), stackable: Some(true) };
+    let default = super::Attribute { attribute_id: 2, default_value: Some(-10.0), stackable: Some(true), high_is_good: None };
     assert!(effect_running(Key::Projected(5), &source, 42, 2, &script.domain));
     assert!(modifier_applies(Key::Projected(5), Some(Key::Ship), &script, Key::Ship, &victim, None, false));
     let injected = projected_value(&fit, Key::Ship, &source, None, Some(&default), script.modifying, script.op, &mut visiting);
@@ -361,7 +401,7 @@ fn projected_module_and_charge_keep_distinct_operands() {
     let mut source = fixture_node(super::Location::Space);
     source.overrides = vec![(2, -60.0)];
     source.charge_values = vec![(2, 20.0)];
-    let meta = super::Attribute { attribute_id: 2, default_value: Some(5.0), stackable: Some(true) };
+    let meta = super::Attribute { attribute_id: 2, default_value: Some(5.0), stackable: Some(true), high_is_good: None };
     let fit = space_type(combat_fixture(), 1);
     let mut visiting = std::collections::HashSet::new();
     let module_value = super::projected_value(&fit, super::Key::Ship, &source, None, Some(&meta), 2, 0, &mut visiting);
@@ -375,7 +415,7 @@ fn projected_module_and_charge_keep_distinct_operands() {
 
 #[test]
 fn unknown_type_uses_attribute_default() {
-    let meta = super::Attribute { attribute_id: 1, default_value: Some(7.5), stackable: None };
+    let meta = super::Attribute { attribute_id: 1, default_value: Some(7.5), stackable: None, high_is_good: None };
     assert_eq!(super::base_attribute(None, Some(&meta), 1), 7.5);
     assert_eq!(super::base_attribute(None, None, 1), 0.0);
     let null_default = super::Attribute { default_value: None, ..meta };
@@ -413,7 +453,7 @@ fn drone_physical_base_corrects_only_missing_or_nonpositive_inputs() {
 fn node_override_precedence_and_modifier() {
     use super::{Node, Location, ATTR_SKILL_LEVEL};
     let mut node = Node { type_id: 1, data_position: None, location: Location::Char, online: true, active: false, overloaded: false, projected_effect: None, projection_resistance_attribute: None, receiver: None, charge_type: None, level: None, overrides: vec![(1, 10.0), (ATTR_SKILL_LEVEL, 99.0)], cargo_unlimited: false, charge_values: vec![] };
-    let meta = super::Attribute { attribute_id: 1, default_value: Some(7.5), stackable: None };
+    let meta = super::Attribute { attribute_id: 1, default_value: Some(7.5), stackable: None, high_is_good: None };
     assert_eq!(node.base(None, Some(&meta), 1), 10.0);
     assert_eq!(node.base(None, None, 2), 0.0);
     assert_eq!(apply(node.base(None, Some(&meta), 1), &[(6, 25.0, false)]), 12.5);
@@ -476,4 +516,23 @@ fn falloff_scales_operands_around_operation_identity() {
     assert_eq!(scaled(0.4, infinity_core::consts::dogma::operations::OP_POST_MUL, 0.5), 0.7);
     assert_eq!(scaled(2.0, infinity_core::consts::dogma::operations::OP_POST_DIV, 0.0), 1.0);
     assert_eq!(scaled(2.0, infinity_core::consts::dogma::operations::OP_PRE_MUL, 1.0), 2.0);
+}
+
+#[test]
+fn micro_jump_projection_own_ship_row_follows_receiver_only() {
+    use super::{effect_running, modifier_applies, Key, Location, EFFECT_MICRO_JUMP_DRIVE};
+    let mut projection = fixture_node(Location::Space);
+    projection.projected_effect = Some(EFFECT_MICRO_JUMP_DRIVE);
+    let own_ship = fixture_modifier("ItemModifier", "shipID");
+    let target = fixture_node(Location::Space);
+    assert!(effect_running(Key::Projected(1), &projection, EFFECT_MICRO_JUMP_DRIVE, 1, "shipID"));
+    assert!(modifier_applies(Key::Projected(1), Some(Key::Drone(2)), &own_ship,
+        Key::Drone(2), &target, None, false));
+    assert!(!modifier_applies(Key::Projected(1), Some(Key::Drone(2)), &own_ship,
+        Key::Ship, &target, None, false));
+    assert!(!modifier_applies(Key::Projected(1), None, &own_ship,
+        Key::Ship, &target, None, false));
+    projection.projected_effect = Some(42);
+    assert!(!effect_running(Key::Projected(1), &projection, 42, 1, "shipID"),
+        "ordinary projections must not leak source-own-ship modifiers");
 }

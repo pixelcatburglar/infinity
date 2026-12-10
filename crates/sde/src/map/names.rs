@@ -1,7 +1,7 @@
 //! Startup location-name rendering for `eveCfg.py` local-row formatters.
 //! Uses native English/Chinese map labels and naming inputs, never runtime SQL.
 //! Only those labels' literal tokens are supported; incomplete names are omitted.
-//! World and agent aliases share storage, but lookup keeps their precedence domains separate.
+//! World and NPC owner aliases share storage, but lookup keeps their precedence domains separate.
 use super::Map;
 use crate::rows::map::{LocationLabel, LocationName, LocationNaming};
 use infinity_core::consts::{GROUP_ASTEROID_BELT, GROUP_MOON, GROUP_PLANET, GROUP_STARGATE, GROUP_SUN};
@@ -43,10 +43,16 @@ fn raw_name<'a>(map: &'a Map, names: &'a HashMap<(i64, usize), String>, id: Opti
 
 impl Map {
     /// Complete startup naming in one pass after the map rows have loaded.
-    /// The names of systems are canonical SDE identifiers in both UI languages.
+    /// Explicit EN/ZH aliases also cover map divisions and NPC owner identities.
     pub fn with_location_names(mut self, rows: Vec<LocationNaming>, labels: Vec<LocationLabel>, agents: Vec<LocationName>) -> Self {
         let labels: HashMap<_, _> = labels.into_iter().map(|row| (row.label, row.text)).collect();
         let mut names: HashMap<(i64, usize), String> = HashMap::new();
+        // Map aliases are available to the same formatter before station rendering.
+        for row in agents {
+            for (language, name) in row.text.into_iter().enumerate() {
+                if let Some(name) = name { names.insert((row.item_id, language), name); }
+            }
+        }
         for row in rows.iter().filter(|row| !row.station) {
             if self.celestial(row.item_id).is_none() { continue; }
             for language in 0..2 {
@@ -82,12 +88,7 @@ impl Map {
                 if let Some(name) = name { names.insert((row.item_id, language), name); }
             }
         }
-        for row in agents {
-            for (language, name) in row.text.into_iter().enumerate() {
-                if let Some(name) = name { names.insert((row.item_id, language), name); }
-            }
-        }
-        self.location_names.extend(names.into_iter().map(|((id, _), name)| (super::normalize_system_name(&name), id)));
+        self.location_names.extend(names.into_iter().map(|((id, _), name)| (super::normalize_system_name(&name), id, crate::localization::normalize_search_name(&name))));
         self.location_names.sort_unstable();
         self.location_names.dedup();
         self

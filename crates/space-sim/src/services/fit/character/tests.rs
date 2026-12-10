@@ -10,6 +10,7 @@ fn fit() -> Fit {
 fn inputs(at: i64) -> CharacterInputs {
     CharacterInputs {
         at,
+        clone_state: Default::default(),
         attributes: Some(vec![(1, 10.0)]),
         trained: vec![Skill { type_id: 7, level: 5, skill_points: 8000 }],
         installations: vec![],
@@ -135,4 +136,26 @@ async fn expired_expert_grant_falls_back_to_trained_level_in_place() {
     let stored: i64 = db.query_one("SELECT count(*) AS count FROM game.character_expert_systems WHERE character_id=$1 AND type_id=$2", &[&f.character, &definition.type_id]).await.unwrap().get("count");
     assert_eq!(stored, 1);
     fixture::cleanup(&db, f).await.unwrap();
+}
+
+#[test]
+fn omega_grace_deadline_caps_in_place_and_late_publish_cannot_restore_it() {
+    let mut fit = fit();
+    let mut omega = inputs(10);
+    omega.brain.clear();
+    omega.clone_state.grace_until = Some(20);
+    fit.apply_character_inputs(&omega);
+    assert_eq!(fit.dogma.value(Key::Skill(7), ATTR_SKILL_LEVEL), 5.0);
+    assert_eq!(fit.next_character_expiry(), Some(20));
+    assert!(!fit.expire_character_inputs(19));
+    assert!(fit.expire_character_inputs(20));
+    assert_eq!(fit.dogma.value(Key::Skill(7), ATTR_SKILL_LEVEL), 0.0);
+    assert_eq!(fit.character_inputs().trained[0].level, 5);
+    fit.apply_character_inputs(&omega);
+    assert_eq!(fit.dogma.value(Key::Skill(7), ATTR_SKILL_LEVEL), 0.0);
+    assert_eq!(fit.next_character_expiry(), None);
+    omega.at = 21;
+    omega.clone_state.grace_until = None;
+    fit.apply_character_inputs(&omega);
+    assert_eq!(fit.dogma.value(Key::Skill(7), ATTR_SKILL_LEVEL), 5.0);
 }

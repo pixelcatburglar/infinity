@@ -34,7 +34,7 @@ async fn abandon_restores_detached_and_scoop_conserves_the_squadron() {
         while notices.try_recv().is_ok() {}
 
         let scoop_args = [Value::Int(squadron), Value::Int(i64::from(infinity_core::consts::FLAG_FIGHTER_BAY))];
-        let controlled_scoop = infinity_service::call::Call { service: "fighterMgr", method: "CmdScoopAbandonedFighterFromSpace", args: &scoop_args, kwargs: &empty, bound: false, bind_params: None };
+        let controlled_scoop = infinity_service::call::Call { request: None, service: "fighterMgr", method: "CmdScoopAbandonedFighterFromSpace", args: &scoop_args, kwargs: &empty, bound: false, bind_params: None };
         assert!(crate::lua::dispatch(&mut client, &controlled_scoop).await.unwrap().is_err(), "a still-controlled squadron must refuse scoop");
 
         let header = infinity_storage::dao::fighters::read(&carrier.db, squadron).await.unwrap().unwrap();
@@ -44,7 +44,7 @@ async fn abandon_restores_detached_and_scoop_conserves_the_squadron() {
         let quantity = infinity_service::items::load_items(&carrier.db, &carrier.sde, infinity_storage::dao::items::loading::ItemQuery::Id(squadron)).await.unwrap().pop().unwrap().quantity;
 
         let abandon_args = [Value::Int(squadron)];
-        let abandon = infinity_service::call::Call { service: "fighterMgr", method: "CmdAbandonFighter", args: &abandon_args, kwargs: &empty, bound: false, bind_params: None };
+        let abandon = infinity_service::call::Call { request: None, service: "fighterMgr", method: "CmdAbandonFighter", args: &abandon_args, kwargs: &empty, bound: false, bind_params: None };
         assert_eq!(crate::lua::dispatch(&mut client, &abandon).await.unwrap().unwrap(), Value::None);
 
         let record = infinity_storage::dao::fighters::read(&carrier.db, squadron).await.unwrap().unwrap();
@@ -61,7 +61,7 @@ async fn abandon_restores_detached_and_scoop_conserves_the_squadron() {
 
         let refused = super::super::recall(&identity, &carrier.db, &world, &carrier.sde, &[(flag, squadron)]).await.unwrap();
         assert_eq!(refused[0].outcome, super::super::RecallOutcome::Refused);
-        let again = infinity_service::call::Call { service: "fighterMgr", method: "CmdAbandonFighter", args: &abandon_args, kwargs: &empty, bound: false, bind_params: None };
+        let again = infinity_service::call::Call { request: None, service: "fighterMgr", method: "CmdAbandonFighter", args: &abandon_args, kwargs: &empty, bound: false, bind_params: None };
         assert!(crate::lua::dispatch(&mut client, &again).await.unwrap().is_err(), "a second abandon cannot reclaim the actor");
         cold.system(carrier.system).await.unwrap();
         let restored = cold.with(carrier.system, move |system| Some((
@@ -81,7 +81,7 @@ async fn abandon_restores_detached_and_scoop_conserves_the_squadron() {
             ("solarsystemid", Value::Int(identity.system_id.unwrap())), ("solarsystemid2", Value::Int(identity.system_id.unwrap())), ("stationid", Value::None),
         ]);
 
-        let scoop = infinity_service::call::Call { service: "fighterMgr", method: "CmdScoopAbandonedFighterFromSpace", args: &scoop_args, kwargs: &empty, bound: false, bind_params: None };
+        let scoop = infinity_service::call::Call { request: None, service: "fighterMgr", method: "CmdScoopAbandonedFighterFromSpace", args: &scoop_args, kwargs: &empty, bound: false, bind_params: None };
         assert_eq!(crate::lua::dispatch(&mut cold_client, &scoop).await.unwrap().unwrap(), Value::None);
         fixture::assert_item_notices(&mut cold_notices, &[squadron]);
 
@@ -99,7 +99,7 @@ async fn abandon_restores_detached_and_scoop_conserves_the_squadron() {
         }
         assert_eq!(infinity_storage::dao::fighters::abilities::member_states_read(&carrier.db, squadron, roster_generation).await.unwrap(), states_before);
         assert!(!cold.with(carrier.system, move |system| system.ball(squadron).is_some() || system.installed_squadron(squadron).is_some()).await.unwrap());
-        let duplicate = infinity_service::call::Call { service: "fighterMgr", method: "CmdScoopAbandonedFighterFromSpace", args: &scoop_args, kwargs: &empty, bound: false, bind_params: None };
+        let duplicate = infinity_service::call::Call { request: None, service: "fighterMgr", method: "CmdScoopAbandonedFighterFromSpace", args: &scoop_args, kwargs: &empty, bound: false, bind_params: None };
         assert!(crate::lua::dispatch(&mut cold_client, &duplicate).await.unwrap().is_err(), "a committed scoop cannot run twice");
     }).await;
     world.fighters_close_public();

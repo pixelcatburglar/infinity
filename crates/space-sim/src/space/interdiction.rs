@@ -5,12 +5,11 @@
 //! moving heavy interdictor drags its field along. Fields are transient: a
 //! module stop or the source leaving the scene retires them, and nothing is
 //! persisted or read from the database.
-//! Raising a field scans the ballpark once and cancels ships still aligning
-//! inside; a ship already in warp is never grabbed mid-flight. Warp admission
-//! refuses ships intersecting a field, and activation-time landing drags a
-//! route whose entry point lies near its original destination to the field
-//! edge. A launched warp probe raises the same field on its own stationary
-//! ball; mobile warp disruptors are not supported.
+//! Raising a field cancels ships still aligning inside. The ordered destiny
+//! boundary also scans in-flight routes while they can still brake at the
+//! field edge; immunity is re-evaluated from the live fit before interception.
+//! Warp admission and in-flight interception share the destination-local
+//! geometry. Launched probes and mobile warp disruptors use the same fields.
 
 use super::*;
 use infinity_dogma::Key;
@@ -43,9 +42,8 @@ impl System {
     /// Register a field owned by `module` on `ship`. Refused without a live
     /// source ball, a usable finite radius or an already-retired generation;
     /// a refusal leaves no partial state. Once registered, the ballpark is
-    /// scanned exactly once: every ship still aligning for warp inside the
-    /// field (including the source itself) is queued the shared Stop. Ships
-    /// already in warp are not touched.
+    /// scanned for ships still aligning inside the field (including its
+    /// source); in-flight routes queue a braking-window-checked interception.
     pub(crate) fn begin_interdiction(&mut self, ship: i64, module: i64, generation: Arc<AtomicBool>, radius: f64) -> bool {
         if generation.load(Ordering::Relaxed) || !radius.is_finite() || radius <= 0.0 { return false; }
         let Some(center) = self.ball(ship).map(|source| source.position_at(self.ms)) else { return false; };
@@ -112,6 +110,21 @@ impl System {
             }
         }
         best.map(|(entry, _)| add(origin, scale(direction, entry)))
+    }
+
+    /// Candidate for the ordered in-flight warp action. Start at the sampled
+    /// position so a field already passed cannot hide another field ahead.
+    /// The catch distance remains relative to the current endpoint.
+    /// `Ball::intercept_warp` makes the final braking-window check.
+    pub(in crate::space) fn interdiction_warp_landing(&self, ship: i64) -> Option<infinity_core::vector::V3> {
+        if self.interdiction.by_module.is_empty() { return None; }
+        let ball = self.ball(ship)?;
+        if !ball.is_warping() { return None; }
+        let direction = norm(sub(ball.goto, ball.pos));
+        let origin = ball.position_at(self.ms);
+        let landing = self.interdiction_landing(ship, origin, ball.goto)?;
+        (dot(sub(landing, ball.position_at(self.ms)), direction) > 0.0
+            && landing != ball.goto).then_some(landing)
     }
 
     /// Drop every field raised by the departing ball.

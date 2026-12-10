@@ -34,6 +34,8 @@ Commands invoked from menus also echo their results in the conversation.
 | `/setplex <count>` | Set your account's PLEX vault balance |
 | `/addplex <count>` | Add PLEX to your account's vault |
 | `/clonegrade <userID> alpha\|omega [seconds [grace_seconds]]` | Set an account's clone grade. Omega without a duration has no end date; with one, the account turns Alpha when the duration and then the grace period (0 by default) have passed. Alpha takes no duration. The account's client is told at once, and every change is audited. |
+| `/grantrename [me\|characterID\|"full character name"]` | Grant one persisted rename chance. Online targets receive `OnRenameChanceByGMChanged`; the rename itself still requires valid, unique naming and enabled configuration. |
+| `/grantrecustomize [me\|characterID\|"full character name"] [1\|3]` | Grant paperdoll resculpting (`1`, default) or full recustomization (`3`) and notify an online target with `OnCharacterHandler()`. This does not consume a neural respec or activate an item. |
 | `/heal` | Repair your active ship and all fitted modules; in space also refill capacitor and clear rack heat |
 | `/dogma <ship\|me\|itemID\|flag:N> <attribute> [[=] value\|reset\|infinity]` | Show, set, clear or make unlimited a per-item base value of a dogma attribute (by ID or exact name). `me` targets your active ship, and `=` may be written in any spacing (`attr = 8`, `attr=8`, `attr= 8`, `attr =8`) or omitted. Skills and modules still apply on top. Targets are single items only: the active ship, a module fitted at flag `N`, or any singleton item by ID. Runtime state (shield, armor and hull damage, online, charge, quantity, skills) is refused; use `/heal` or the module controls. `infinity` applies only to a hull's `capacity` attribute on an assembled real ship: it removes that ship's ordinary cargo volume quota; the row keeps its real finite base while the mode is on, a finite `set` writes a new base and clears the mode, and `reset` deletes the override so the derived SDE/fitting capacity returns. |
 | `/dogma <target> list` | List the overrides of an item; for `ship` or `me`, of the ship and every fitted module |
@@ -177,6 +179,20 @@ organization lock wait refuses the whole change; nothing is written and no
 balance notification is sent. Committed changes send the usual `OnLPChange` or
 `OnCorpLPChange` notifications, but journal no earning event and advance no
 daily goals.
+
+`/dailygoals regen` and `/dailygoals expire <uuid>` are isolated QA commands,
+not general GM powers. They require a selected live character belonging to the
+authenticated account, a persisted QA role and membership in
+`game.daily_goals.qa_account_ids`. An empty allowlist denies everyone.
+Regeneration advances only the current UTC day's four ordinary slots, using its
+frozen policy; it retires unfinished old ordinary instances while preserving
+completed earned rights, redeemed receipts and the day's payment tiers. The
+single daily bonus retains its progress floor and reward receipt; monthly
+progress is not rebuilt, and regeneration cannot issue another daily bonus.
+Expiration revokes only unpaid, unissued rights of the caller's own goal; paid
+goals are refused. Already delivered assets and their receipts are never removed.
+Both operations commit their audit to `game.daily_goal_admin_audit` with the
+mutation and publish the refreshed current-goal list after commit.
 
 `/announce` sends one `OnRemoteMessage(CustomNotify)` game notification per
 online pilot ID in the current snapshot, independently of XMPP/chat occupancy.

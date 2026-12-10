@@ -1,6 +1,7 @@
 //! Inventory item row loading from `game.items`.
 //! Quantity-ordered queries use quantity and item ID; other queries use item ID.
 //! Dormant clone implants are excluded from all ordinary item queries.
+//! Sparse instance binding identity is projected in the same inventory statement.
 //! This DAO has no direct client mirror or wire contract; owning services supply those.
 //! Transactions, refusals, notifications and World are caller concerns.
 
@@ -20,11 +21,13 @@ pub struct Item {
     pub group_id: i64,
     pub category_id: i64,
     pub custom_info: Option<String>,
+    pub binding_owner: Option<i64>,
 }
 
 pub struct GameItem {
     pub item_id: i64, pub type_id: i32, pub owner_id: i64, pub location_id: i64,
     pub flag_id: i32, pub quantity: i64, pub singleton: bool, pub custom_info: Option<String>,
+    pub binding_owner: Option<i64>,
 }
 
 impl GameItem {
@@ -33,6 +36,7 @@ impl GameItem {
             item_id: r.get("item_id"), type_id: r.get("type_id"), owner_id: r.get("owner_id"),
             location_id: r.get("location_id"), flag_id: r.get("flag_id"), quantity: r.get("quantity"),
             singleton: r.get("singleton"), custom_info: r.get("custom_info"),
+            binding_owner: r.get("binding_owner"),
         }
     }
 }
@@ -49,17 +53,19 @@ pub async fn capacity_snapshot(ex: &(impl Executor + ?Sized), id: i64) -> Result
         "SELECT 'parent'::text AS kind, i.item_id, i.type_id, i.owner_id, i.location_id,
                 i.flag_id, i.quantity::bigint AS quantity, i.singleton, i.custom_info,
                 NULL::bigint AS reload_id, NULL::bigint AS ship_id, NULL::bigint AS module_id,
-                NULL::integer AS source_flag, NULL::bigint AS source_location_id
+                NULL::integer AS source_flag, NULL::bigint AS source_location_id,
+                (SELECT bound_owner_id FROM game.item_soul_bindings b WHERE b.item_id = i.item_id) AS binding_owner
          FROM game.items i WHERE i.item_id = $1 AND i.jump_clone_id IS NULL
          UNION ALL
          SELECT 'item'::text, i.item_id, i.type_id, i.owner_id, i.location_id,
                 i.flag_id, i.quantity::bigint, i.singleton, i.custom_info,
-                NULL::bigint, NULL::bigint, NULL::bigint, NULL::integer, NULL::bigint
+                NULL::bigint, NULL::bigint, NULL::bigint, NULL::integer, NULL::bigint,
+                (SELECT bound_owner_id FROM game.item_soul_bindings b WHERE b.item_id = i.item_id)
          FROM game.items i WHERE i.location_id = $1 AND i.jump_clone_id IS NULL
          UNION ALL
          SELECT 'reload'::text, NULL::bigint, r.type_id, r.owner_id, NULL::bigint,
                 r.flag_id, r.quantity::bigint, NULL::boolean, NULL::text,
-                r.reload_id, r.ship_id, r.module_id, r.source_flag, r.source_location_id
+                r.reload_id, r.ship_id, r.module_id, r.source_flag, r.source_location_id, r.binding_owner
          FROM game.pending_reloads r WHERE r.source_location_id = $1
          ORDER BY kind, item_id, reload_id",
         &[&id],
@@ -118,7 +124,7 @@ pub async fn load_items(ex: &(impl Executor + ?Sized), query: ItemQuery<'_>) -> 
         _ => "i.item_id",
     };
     let sql = format!("SELECT i.item_id, i.type_id, i.owner_id, i.location_id, i.flag_id, i.quantity, i.singleton,
-                        i.custom_info FROM game.items i WHERE ({filter}) AND i.jump_clone_id IS NULL ORDER BY {order}");
+                        i.custom_info, b.bound_owner_id AS binding_owner FROM game.items i LEFT JOIN game.item_soul_bindings b USING (item_id) WHERE ({filter}) AND i.jump_clone_id IS NULL ORDER BY {order}");
     let rows = match &query {
         Id(a) | Location(a) | IdOrLocation(a) | Owner(a) | OwnerExceptSelf(a) => ex.query(&sql, &[a]).await?,
         Ids(a) => ex.query(&sql, &[a]).await?,

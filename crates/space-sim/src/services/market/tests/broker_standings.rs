@@ -88,7 +88,7 @@ async fn broker_standings_placement_and_repricing() {
         for order in [&current_sell, &buy] {
             c.session.apply(vec![("regionid", Value::Int(order.at.region))]);
             let kwargs = Value::Dict(vec![]);
-            let call = infinity_service::call::Call { service: "marketProxy", method: "GetOrders", args: &[Value::Int(i64::from(order.type_id))], kwargs: &kwargs, bound: false, bind_params: None };
+            let call = infinity_service::call::Call { request: None, service: "marketProxy", method: "GetOrders", args: &[Value::Int(i64::from(order.type_id))], kwargs: &kwargs, bound: false, bind_params: None };
             let wire = cached_result(&crate::services::dispatch(&mut c, &call).await.unwrap(), true);
             let sides = wire.items().unwrap();
             assert_eq!(sides.len(), 2);

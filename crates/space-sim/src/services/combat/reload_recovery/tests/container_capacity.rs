@@ -29,11 +29,11 @@ async fn mixed_source_refunds_are_one_atomic_group() {
     ] {
         let ship = infinity_storage::dao::items::creation::rookie_ship(&tx, hull, owner, 1, 0).await.unwrap();
         let magazine_flag = infinity_core::consts::FLAG_FITTING_FIRST;
-        infinity_storage::dao::items::combat::apply_loads(&tx, ship, &[(1, magazine_flag, charge, 1, 0)]).await.unwrap();
+        assert!(infinity_storage::dao::items::combat::apply_loads(&tx, ship, &[(1, magazine_flag, charge, 1, 0, None)]).await.unwrap());
         let magazine_before = infinity_storage::dao::items::charges::loaded(&tx, ship, magazine_flag).await.unwrap().unwrap();
         let mut ids = Vec::new();
-        if a { ids.push(pending_reloads::insert(&tx, owner, ship, 1, 1, charge, 1, FLAG_CARGO, ship).await.unwrap()); }
-        if b { ids.push(pending_reloads::insert(&tx, owner, ship, 2, 2, charge, b_quantity, FLAG_CARGO, i64::MAX).await.unwrap()); }
+        if a { ids.push(pending_reloads::insert(&tx, owner, ship, 1, 1, charge, 1, FLAG_CARGO, ship, None).await.unwrap()); }
+        if b { ids.push(pending_reloads::insert(&tx, owner, ship, 2, 2, charge, b_quantity, FLAG_CARGO, i64::MAX, None).await.unwrap()); }
         let before = pending_reloads::for_ship(&tx, ship).await.unwrap();
         let before_items = loading::load_items(&tx, ItemQuery::Location(ship)).await.unwrap();
         let mut refund = RefundPreparation::capture_pending(&tx, &sde, &before).await.unwrap();
@@ -74,7 +74,7 @@ async fn mixed_source_refunds_are_one_atomic_group() {
     }
     // The checker itself must reject an actual reservation larger than the incoming stack.
     let ship = infinity_storage::dao::items::creation::rookie_ship(&tx, hull, owner, 1, 0).await.unwrap();
-    let id = pending_reloads::insert(&tx, owner, ship, 1, 1, charge, 2, FLAG_CARGO, ship).await.unwrap();
+    let id = pending_reloads::insert(&tx, owner, ship, 1, 1, charge, 2, FLAG_CARGO, ship, None).await.unwrap();
     let requests = [LockRequest { item_id: ship, strength: LockStrength::Update }];
     let locks = infinity_service::items::custody::lock_items(&tx, &sde, &requests, &[]).await.unwrap();
     let pending = pending_reloads::lock_ids(&tx, &[id]).await.unwrap();
@@ -103,7 +103,7 @@ async fn refund_rejects_duplicate_and_changed_facts_but_skips_completed() {
     tokio::spawn(async move { connection.await.unwrap(); });
     let tx = client.transaction().await.unwrap();
     let ship = infinity_storage::dao::items::creation::rookie_ship(&tx, hull, 101, 1, 0).await.unwrap();
-    let id = pending_reloads::insert(&tx, 101, ship, 1, 1, charge.type_id, 1, FLAG_CARGO, ship).await.unwrap();
+    let id = pending_reloads::insert(&tx, 101, ship, 1, 1, charge.type_id, 1, FLAG_CARGO, ship, None).await.unwrap();
     let pending = pending_reloads::for_ship(&tx, ship).await.unwrap();
     let mut refund = RefundPreparation::capture_pending(&tx, &sde, &pending).await.unwrap();
     let requests = [LockRequest { item_id: ship, strength: LockStrength::Update }];
@@ -145,7 +145,7 @@ async fn overfull_box_refunds_reservation_and_missing_ship_discards_under_source
     let tx = client.transaction().await.unwrap();
     let ship = infinity_storage::dao::items::creation::rookie_ship(&tx, hull, 101, 1, 0).await.unwrap();
     let source = infinity_storage::dao::items::creation::rookie_ship(&tx, box_type, 101, ship, FLAG_CARGO).await.unwrap();
-    let id = pending_reloads::insert(&tx, 101, ship, 1, 1, charge.type_id, quantity, FLAG_CARGO, source).await.unwrap();
+    let id = pending_reloads::insert(&tx, 101, ship, 1, 1, charge.type_id, quantity, FLAG_CARGO, source, None).await.unwrap();
     let pending = pending_reloads::for_ship(&tx, ship).await.unwrap();
     let snapshot = loading::capacity_snapshot(&tx, source).await.unwrap();
     let room = hold_storage::container_room(&sde, snapshot.parent.as_ref().unwrap(), &snapshot.items, &snapshot.reloads).unwrap().unwrap();
@@ -168,7 +168,7 @@ async fn overfull_box_refunds_reservation_and_missing_ship_discards_under_source
     assert!(events.is_empty());
 
     let missing_ship = -source;
-    let lost = pending_reloads::insert(&tx, 101, missing_ship, 2, 2, charge.type_id, 1, FLAG_CARGO, source).await.unwrap();
+    let lost = pending_reloads::insert(&tx, 101, missing_ship, 2, 2, charge.type_id, 1, FLAG_CARGO, source, None).await.unwrap();
     let pending: Vec<_> = pending_reloads::for_ship(&tx, missing_ship).await.unwrap().into_iter().filter(|row| row.reload_id == lost).collect();
     let mut discard = RefundPreparation::discard(&tx, &sde, &pending).await.unwrap();
     assert!(discard.requests().iter().any(|r| r.item_id == source && r.strength == LockStrength::Update));
@@ -204,7 +204,7 @@ async fn changed_source_owner_falls_back_without_credit_and_keeps_source_fenced(
     let ship = infinity_storage::dao::items::creation::rookie_ship(&tx, hull, 101, 1, 0).await.unwrap();
     let other = infinity_storage::dao::items::creation::rookie_ship(&tx, hull, 102, 1, 0).await.unwrap();
     let source = infinity_storage::dao::items::creation::rookie_ship(&tx, box_type, 102, other, FLAG_CARGO).await.unwrap();
-    let id = pending_reloads::insert(&tx, 101, ship, 1, 1, charge.type_id, 1, FLAG_CARGO, source).await.unwrap();
+    let id = pending_reloads::insert(&tx, 101, ship, 1, 1, charge.type_id, 1, FLAG_CARGO, source, None).await.unwrap();
     let pending = pending_reloads::for_ship(&tx, ship).await.unwrap();
     let mut refund = RefundPreparation::capture_pending(&tx, &sde, &pending).await.unwrap();
     assert!(refund.requests().iter().any(|r| r.item_id == source && r.strength == LockStrength::Update));
@@ -244,8 +244,8 @@ async fn credited_refund_spills_into_new_stack() {
     let source = infinity_storage::dao::items::creation::rookie_ship(&tx, box_type, 101, ship, FLAG_CARGO).await.unwrap();
     tx.execute("INSERT INTO game.items (type_id, owner_id, location_id, flag_id, quantity, singleton) VALUES ($1, 101, $2, $3, $4, false)",
         &[&charge, &source, &FLAG_CARGO, &(i64::MAX - 3)]).await.unwrap();
-    let a = pending_reloads::insert(&tx, 101, ship, 1, 1, charge, 4, FLAG_CARGO, source).await.unwrap();
-    let b = pending_reloads::insert(&tx, 101, ship, 2, 2, charge, 6, FLAG_CARGO, source).await.unwrap();
+    let a = pending_reloads::insert(&tx, 101, ship, 1, 1, charge, 4, FLAG_CARGO, source, None).await.unwrap();
+    let b = pending_reloads::insert(&tx, 101, ship, 2, 2, charge, 6, FLAG_CARGO, source, None).await.unwrap();
     let pending = pending_reloads::for_ship(&tx, ship).await.unwrap();
     let mut refund = RefundPreparation::capture_pending(&tx, &sde, &pending).await.unwrap();
     let mandatory = refund.mandatory_ids();
@@ -309,8 +309,8 @@ async fn credited_refund_spills_into_new_stack() {
         }));
     }
     drop(locks);
-    let a = pending_reloads::insert(&tx, 101, ship, 1, 1, charge, i64::MAX, FLAG_CARGO, source).await.unwrap();
-    let b = pending_reloads::insert(&tx, 101, ship, 2, 2, charge, 1, FLAG_CARGO, source).await.unwrap();
+    let a = pending_reloads::insert(&tx, 101, ship, 1, 1, charge, i64::MAX, FLAG_CARGO, source, None).await.unwrap();
+    let b = pending_reloads::insert(&tx, 101, ship, 2, 2, charge, 1, FLAG_CARGO, source, None).await.unwrap();
     let pending = pending_reloads::for_ship(&tx, ship).await.unwrap();
     let mut refund = RefundPreparation::capture_pending(&tx, &sde, &pending).await.unwrap();
     let mandatory = refund.mandatory_ids();
@@ -348,7 +348,7 @@ async fn missing_ship_discard_waits_for_surviving_source_before_taking_reservati
     let parent = infinity_storage::dao::items::creation::rookie_ship(&db, hull, 101, 1, 0).await.unwrap();
     let source = infinity_storage::dao::items::creation::rookie_ship(&db, box_type, 101, parent, FLAG_CARGO).await.unwrap();
     let missing_ship = -source;
-    let id = pending_reloads::insert(&db, 101, missing_ship, 1, 1, charge, 1, FLAG_CARGO, source).await.unwrap();
+    let id = pending_reloads::insert(&db, 101, missing_ship, 1, 1, charge, 1, FLAG_CARGO, source, None).await.unwrap();
     let (mut holder_client, connection) = tokio_postgres::connect(&config.url, tokio_postgres::NoTls).await.unwrap();
     tokio::spawn(async move { connection.await.unwrap(); });
     let holder = holder_client.transaction().await.unwrap();
@@ -402,7 +402,7 @@ async fn zero_capacity_box_accepts_its_own_reserved_ammunition() {
     let tx = client.transaction().await.unwrap();
     let ship = infinity_storage::dao::items::creation::rookie_ship(&tx, hull, 101, 1, 0).await.unwrap();
     let source = infinity_storage::dao::items::creation::rookie_ship(&tx, box_type, 101, ship, FLAG_CARGO).await.unwrap();
-    let id = pending_reloads::insert(&tx, 101, ship, 1, 1, charge, 1, FLAG_CARGO, source).await.unwrap();
+    let id = pending_reloads::insert(&tx, 101, ship, 1, 1, charge, 1, FLAG_CARGO, source, None).await.unwrap();
     let before = loading::capacity_snapshot(&tx, source).await.unwrap();
     let room = hold_storage::container_room(&sde, before.parent.as_ref().unwrap(), &before.items, &before.reloads).unwrap().unwrap();
     assert_eq!(room.capacity, crate::services::inventory::holds::CapacityLimit::Finite(0.0));
@@ -441,9 +441,9 @@ async fn one_preparation_keeps_refunds_separate_across_owners_and_roots() {
     let tx = client.transaction().await.unwrap();
     let first = infinity_storage::dao::items::creation::rookie_ship(&tx, hull, 101, 1, 0).await.unwrap();
     let second = infinity_storage::dao::items::creation::rookie_ship(&tx, hull, 102, 1, 0).await.unwrap();
-    let a = pending_reloads::insert(&tx, 101, first, 1, 1, charge.type_id, 1, FLAG_CARGO, first).await.unwrap();
-    let b = pending_reloads::insert(&tx, 102, second, 2, 2, charge.type_id, 1, FLAG_CARGO, second).await.unwrap();
-    let c = pending_reloads::insert(&tx, 101, first, 3, 3, charge.type_id, 1, FLAG_CARGO, first).await.unwrap();
+    let a = pending_reloads::insert(&tx, 101, first, 1, 1, charge.type_id, 1, FLAG_CARGO, first, None).await.unwrap();
+    let b = pending_reloads::insert(&tx, 102, second, 2, 2, charge.type_id, 1, FLAG_CARGO, second, None).await.unwrap();
+    let c = pending_reloads::insert(&tx, 101, first, 3, 3, charge.type_id, 1, FLAG_CARGO, first, None).await.unwrap();
     let mut pending = pending_reloads::for_ship(&tx, first).await.unwrap();
     pending.extend(pending_reloads::for_ship(&tx, second).await.unwrap());
     let mut refund = RefundPreparation::capture_pending(&tx, &sde, &pending).await.unwrap();
@@ -480,7 +480,7 @@ async fn fallback_refund_waits_for_unrelated_surviving_source() {
     let destination = infinity_storage::dao::items::creation::rookie_ship(&db, hull, 101, 1, 0).await.unwrap();
     let root = infinity_storage::dao::items::creation::rookie_ship(&db, hull, 102, 1, 0).await.unwrap();
     let source = infinity_storage::dao::items::creation::rookie_ship(&db, box_type, 102, root, FLAG_CARGO).await.unwrap();
-    let id = pending_reloads::insert(&db, 101, destination, 1, 1, kind, 1, FLAG_CARGO, source).await.unwrap();
+    let id = pending_reloads::insert(&db, 101, destination, 1, 1, kind, 1, FLAG_CARGO, source, None).await.unwrap();
     let (mut holder_client, connection) = tokio_postgres::connect(&config.url, tokio_postgres::NoTls).await.unwrap();
     tokio::spawn(async move { connection.await.unwrap(); });
     let holder = holder_client.transaction().await.unwrap();

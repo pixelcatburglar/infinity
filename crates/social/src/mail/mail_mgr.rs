@@ -1,7 +1,7 @@
 //! `mailMgr`, mirroring `eve/client/script/ui/services/mail/mailSvc.py`.
 //! Uses the mail DAO's message, status and label tables and character membership.
 //! Sending commits message, status and reply/forward writes together before notifications.
-//! Alliance mail delivery is not supported.
+//! Corporation restriction and alliance communications authority are checked inside shared delivery.
 use infinity_service::call::{db_err, notify_error, value_id_list, Call, CallError, CallResult}; use infinity_service::values::keyval;
 use super::{delivery, text_argument, MAX_RECIPIENTS, STATUS_READ};
 use super::runtime::{Context, CommunicationRuntime};

@@ -305,7 +305,7 @@ async fn real_kick(client: &mut crate::client::Client, corp: i64, target: i64) {
     let args = [marshal::Value::Int(target)];
     let kwargs = marshal::Value::Dict(vec![]);
     let binding = marshal::Value::Int(corp);
-    let call = infinity_service::call::Call { service: "corpRegistry", method: "KickOutMember", args: &args, kwargs: &kwargs, bound: true, bind_params: Some(&binding) };
+    let call = infinity_service::call::Call { request: None, service: "corpRegistry", method: "KickOutMember", args: &args, kwargs: &kwargs, bound: true, bind_params: Some(&binding) };
     let result = crate::services::dispatch(client, &call).await;
     assert!(matches!(result, Ok(marshal::Value::None)), "real kick failed: {result:?}");
 }
@@ -384,7 +384,7 @@ async fn login_kick_order(kick_before_reread: bool) {
         let mut selection = SelectionTask(Some(tokio::spawn(async move {
             let args = [Value::Int(target.character)];
             let kwargs = Value::Dict(vec![]);
-            let call = infinity_service::call::Call { service: "charUnboundMgr", method: "SelectCharacterID", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+            let call = infinity_service::call::Call { request: None, service: "charUnboundMgr", method: "SelectCharacterID", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
             let result = crate::services::dispatch(&mut selector, &call).await;
             (selector, result)
         })), scenario_reapers.clone());

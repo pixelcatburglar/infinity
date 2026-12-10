@@ -1,0 +1,34 @@
+{
+  "fittings": {
+    "18": {
+      "name": "UI/Common/Ship",
+      "icon": "res:/UI/Texture/Icons/73_16_50.png",
+      "ship_type_id": 16240,
+      "insurance": "Platinum",
+      "modules": [
+        {"type_id": 10678, "flag": 27},
+        {"type_id": 10678, "flag": 28},
+        {"type_id": 10678, "flag": 29},
+        {"type_id": 10678, "flag": 30},
+        {"type_id": 10678, "flag": 31},
+        {"type_id": 10678, "flag": 32},
+        {"type_id": 10678, "flag": 33},
+        {"type_id": 10678, "flag": 34}
+      ],
+      "cargo": [{"type_id": 230, "quantity": 2000}]
+    }
+  },
+  "skill_bundles": {
+    "38": {
+      "name": "UI/CharacterSheet/CharacterSheetWindow/SkillTabs/Skills",
+      "icon": "res:/UI/Texture/icons/50_64_11.png",
+      "skills": [
+        {"type_id": 3300, "level": 3},
+        {"type_id": 3301, "level": 3},
+        {"type_id": 3327, "level": 3},
+        {"type_id": 3328, "level": 3},
+        {"type_id": 33093, "level": 1}
+      ]
+    }
+  }
+}

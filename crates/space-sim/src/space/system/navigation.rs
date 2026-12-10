@@ -158,10 +158,13 @@ impl System {
     /// compares the command intent and reserves its first action. A competing
     /// in-flight action keeps its entry; the new command is not consumed.
     pub(crate) fn navigation_admission(&mut self, ship: i64, command: NavigationCommand) -> NavAdmission {
+        if self.structure_access_held(ship) {return NavAdmission::Unchanged;}
         // A superweapon's immobility deadline refuses steering outright; the
         // arrival jump cloak stays since no command was accepted.
         if self.super_weapon_immobile_until(ship).is_some_and(|until| until > self.now_ms()) { return NavAdmission::Unchanged; }
         if crate::services::effects::active_cycle::mode_locked(self, ship) { return NavAdmission::Unchanged; }
+        self.abort_safe_logoff(ship, crate::space::safe_logoff::Reason::Movement);
+        if command.changed(self, ship) { self.break_skyhook_links(ship); }
         if !self.recloning_protected(ship, infinity_core::time::filetime_now()) { return NavAdmission::Ordinary; }
         if !command.changed(self, ship) { return NavAdmission::Unchanged; }
         let operation = crate::space::recloner::actions::PreparedArrivalOperation::Navigation(

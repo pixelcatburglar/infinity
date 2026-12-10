@@ -7,6 +7,7 @@
 
 pub mod alpha_injections;
 pub mod expert_systems;
+pub mod crate_rewards;
 pub mod formations;
 pub mod history;
 pub mod levels;

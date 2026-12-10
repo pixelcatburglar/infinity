@@ -9,12 +9,15 @@
 //! Escrow creation refuses roots containing descendants owned by someone else.
 //! `OnItemChange` stack quantities are projected to the client display limit; the
 //! moved and stored quantities stay exact.
+//! Escrow and requested exchanges refuse permanent restrictions and runtime-bound descendants,
+//! including loaded charges and pending reloads; final hand-overs recheck the receiving owner.
 
 use infinity_core::time::{filetime_now};
 use super::*;
 use infinity_storage::dao::contracts::lifecycle as contract_dao;
 use infinity_storage::dao::items::loading::Item;
 use infinity_core::isk::IskAmount;
+use super::money;
 use crate::wallets::ownership as wallet_ownership;
 use infinity_service::outbox::Notifications;
 
@@ -28,7 +31,16 @@ where C: TransactionContext<R::Outbox>, R: ContractRuntime,
     let me = c.session.int("charid").unwrap_or(0);
     let corp = c.session.int("corpid").unwrap_or(0);
     let int = |k: &str| field(info, k).and_then(|v| v.as_int()).unwrap_or(0);
-    let money = |k: &str| round2(field(info, k).and_then(|v| v.as_float()).unwrap_or(0.0));
+    let money = |k: &str| -> Result<i128, CallError> {
+        let amount = match field(info, k) {
+            None => Ok(IskAmount::ZERO),
+            Some(Value::Int(value)) => IskAmount::from_whole_isk(i128::from(*value)).ok_or(infinity_core::isk::AmountError),
+            Some(Value::Float(value)) => IskAmount::from_isk(*value),
+            _ => Err(infinity_core::isk::AmountError),
+        }.map_err(|_| notify_error(messages::CONTRACT_AMOUNT_NEGATIVE))?;
+        if amount.is_negative() { return Err(notify_error(messages::CONTRACT_AMOUNT_NEGATIVE)); }
+        Ok(amount.cents())
+    };
     let text = |k: &str, max: usize| value_text(field(info, k), max);
     let for_corp = truthy(field(info, "forCorp"));
     let wallet_key = if for_corp {
@@ -40,10 +52,7 @@ where C: TransactionContext<R::Outbox>, R: ContractRuntime,
     if ![TYPE_ITEM_EXCHANGE, TYPE_AUCTION, TYPE_COURIER].contains(&kind) {
         return Err(notify_error(messages::CONTRACT_TYPE_REQUIRED));
     }
-    let (price, reward, collateral) = (money("price"), money("reward"), money("collateral"));
-    if !price.is_finite() || !reward.is_finite() || !collateral.is_finite() || price < 0.0 || reward < 0.0 || collateral < 0.0 {
-        return Err(notify_error(messages::CONTRACT_AMOUNT_NEGATIVE));
-    }
+    let (price, reward, collateral) = (money("price")?, money("reward")?, money("collateral")?);
     let start = station(c.sde, int("startStationID"))?;
     let end = if kind == TYPE_COURIER { Some(station(c.sde, int("destinationID"))?) } else { None };
     let assignee = int("assignedToID");
@@ -93,7 +102,7 @@ where C: TransactionContext<R::Outbox>, R: ContractRuntime,
     }
     match kind {
         TYPE_AUCTION if items.is_empty() => return Err(notify_error(messages::AUCTION_REQUIRES_ITEMS)),
-        TYPE_AUCTION if collateral > 0.0 && collateral < price => return Err(notify_error(messages::BUYOUT_BELOW_START_PRICE)),
+        TYPE_AUCTION if collateral > 0 && collateral < price => return Err(notify_error(messages::BUYOUT_BELOW_START_PRICE)),
         TYPE_COURIER if items.is_empty() => return Err(notify_error(messages::COURIER_REQUIRES_ITEMS)),
         TYPE_ITEM_EXCHANGE if items.is_empty() && requested.is_empty() => return Err(notify_error(messages::ITEM_EXCHANGE_REQUIRES_OFFER_OR_REQUEST)),
         _ => {}
@@ -143,6 +152,10 @@ where C: TransactionContext<R::Outbox>, R: ContractRuntime,
     if tree_items.len() != tree.len() || tree_items.iter().any(|item| item.owner_id != source.owner) {
         return Err(notify_error(messages::CONTRACT_ITEM_MUST_BE_IN_START_HANGAR));
     }
+    if tree_items.iter().any(|item| !sde.is_tradable(item.type_id))
+        || !infinity_service::soul_bound::transfer_allowed(db, &roots, 0).await? {
+        return Err(notify_error(messages::soul_bound::TRANSFER_FORBIDDEN));
+    }
     let mut loaded = HashMap::new();
     for (id, qty) in groups.iter().flatten() {
         let item = load_items(db, &sde, ItemQuery::Id(*id)).await.map_err(db_err)?.pop().ok_or_else(|| notify_error(messages::CONTRACT_ITEM_MISSING))?;
@@ -163,23 +176,38 @@ where C: TransactionContext<R::Outbox>, R: ContractRuntime,
     if infinity_storage::dao::industry::has_active_blueprint_job(db, tree).await.map_err(db_err)? {
         return Err(notify_error(messages::industry::BLUEPRINT_ACTIVE));
     }
-    let escrow_isk = if kind == TYPE_AUCTION { 0.0 } else { reward };
+    let escrow_isk = if kind == TYPE_AUCTION { 0 } else { reward };
     let skill = |id| skills.level(id).clamp(0, infinity_core::consts::dogma::MAX_SKILL_LEVEL);
     let fees = super::fees::calculate(kind, assignee != 0, price, reward, minutes, skill(infinity_core::consts::SKILL_ACCOUNTING), skill(infinity_core::consts::SKILL_BROKER_RELATIONS));
-    let creation_fee = fees.brokers_fee + fees.deposit + if kind == TYPE_ITEM_EXCHANGE { fees.sales_tax } else { 0.0 };
-    let charge = IskAmount::from_isk(escrow_isk + creation_fee)?;
+    let tax = if kind == TYPE_ITEM_EXCHANGE { fees.sales_tax } else { 0 };
+    let charge = money::amount(escrow_isk)?.checked_add(money::amount(fees.brokers_fee)?)
+        .and_then(|v| v.checked_add(money::amount(fees.deposit).ok()?))
+        .and_then(|v| v.checked_add(money::amount(tax).ok()?))
+        .ok_or(infinity_core::isk::AmountError)?;
     let mut created = vec![];
     for group in groups {
-        wallet_ownership::debit(db, outbox, owner, charge).await?;
+        // Quote the entire charge once; individual journal legs preserve running balances.
+        let have = if for_corp { crate::wallets::corp_balance(db, owner.id, owner.wallet_key).await? }
+            else { crate::wallets::balance(db, owner.id).await? };
+        if have < charge {
+            let cap = if for_corp { infinity_core::isk::corporation_client_cap() } else { infinity_core::isk::personal_client_cap() };
+            return Err(crate::wallets::not_enough_money_with_cap(have, charge, cap));
+        }
         let id = contract_dao::insert(db, &contract_dao::NewContract {
             kind, issuer: me, issuer_corp: corp, assignee, start: start_id, end: end_id,
             price, reward, collateral, title, description, num_days,
             status: STATUS_OUTSTANDING, issued: now, expires: expiry_time(now, minutes),
             paid_deposit: fees.deposit,
-            auction_tax_rate: if kind == TYPE_AUCTION { fees.sales_tax_rate } else { 0.0 },
-            auction_tax_maximum: if kind == TYPE_AUCTION { fees.sales_tax_maximum } else { 0.0 },
+            auction_tax_rate: if kind == TYPE_AUCTION { fees.sales_tax_rate } else { 0 },
+            auction_tax_maximum: if kind == TYPE_AUCTION { fees.sales_tax_maximum } else { 0 },
             for_corp, issuer_wallet_key: wallet_key, issuer_hangar_flag: source.flag, issuer_source_location: source.location,
         }).await.map_err(db_err)?;
+        money::debit(db, outbox, owner, escrow_isk, id, money::REWARD_ADDED, infinity_core::consts::OWNER_SCC, me, now).await?;
+        money::debit(db, outbox, owner, fees.brokers_fee, id, money::BROKER, infinity_core::consts::OWNER_SCC, me, now).await?;
+        money::debit(db, outbox, owner, fees.deposit, id, money::DEPOSIT, infinity_core::consts::OWNER_SCC, me, now).await?;
+        if kind == TYPE_ITEM_EXCHANGE {
+            money::debit(db, outbox, owner, fees.sales_tax, id, money::TAX, infinity_core::consts::OWNER_SCC, me, now).await?;
+        }
         for (item_id, qty) in group {
             if let Some(item) = loaded.remove(item_id) {
                 let quantity = if item.singleton { 1 } else { *qty };
@@ -320,15 +348,19 @@ where C: TransactionContext<R::Outbox>, R: ContractRuntime,
                         row.matches_item_metadata(item) && row.jump_clone_id.is_none())) {
                         return Err(notify_error(messages::CONTRACT_REQUIRED_ITEMS_MISSING));
                     }
+                    let requested_tree = load_items(db, &sde, ItemQuery::Ids(&preparation.closure)).await.map_err(db_err)?;
+                    if requested_tree.iter().any(|item| !sde.is_tradable(item.type_id))
+                        || !infinity_service::soul_bound::transfer_allowed(db, &ids, 0).await? {
+                        return Err(notify_error(messages::soul_bound::TRANSFER_FORBIDDEN));
+                    }
                     let tree = infinity_storage::dao::trades::descendants(db, &ids).await.map_err(db_err)?;
-                    if !infinity_storage::dao::trades::reserved(db, &tree).await.map_err(db_err)?.is_empty() {
+                    if !infinity_storage::dao::items::reservations::reserved(db, &tree).await.map_err(db_err)?.is_empty() {
                         return Err(notify_error(messages::trade::TRADE_ITEM_RESERVED));
                     }
                     if infinity_storage::dao::industry::has_active_blueprint_job(db, &tree).await.map_err(db_err)? {
                         return Err(notify_error(messages::industry::BLUEPRINT_ACTIVE));
                     }
-                    let price = IskAmount::from_isk(k.price)?;
-                    wallet_ownership::debit(db, outbox, owner, price).await?;
+                    money::debit(db, outbox, owner, k.price, id, money::PRICE, ownership::issuer_owner(&k).id, me, now).await?;
                     let mut roots = Vec::new();
                     let mut created = Vec::new();
                     for (item, quantity) in takes {
@@ -351,14 +383,14 @@ where C: TransactionContext<R::Outbox>, R: ContractRuntime,
                         roots.push(item_id);
                     }
                     custody::hand_over::<R>(db, &sde, outbox, &roots, custody::receiving(crate::contracts::ownership::issuer_owner(&k).id, k.start), source.location, &preparation, &created).await?;
-                    wallet_ownership::credit(db, outbox, crate::contracts::ownership::issuer_owner(&k), price).await?;
-                    wallet_ownership::credit(db, outbox, owner, IskAmount::from_isk(k.reward)?).await?;
+                    money::credit(db, outbox, ownership::issuer_owner(&k), k.price, id, money::PRICE, owner.id, me, now).await?;
+                    money::credit(db, outbox, owner, k.reward, id, money::REWARD, ownership::issuer_owner(&k).id, me, now).await?;
                     custody::hand_over::<R>(db, &sde, outbox, &escrow, custody::receiving(owner.id, k.start), -id, &preparation, &[]).await?;
                     if !contract_dao::accept_exchange(db, id, STATUS_OUTSTANDING, owner.id, wallet_key, now, STATUS_FINISHED, now).await.map_err(db_err)? {
                         return Err(user_error(messages::MSG_CON_CONTRACT_NOT_OUTSTANDING, vec![]));
                     }
-                    wallet_ownership::credit(db, outbox, crate::contracts::ownership::issuer_owner(&k), IskAmount::from_isk(k.paid_deposit)?).await?;
-                    k.paid_deposit = 0.0;
+                    money::credit(db, outbox, ownership::issuer_owner(&k), k.paid_deposit, id, money::DEPOSIT_REFUND, infinity_core::consts::OWNER_SCC, me, now).await?;
+                    k.paid_deposit = 0;
                     k.acceptor = owner.id;
                     k.acceptor_wallet_key = wallet_key;
                     k.accepted = now;
@@ -367,7 +399,7 @@ where C: TransactionContext<R::Outbox>, R: ContractRuntime,
                     ownership::tell(db, outbox, crate::contracts::ownership::issuer_owner(&k).id, "OnContractCompleted", id).await?;
                 }
                 TYPE_COURIER => {
-                    wallet_ownership::debit(db, outbox, owner, IskAmount::from_isk(k.collateral)?).await?;
+                    money::debit(db, outbox, owner, k.collateral, id, money::COLLATERAL, ownership::issuer_owner(&k).id, me, now).await?;
                     let dest = custody::receiving(owner.id, k.start);
                     let quantity = i64::from(infinity_service::item_volume::encode_wrap_quantity(k.volume)?);
                     let wrap = contract_dao::insert_package(db, TYPE_PLASTIC_WRAP, owner.id, dest.location, dest.flag, quantity, &messages::contract_package_name(id)).await.map_err(db_err)?;
@@ -382,8 +414,8 @@ where C: TransactionContext<R::Outbox>, R: ContractRuntime,
                     if !contract_dao::accept_courier(db, id, STATUS_OUTSTANDING, owner.id, wallet_key, now, STATUS_IN_PROGRESS, wrap).await.map_err(db_err)? {
                         return Err(user_error(messages::MSG_CON_CONTRACT_NOT_OUTSTANDING, vec![]));
                     }
-                    wallet_ownership::credit(db, outbox, crate::contracts::ownership::issuer_owner(&k), IskAmount::from_isk(k.paid_deposit)?).await?;
-                    k.paid_deposit = 0.0;
+                    money::credit(db, outbox, ownership::issuer_owner(&k), k.paid_deposit, id, money::DEPOSIT_REFUND, infinity_core::consts::OWNER_SCC, me, now).await?;
+                    k.paid_deposit = 0;
                     k.acceptor = owner.id;
                     k.acceptor_wallet_key = wallet_key;
                     k.accepted = now;
@@ -442,7 +474,8 @@ where C: TransactionContext<R::Outbox>, R: ContractRuntime,
                     }
                     custody::remove_package::<R>(db, outbox, &wrap).await?;
                     custody::hand_over::<R>(db, sde, outbox, &roots, custody::receiving(crate::contracts::ownership::issuer_owner(&k).id, k.end), -id, &preparation, &[]).await?;
-                    wallet_ownership::credit(db, outbox, crate::contracts::ownership::acceptor_owner(&k), IskAmount::from_isk(round2(k.reward + k.collateral))?).await?;
+                    money::credit(db, outbox, ownership::acceptor_owner(&k), k.reward, id, money::REWARD, ownership::issuer_owner(&k).id, me, now).await?;
+                    money::credit(db, outbox, ownership::acceptor_owner(&k), k.collateral, id, money::COLLATERAL_REFUND, ownership::issuer_owner(&k).id, me, now).await?;
                     set_status(db, &mut k, STATUS_FINISHED, now).await?;
                     ownership::tell(db, outbox, crate::contracts::ownership::issuer_owner(&k).id, "OnContractCompleted", id).await?;
                 }
@@ -454,7 +487,8 @@ where C: TransactionContext<R::Outbox>, R: ContractRuntime,
                     }
                     if acceptor_action && k.acceptor == corp { ownership::authorize_corporate_action(db, me, corp, k.acceptor_wallet_key).await?; }
                     else if issuer_action && k.for_corp { ownership::authorize_corporate_action(db, me, corp, k.issuer_wallet_key).await?; }
-                    wallet_ownership::credit(db, outbox, crate::contracts::ownership::issuer_owner(&k), IskAmount::from_isk(round2(k.collateral + k.reward))?).await?;
+                    money::credit(db, outbox, ownership::issuer_owner(&k), k.collateral, id, money::COLLATERAL_PAYOUT, k.acceptor, me, now).await?;
+                    money::credit(db, outbox, ownership::issuer_owner(&k), k.reward, id, money::REWARD_REFUND, k.acceptor, me, now).await?;
                     let wrap = match k.package {
                         Some(w) => load_items(db, sde, ItemQuery::Id(w)).await.map_err(db_err)?.pop(),
                         None => None,
@@ -527,7 +561,7 @@ where C: TransactionContext<R::Outbox>, R: ContractRuntime,
             }
             custody::hand_over::<R>(db, sde, outbox, &roots, destination, -id, &preparation, &[]).await?;
             if k.kind != TYPE_AUCTION {
-                wallet_ownership::credit(db, outbox, crate::contracts::ownership::issuer_owner(&k), IskAmount::from_isk(k.reward)?).await?;
+                money::credit(db, outbox, ownership::issuer_owner(&k), k.reward, id, money::REWARD_REFUND, infinity_core::consts::OWNER_SCC, me, now).await?;
             }
             set_status(db, &mut k, STATUS_DELETED, now).await?;
             Ok(())
@@ -544,7 +578,7 @@ where C: TransactionContext<R::Outbox>, R: ContractRuntime,
 {
     let (db, world) = (c.db, c.runtime);
     let sde = c.sde;
-    let amount = round2(amount);
+    let amount = IskAmount::from_isk(amount).map_err(|_| notify_error(messages::BID_MUST_EXCEED_CURRENT_AND_START))?.cents();
     let me = c.session.int("charid").unwrap_or(0);
     let corp = c.session.int("corpid").unwrap_or(0);
     let wallet_key = if for_corp { i32::try_from(c.session.int("corpAccountKey").unwrap_or(0)).map_err(|_| notify_error(messages::DEPARTMENT_WALLET_WITHDRAW_UNAUTHORIZED))? } else { ACCOUNT_CASH };
@@ -569,48 +603,47 @@ where C: TransactionContext<R::Outbox>, R: ContractRuntime,
     }
     let mut amount = amount;
     let top = shared::top_bid(db, id).await.map_err(db_err)?;
-    if !amount.is_finite() || amount < k.price || top.as_ref().is_some_and(|bid| amount <= bid.amount) {
+    if amount < 0 || amount < k.price || top.as_ref().is_some_and(|bid| amount <= bid.amount) {
         return Err(notify_error(messages::BID_MUST_EXCEED_CURRENT_AND_START));
     }
-    let buyout = k.collateral > 0.0 && amount >= k.collateral;
+    let buyout = k.collateral > 0 && amount >= k.collateral;
     if buyout {
         amount = k.collateral;
     }
-    let bid_amount = IskAmount::from_isk(amount)?;
-    wallet_ownership::debit(db, outbox, owner, bid_amount).await?;
+    money::debit(db, outbox, owner, amount, id, money::AUCTION_BID, ownership::issuer_owner(&k).id, me, now).await?;
     if let Some(bid) = top {
-        wallet_ownership::credit(db, outbox, wallet_ownership::FinancialOwner { id: bid.bidder_id, wallet_key: bid.wallet_key }, IskAmount::from_isk(bid.amount)?).await?;
+        money::credit(db, outbox, wallet_ownership::FinancialOwner { id: bid.bidder_id, wallet_key: bid.wallet_key }, bid.amount, id, money::BID_REFUND, ownership::issuer_owner(&k).id, me, now).await?;
         ownership::tell(db, outbox, bid.bidder_id, "OnContractOutbid", id).await?;
     }
     contract_dao::insert_bid(db, id, owner.id, wallet_key, amount, now).await.map_err(db_err)?;
     if buyout {
-        settle::<R>(db, sde, outbox, &mut k, owner, amount, bid_amount, now).await?;
+        settle::<R>(db, sde, outbox, &mut k, owner, amount, me, now).await?;
         ownership::tell(db, outbox, crate::contracts::ownership::issuer_owner(&k).id, "OnContractBuyout", id).await?;
     }
     Ok((amount, buyout))
         })},
         |value, outbox| std::future::ready(world.dispatch(value, outbox)),
     ).await?;
-    info!(target: "infinity_server::services::contracts::lifecycle", "contracts: {me} bid {amount} ISK on auction {id}");
+    info!(target: "infinity_server::services::contracts::lifecycle", "contracts: {me} bid {amount} cents on auction {id}");
     if buyout {
-        info!(target: "infinity_server::services::contracts::lifecycle", "contracts: auction {id} went to {me} for {amount} ISK");
+        info!(target: "infinity_server::services::contracts::lifecycle", "contracts: auction {id} went to {me} for {amount} cents");
     }
     Ok(Value::Bool(true))
 }
 
 /// An auction won: the items go to the winner at the start station, the bid to the issuer.
-async fn settle<R: ContractRuntime>(db: &(impl Executor + ?Sized), sde: &infinity_sde::Sde, outbox: &mut R::Outbox, k: &mut Contract, winner: wallet_ownership::FinancialOwner, amount: f64, bid_amount: IskAmount, now: i64) -> Result<(), CallError> {
+async fn settle<R: ContractRuntime>(db: &(impl Executor + ?Sized), sde: &infinity_sde::Sde, outbox: &mut R::Outbox, k: &mut Contract, winner: wallet_ownership::FinancialOwner, amount: i128, actor: i64, now: i64) -> Result<(), CallError> {
     let roots = escrowed_ids(db, k.id).await?;
     let preparation = custody::prepare::<R>(db, sde, &roots, &[]).await?;
     custody::hand_over::<R>(db, sde, outbox, &roots, custody::receiving(winner.id, k.start), -k.id, &preparation, &[]).await?;
-    wallet_ownership::credit(db, outbox, crate::contracts::ownership::issuer_owner(&k), bid_amount).await?;
-    wallet_ownership::credit(db, outbox, crate::contracts::ownership::issuer_owner(&k), IskAmount::from_isk(k.paid_deposit)?).await?;
-    wallet_ownership::debit(db, outbox, crate::contracts::ownership::issuer_owner(&k), IskAmount::from_isk(super::fees::sales_tax_amount(amount, k.auction_tax_rate, k.auction_tax_maximum))?).await?;
+    money::credit(db, outbox, ownership::issuer_owner(k), amount, k.id, money::AUCTION_SOLD, winner.id, actor, now).await?;
+    money::credit(db, outbox, ownership::issuer_owner(&k), k.paid_deposit, k.id, money::DEPOSIT_REFUND, infinity_core::consts::OWNER_SCC, actor, now).await?;
+    money::debit(db, outbox, ownership::issuer_owner(k), super::fees::sales_tax_amount(amount, k.auction_tax_rate, k.auction_tax_maximum), k.id, money::TAX, infinity_core::consts::OWNER_SCC, actor, now).await?;
     k.acceptor = winner.id;
     k.acceptor_wallet_key = winner.wallet_key;
     set_status(db, k, STATUS_FINISHED, now).await?;
     contract_dao::clear_deposit(db, k.id).await.map_err(db_err)?;
-    k.paid_deposit = 0.0;
+    k.paid_deposit = 0;
     ownership::tell(db, outbox, crate::contracts::ownership::issuer_owner(&k).id, "OnContractCompleted", k.id).await?;
     ownership::tell(db, outbox, winner.id, "OnContractCompleted", k.id).await?;
     Ok(())
@@ -623,6 +656,7 @@ where C: TransactionContext<R::Outbox>, R: ContractRuntime,
     let _trading = lock().await;
     let now = filetime_now();
     let (db, sde, world) = (c.db, c.sde, c.runtime);
+    let actor = c.session.int("charid").unwrap_or(0);
     db.transaction(
         |db, outbox: &mut R::Outbox| {
             let sde = sde.clone();
@@ -636,7 +670,7 @@ where C: TransactionContext<R::Outbox>, R: ContractRuntime,
                 }
                 if k.kind == TYPE_AUCTION {
                     if let Some(bid) = shared::top_bid(db, id).await.map_err(db_err)? {
-                        settle::<R>(db, &sde, outbox, &mut k, wallet_ownership::FinancialOwner { id: bid.bidder_id, wallet_key: bid.wallet_key }, bid.amount, IskAmount::from_isk(bid.amount)?, now).await?;
+                        settle::<R>(db, &sde, outbox, &mut k, wallet_ownership::FinancialOwner { id: bid.bidder_id, wallet_key: bid.wallet_key }, bid.amount, actor, now).await?;
                     }
                 }
                 Ok(Value::None)
@@ -654,13 +688,13 @@ pub async fn settle_expired<C: TransactionContext<R::Outbox>, R: ContractRuntime
         let id = k.id;
         let settled = settle_expired_candidate(db, sde, world, id, now).await?;
         if let Some((winner, amount)) = settled {
-            info!(target: "infinity_server::services::contracts::lifecycle", "contracts: auction {id} went to {winner} for {amount} ISK");
+            info!(target: "infinity_server::services::contracts::lifecycle", "contracts: auction {id} went to {winner} for {amount} cents");
         }
     }
     Ok(())
 }
 
-pub async fn settle_expired_candidate<C: TransactionContext<R::Outbox>, R: ContractRuntime>(db: &C, sde: &Arc<infinity_sde::Sde>, world: &R, id: i64, now: i64) -> Result<Option<(i64, f64)>, CallError> {
+pub async fn settle_expired_candidate<C: TransactionContext<R::Outbox>, R: ContractRuntime>(db: &C, sde: &Arc<infinity_sde::Sde>, world: &R, id: i64, now: i64) -> Result<Option<(i64, i128)>, CallError> {
     db.transaction(
         |db, outbox: &mut R::Outbox| {
             let sde = sde.clone();
@@ -670,7 +704,8 @@ pub async fn settle_expired_candidate<C: TransactionContext<R::Outbox>, R: Contr
                     return Ok(None);
                 }
                 if let Some(bid) = shared::top_bid(db, id).await.map_err(db_err)? {
-                    settle::<R>(db, &sde, outbox, &mut k, wallet_ownership::FinancialOwner { id: bid.bidder_id, wallet_key: bid.wallet_key }, bid.amount, IskAmount::from_isk(bid.amount)?, now).await?;
+                    let actor = k.issuer;
+                    settle::<R>(db, &sde, outbox, &mut k, wallet_ownership::FinancialOwner { id: bid.bidder_id, wallet_key: bid.wallet_key }, bid.amount, actor, now).await?;
                     Ok(Some((bid.bidder_id, bid.amount)))
                 } else {
                     Ok(None)

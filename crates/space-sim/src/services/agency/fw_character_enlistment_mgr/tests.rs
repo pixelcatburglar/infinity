@@ -28,13 +28,13 @@ async fn refusal_preserves_character_and_connection_state() {
         let args = [Value::Int(infinity_core::consts::FACTION_CALDARI)];
         client.session.apply(vec![("corpid", Value::Int(1_000_001))]);
         let empty_kwargs = Value::Dict(vec![]);
-        let whitelist = Call { service: "fwCharacterEnlistmentMgr", method: "GetCorpAllowedEnlistmentFactions", args: &[], kwargs: &empty_kwargs, bound: false, bind_params: None };
+        let whitelist = Call { request: None, service: "fwCharacterEnlistmentMgr", method: "GetCorpAllowedEnlistmentFactions", args: &[], kwargs: &empty_kwargs, bound: false, bind_params: None };
         assert_eq!(services::dispatch(&mut client, &whitelist).await.unwrap(), Value::list(WARFARE_FACTIONS.map(Value::Int)));
         client.session.apply(vec![("corpid", Value::Int(corporation))]);
         let selected = [Value::list([Value::Int(infinity_core::consts::FACTION_CALDARI)])];
-        let set = Call { service: "fwCharacterEnlistmentMgr", method: "SetMyCorpAllowedEnlistmentFactions", args: &selected, kwargs: &empty_kwargs, bound: false, bind_params: None };
+        let set = Call { request: None, service: "fwCharacterEnlistmentMgr", method: "SetMyCorpAllowedEnlistmentFactions", args: &selected, kwargs: &empty_kwargs, bound: false, bind_params: None };
         assert_eq!(services::dispatch(&mut client, &set).await.unwrap(), Value::None);
-        let whitelist = Call { service: "fwCharacterEnlistmentMgr", method: "GetCorpAllowedEnlistmentFactions", args: &[], kwargs: &empty_kwargs, bound: false, bind_params: None };
+        let whitelist = Call { request: None, service: "fwCharacterEnlistmentMgr", method: "GetCorpAllowedEnlistmentFactions", args: &[], kwargs: &empty_kwargs, bound: false, bind_params: None };
         assert_eq!(services::dispatch(&mut client, &whitelist).await.unwrap(), selected[0]);
         let malformed = [Value::None, Value::Int(1)];
         let kwargs = Value::Dict(vec![(Value::str("unexpected"), Value::Bool(true))]);
@@ -46,13 +46,13 @@ async fn refusal_preserves_character_and_connection_state() {
             for (method, arguments, kw) in [("CreateMyDirectEnlistment", &args[..], &empty_kwargs), ("RemoveMyDirectEnlistment", &[][..], &empty_kwargs), ("CreateMyDirectEnlistment", &malformed[..], &kwargs), ("RemoveMyDirectEnlistment", &malformed[..], &kwargs)] {
                 let before = snapshot(&test_db, fixture.character).await;
                 let foreign_before = snapshot(&test_db, foreign.character).await;
-                let enlistment = services::dispatch(&mut client, &Call { service: "fwCharacterEnlistmentMgr", method: "GetMyEnlistment", args: &[], kwargs: &empty_kwargs, bound: false, bind_params: None }).await.unwrap();
-                let cooldown = services::dispatch(&mut client, &Call { service: "fwCharacterEnlistmentMgr", method: "GetMyDirectEnlistmentCooldownTimestamp", args: &[], kwargs: &empty_kwargs, bound: false, bind_params: None }).await.unwrap();
+                let enlistment = services::dispatch(&mut client, &Call { request: None, service: "fwCharacterEnlistmentMgr", method: "GetMyEnlistment", args: &[], kwargs: &empty_kwargs, bound: false, bind_params: None }).await.unwrap();
+                let cooldown = services::dispatch(&mut client, &Call { request: None, service: "fwCharacterEnlistmentMgr", method: "GetMyDirectEnlistmentCooldownTimestamp", args: &[], kwargs: &empty_kwargs, bound: false, bind_params: None }).await.unwrap();
                 assert_eq!(enlistment, Value::tuple([Value::None, Value::None, Value::None]));
                 assert_eq!(cooldown, Value::Int(0));
                 let session: Vec<_> = client.session.attributes().map(|(k, v)| (k.to_owned(), v.clone())).collect();
                 let outbox = client.outbox.len();
-                let call = Call { service: "fwCharacterEnlistmentMgr", method, args: arguments, kwargs: kw, bound: false, bind_params: None };
+                let call = Call { request: None, service: "fwCharacterEnlistmentMgr", method, args: arguments, kwargs: kw, bound: false, bind_params: None };
                 let Err(CallError::User { msg, dict }) = services::dispatch(&mut client, &call).await else { panic!("expected refusal") };
                 assert_eq!(msg, messages::MSG_CUSTOM_NOTIFY);
                 assert_eq!(dict, vec![("notify".into(), Value::unicode(messages::faction_warfare::UNAVAILABLE))]);
@@ -60,8 +60,8 @@ async fn refusal_preserves_character_and_connection_state() {
                 assert_eq!(marshal::loads(&marshal::dumps(&error)).unwrap(), error);
                 assert_eq!(snapshot(&test_db, fixture.character).await, before);
                 assert_eq!(snapshot(&test_db, foreign.character).await, foreign_before);
-                assert_eq!(services::dispatch(&mut client, &Call { service: "fwCharacterEnlistmentMgr", method: "GetMyEnlistment", args: &[], kwargs: &empty_kwargs, bound: false, bind_params: None }).await.unwrap(), enlistment);
-                assert_eq!(services::dispatch(&mut client, &Call { service: "fwCharacterEnlistmentMgr", method: "GetMyDirectEnlistmentCooldownTimestamp", args: &[], kwargs: &empty_kwargs, bound: false, bind_params: None }).await.unwrap(), cooldown);
+                assert_eq!(services::dispatch(&mut client, &Call { request: None, service: "fwCharacterEnlistmentMgr", method: "GetMyEnlistment", args: &[], kwargs: &empty_kwargs, bound: false, bind_params: None }).await.unwrap(), enlistment);
+                assert_eq!(services::dispatch(&mut client, &Call { request: None, service: "fwCharacterEnlistmentMgr", method: "GetMyDirectEnlistmentCooldownTimestamp", args: &[], kwargs: &empty_kwargs, bound: false, bind_params: None }).await.unwrap(), cooldown);
                 assert_eq!(client.session.attributes().map(|(k, v)| (k.to_owned(), v.clone())).collect::<Vec<_>>(), session);
                 assert_eq!(client.outbox.len(), outbox);
                 let mut byte = [0];

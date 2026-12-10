@@ -38,7 +38,7 @@ async fn committed_terminal_outlives_caller_and_cannot_replay() {
             carrier.sde.types.get(npc_type).unwrap(), 1, position, infinity_core::time::now_ms(), None).await.unwrap();
         let empty = Value::Dict(vec![]);
         let args = [Value::Int(target)];
-        let call = infinity_service::call::Call { service: "dogmaIM", method: "AddTarget", args: &args, kwargs: &empty, bound: true, bind_params: None };
+        let call = infinity_service::call::Call { request: None, service: "dogmaIM", method: "AddTarget", args: &args, kwargs: &empty, bound: true, bind_params: None };
         crate::services::dispatch(&mut client, &call).await.unwrap();
         let owner = carrier.owner;
         tokio::time::timeout(Duration::from_secs(30), async {

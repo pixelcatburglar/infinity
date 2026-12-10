@@ -209,7 +209,7 @@ async fn focused(script: i32, actual: i32, optimal: f64, jamming: JammingType) {
     let target = create_ship(&db, target_hull, ShipLocation::Space { system: lowsec }, &[
         ShipItemSpec { type_id: mwd_type, flag_id: FLAG_MED_SLOT_FIRST, quantity: 1, singleton: true, online: true, attributes: &[] }]).await.unwrap();
     let (scripted, bare, mwd_item) = (source.items[0], source.items[1], target.items[0]);
-    infinity_storage::dao::items::combat::apply_loads(&db, source.ship, &[(scripted, FLAG_HI_SLOT_FIRST, script, 1, 1)]).await.unwrap();
+    assert!(infinity_storage::dao::items::combat::apply_loads(&db, source.ship, &[(scripted, FLAG_HI_SLOT_FIRST, script, 1, 1, None)]).await.unwrap());
     let world = World::new(db.clone(), sde.clone(), 1);
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
     world.register_pilot(source.character, tx.clone());

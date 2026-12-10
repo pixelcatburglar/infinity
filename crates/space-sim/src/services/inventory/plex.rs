@@ -1,16 +1,24 @@
-//! PLEX conversion between an account vault and a personal NPC-station hangar.
+//! PLEX conversion between an account vault and personal inventory or trade escrow.
 //! Mirrors invCache and the PLEX vault listeners; uses game.items and the vault ledger.
-//! Structures, corporate custody and direct-trade withdrawals are not supported.
+//! Structures, corporate custody and bound-item deposits are unsupported:
+//! account vault balances cannot represent instance bindings.
 use std::collections::BTreeMap;
 use marshal::Value;
 use infinity_core::{consts::{FLAG_HANGAR, IX_LOCATION_ID, IX_STACK_SIZE, TYPE_PLEX}, messages};
-use {crate::{client::Client, db::outbox::Outbox}, infinity_storage::dao::{accounts::plex, characters::persistence, items::{loading::ItemQuery, quantities::{self, QuantityChange}, transfers}, trades}}; use infinity_service::call::{db_err, notify_error, Call, CallError, CallResult}; use infinity_service::items::load_items; use infinity_economy::plex_vault; use infinity_economy::plex_vault::{VaultAudience, VaultChange, VaultContext, VaultKind};
+use {crate::{client::Client, db::outbox::Outbox}, infinity_storage::dao::{accounts::plex, characters::persistence, items::{loading::ItemQuery, quantities::{self, QuantityChange}, transfers}}}; use infinity_service::call::{db_err, notify_error, Call, CallError, CallResult}; use infinity_service::items::load_items; use infinity_economy::plex_vault; use infinity_economy::plex_vault::{VaultAudience, VaultChange, VaultContext, VaultKind};
 use infinity_service::items::{notify_item_change, notify_item_removed};
 
 fn invalid() -> CallError { notify_error(messages::ITEM_NOT_AT_ORIGINAL_LOCATION) }
 
+mod withdrawal;
 pub(super) async fn convert(c: &mut Client, call: &Call<'_>, withdrawal: bool) -> CallResult {
     let args = call.args;
+    if withdrawal && args.get(2).and_then(Value::as_text).is_some_and(|v| v == "VaultToDirectTrade") {
+        return crate::services::trade::withdraw_plex(c, call).await;
+    }
+    if withdrawal && args.get(2).and_then(Value::as_text).is_some_and(|v| v == "VaultToInventory") {
+        return self::withdrawal::withdraw(c, call).await;
+    }
     let (location, amount, item) = if withdrawal {
         if args.len() != 4 || !args.get(2).and_then(Value::as_text).is_some_and(|v| v == "VaultToMarket") || infinity_service::call::value_int(args.get(3)) != Some(i64::from(FLAG_HANGAR)) { return Err(invalid()); }
         (infinity_service::call::value_int(args.get(1)), infinity_service::call::value_positive_id(args.first()), None)
@@ -42,7 +50,14 @@ pub(super) async fn convert(c: &mut Client, call: &Call<'_>, withdrawal: bool) -
                 item_id
             } else {
                 let item_id = item.ok_or_else(invalid)?;
-                if !trades::reserved(tx, &[item_id]).await.map_err(db_err)?.is_empty() { return Err(notify_error(messages::trade::TRADE_ITEM_RESERVED)); }
+                let _items = infinity_service::items::custody::lock_items(tx, &sde,
+                    &[infinity_storage::dao::items::parent_locks::LockRequest {
+                        item_id, strength: infinity_storage::dao::items::parent_locks::LockStrength::Update,
+                    }], &[]).await?;
+                if infinity_storage::dao::items::soul_bound::bindings(tx, &[item_id]).await.map_err(db_err)?.contains_key(&item_id) {
+                    return Err(invalid());
+                }
+                if !infinity_storage::dao::items::reservations::reserved(tx, &[item_id]).await.map_err(db_err)?.is_empty() { return Err(notify_error(messages::trade::TRADE_ITEM_RESERVED)); }
                 let row = load_items(tx, &sde, ItemQuery::Id(item_id)).await.map_err(db_err)?.into_iter().next().ok_or_else(invalid)?;
                 if row.type_id != TYPE_PLEX || row.owner_id != character || row.location_id != location || row.flag_id != FLAG_HANGAR || row.singleton { return Err(invalid()); }
                 if amount > row.quantity { return Err(notify_error(messages::INSUFFICIENT_ITEM_QUANTITY)); }
@@ -61,3 +76,4 @@ pub(super) async fn convert(c: &mut Client, call: &Call<'_>, withdrawal: bool) -
 }
 
 #[cfg(all(test, feature = "tests-inventory"))] mod tests;
+#[cfg(all(test, feature = "tests-inventory"))] mod withdrawal_capture;

@@ -82,7 +82,7 @@ async fn carrier_loss_conserves_members_and_reloads_survivor() {
         let (sender, _notices) = tokio::sync::mpsc::unbounded_channel();
         world.register_pilot(character, sender.clone());
         let _pilot = world.bind_pilot(character, sender, None, None).unwrap();
-        world.set_online_session(character, Some(infinity_core::session::OnlineSession {
+        world.set_online_session(character, Some(infinity_core::session::OnlineSession { corp_account_key: None,
             character_id: character, user_id: Some(fixture.account), session_id: 1,
             ship_id: Some(root), station_id: None, system_id: Some(system), corporation_id: Some(1),
             alliance_id: None, faction_id: None, fleet_id: None, role: 0, corporation_role: 0,
@@ -142,7 +142,7 @@ async fn carrier_loss_conserves_members_and_reloads_survivor() {
             let input = input.clone();
             let identity = identity.clone();
             Box::pin(async move {
-                let prepared = prepare_player_loss(tx, &sde, &identity, &input, None, &Default::default(), outbox).await?.expect("real carrier loss");
+                let prepared = prepare_player_loss(tx, &sde, &identity, &input, None, &Default::default(), outbox, None).await?.expect("real carrier loss");
                 destroy_ship_in_transaction(tx, outbox, &identity, &sde, &input, prepared, None, &[], &[])
                     .await.map(|(outcome, _)| outcome)
             })

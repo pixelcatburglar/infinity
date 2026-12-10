@@ -1,17 +1,22 @@
 //! Shared ordinary and automated mail delivery, mirroring `eve/client/script/ui/services/mail/mailSvc.py`.
-//! Uses mail message/status tables and active character, corporation and mailing-list membership.
-//! Message, status and reply/forward writes commit together before notifications.
-//! Alliance delivery is not supported.
+//! Uses mail message/status tables and active character, corporation, alliance and list membership.
+//! Message, status, reply/forward writes, list charges and ordinary-send facts commit together.
+//! Historical mailbox copies survive later organization departures.
 
 use infinity_service::call::{db_err, notify_error, CallError};
 use super::{mailing_lists, MAX_BODY, MAX_RECIPIENTS, MAX_TITLE, STATUS_AUTOMATED, STATUS_READ};
 use infinity_core::time::filetime_now;
 use infinity_core::consts::FILETIME_MINUTE;
-use infinity_storage::dao::{characters, mail};
+use infinity_storage::dao::{characters, mail, alliances, corporations::{registry, settings}};
+use infinity_service::corporation as permissions;
+use crate::orgs::ROLE_CHAT_MANAGER;
 use infinity_storage::{Executor, transaction::TransactionContext};
 use infinity_service::outbox::Notifications;
 use super::runtime::CommunicationRuntime;
 use infinity_core::messages;
+use infinity_economy::{market, wallets::{journal, ownership::FinancialOwner}};
+use infinity_storage::dao::wallets::journal::Entry;
+use infinity_core::consts::wallets::REF_PLAYER_DONATION;
 use marshal::Value;
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -26,6 +31,8 @@ const LABEL_INBOX: i32 = 1;
 const LABEL_SENT: i32 = 2;
 /// Client appConst.mailLabel corporation bit.
 const LABEL_CORPORATION: i32 = 4;
+/// Client appConst.mailLabel alliance bit.
+const LABEL_ALLIANCE: i32 = 8;
 
 pub struct SendMail {
     pub to_chars: Vec<i64>,
@@ -63,6 +70,9 @@ pub async fn deliver(ex: &(impl Executor + ?Sized), outbox: &mut (impl Notificat
 }
 
 async fn deliver_to(ex: &(impl Executor + ?Sized), outbox: &mut (impl Notifications + ?Sized), input: &Delivery, group: &[i64]) -> Result<i64, CallError> {
+    let organization_label = if let Some(owner) = input.to_corp {
+        if alliances::exists(ex, owner).await.map_err(db_err)? { LABEL_ALLIANCE } else { LABEL_CORPORATION }
+    } else { 0 };
     let to_text = input.to_chars.iter().map(i64::to_string).collect::<Vec<_>>().join(",");
     let id = mail::insert_message(ex, input.sender, &to_text, input.to_list, input.to_corp, &input.title, &input.body, input.sent).await.map_err(db_err)?;
     let mut recipients: BTreeSet<i64> = group.iter().copied().collect();
@@ -74,7 +84,7 @@ async fn deliver_to(ex: &(impl Executor + ?Sized), outbox: &mut (impl Notificati
     let rows: Vec<_> = recipients.iter().map(|&ch| {
         let explicit = input.to_chars.contains(&ch);
         let mut labels = if explicit { LABEL_INBOX } else { 0 };
-        if input.to_corp.is_some() { labels |= LABEL_CORPORATION; }
+        labels |= organization_label;
         if !input.automated && ch == input.sender { labels |= LABEL_SENT; }
         let status = if input.automated { STATUS_AUTOMATED } else if ch == input.sender && !explicit && input.to_list.is_none() && input.to_corp.is_none() { STATUS_READ } else { 0 };
         (ch, status, labels)
@@ -106,18 +116,25 @@ pub async fn send_mail<R: CommunicationRuntime>(db: &impl TransactionContext<R::
     validate_content(&input.title, &input.body)?;
     input.to_chars.sort_unstable();
     input.to_chars.dedup();
-    let sent = filetime_now() / FILETIME_MINUTE * FILETIME_MINUTE;
+    let occurred_at = filetime_now();
+    let sent = occurred_at / FILETIME_MINUTE * FILETIME_MINUTE;
     let mut originals = [(input.reply_to, STATUS_REPLIED), (input.forwarded_from, STATUS_FORWARDED)];
     originals.sort_by_key(|(id, _)| *id);
     let delivery = Arc::new(Delivery {
         sender: me, to_chars: input.to_chars, to_list: input.to_list, to_corp: input.to_corp,
         title: input.title, body: input.body, sent, recipients: Vec::new(), automated: false,
     });
+    let organization_corp = if delivery.to_corp.is_some() {
+        Some(permissions::load(db, me).await?.filter(|a| a.live).ok_or_else(|| notify_error(messages::mail::SELECT_CHARACTER))?.corporation)
+    } else { None };
+    // A list send may mutate two personal wallets; retain the shared economy lock
+    // through commit and dispatch. Personal/organization mail does not acquire it.
+    let _economy = if delivery.to_list.is_some() { Some(market::lock().await) } else { None };
     db.transaction(
         |tx, outbox: &mut R::Outbox| {
             let input = Arc::clone(&delivery);
             Box::pin(async move {
-                if input.to_list.is_none() && characters::lookup::find(tx, "", Some(me)).await.map_err(db_err)?.is_none() {
+                if input.to_list.is_none() && input.to_corp.is_none() && characters::lookup::find(tx, "", Some(me)).await.map_err(db_err)?.is_none() {
                     return Err(notify_error(messages::mail::SELECT_CHARACTER));
                 }
                 for &ch in &input.to_chars {
@@ -128,18 +145,49 @@ pub async fn send_mail<R: CommunicationRuntime>(db: &impl TransactionContext<R::
                 let recipients = if let Some(list_id) = input.to_list {
                     let list = infinity_storage::dao::mailing_lists::get_for_update(tx, list_id).await.map_err(db_err)?
                         .ok_or_else(|| notify_error(messages::mail::LIST_NOT_FOUND))?;
-                    mailing_lists::authorize_sender(tx, &list, me).await?;
-                    infinity_storage::dao::mailing_lists::recipient_ids(tx, list_id).await.map_err(db_err)?
-                } else if let Some(corp) = input.to_corp {
-                    if characters::crimewatch::corporation(tx, me).await.map_err(db_err)? != Some(corp) {
-                        return Err(notify_error(messages::MAIL_ONLY_TO_OWN_CORPORATION));
+                    let cost = mailing_lists::authorize_sender(tx, &list, me).await?;
+                    if !cost.is_zero() {
+                        // The charge is a bilateral personal-wallet transfer, not
+                        // a communications-authority service tax.
+                        let entry = Entry {
+                            actor_id: me, entry_type_id: REF_PLAYER_DONATION, owner_id1: me,
+                            owner_id2: list.owner_id, reference_id: list_id,
+                            created_at: occurred_at, description: messages::mail::LIST_MAIL_CHARGE,
+                            market_transaction_id: None, order_id: None, side: 0,
+                        };
+                        journal::transfer(tx, outbox, FinancialOwner::cash(me), FinancialOwner::cash(list.owner_id), cost, &entry).await?;
                     }
-                    characters::members::active_ids(tx, corp).await.map_err(db_err)?
+                    infinity_storage::dao::mailing_lists::recipient_ids(tx, list_id).await.map_err(db_err)?
+                } else if let Some(owner) = input.to_corp {
+                    let corp = organization_corp.ok_or_else(|| notify_error(messages::mail::SELECT_CHARACTER))?;
+                    if !registry::lock_admission(tx, &[owner], &[corp], &[me]).await.map_err(db_err)? {
+                        return Err(notify_error(messages::INSUFFICIENT_ROLE_FOR_OPERATION));
+                    }
+                    let authority = permissions::load(tx, me).await?.filter(|a| a.live && a.corporation == corp)
+                        .ok_or_else(|| notify_error(messages::INSUFFICIENT_ROLE_FOR_OPERATION))?;
+                    if owner == corp {
+                        let restricted = settings::mail_restriction(tx, corp).await.map_err(db_err)?
+                            .ok_or_else(|| notify_error(messages::MAIL_ONLY_TO_OWN_CORPORATION))?;
+                        if restricted && !permissions::allows(&authority, corp, ROLE_CHAT_MANAGER) {
+                            return Err(notify_error(messages::INSUFFICIENT_ROLE_FOR_OPERATION));
+                        }
+                        characters::members::active_ids(tx, corp).await.map_err(db_err)?
+                    } else {
+                        let membership = alliances::corporation_membership(tx, corp).await.map_err(db_err)?
+                            .filter(|m| m.alliance == owner)
+                            .ok_or_else(|| notify_error(messages::INSUFFICIENT_ROLE_FOR_OPERATION))?;
+                        if !alliances::exists(tx, membership.alliance).await.map_err(db_err)?
+                            || !permissions::allows(&authority, corp, ROLE_CHAT_MANAGER) {
+                            return Err(notify_error(messages::INSUFFICIENT_ROLE_FOR_OPERATION));
+                        }
+                        alliances::pilots(tx, Some(owner), None).await.map_err(db_err)?
+                    }
                 } else { Vec::new() };
                 let id = deliver_to(tx, outbox, &input, &recipients).await?;
                 for (original, bit) in originals {
                     if original > 0 { mail::mark_original(tx, original, me, bit).await.map_err(db_err)?; }
                 }
+                super::runtime::MailEvents::mail_sent(outbox, me, id, occurred_at);
                 Ok(id)
             })
         },

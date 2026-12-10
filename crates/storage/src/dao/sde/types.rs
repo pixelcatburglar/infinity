@@ -1,7 +1,7 @@
 //! Startup inventory and dogma association projections from typed `sde` tables.
-//! This DAO has no direct client mirror; an attribute consumer is
+//! Native types supply `isisGroupID` for `evetypes.GetShipGroupID`; dogma consumers include
 //! `eve/common/script/dogma/baseDogmaLocation.py:1960-1967`.
-//! Only consumed columns are loaded, not raw JSON.
+//! Only consumed columns are projected, not whole native documents.
 use crate::Executor;
 use tokio_postgres::Row;
 
@@ -12,6 +12,7 @@ fn type_from_row(row: &Row) -> TypeRow {
             type_id: row.get("type_id"),
             group_id: row.get("group_id"),
             category_id: row.get("category_id"),
+            ship_class: row.get("ship_class"),
             name: row.get("name"),
             lower_name: row.get("lower_name"),
             mass: row.get("mass"),
@@ -20,6 +21,7 @@ fn type_from_row(row: &Row) -> TypeRow {
             radius: row.get("radius"),
             portion_size: row.get("portion_size"),
             base_price: row.get("base_price"),
+            meta_level: row.get("meta_level"),
             published: row.get("published"),
             market_group_id: row.get("market_group_id"),
             race_id: row.get("race_id"),
@@ -27,7 +29,7 @@ fn type_from_row(row: &Row) -> TypeRow {
         }
 }
 pub async fn types(ex: &(impl Executor + ?Sized)) -> Result<Vec<TypeRow>, crate::Error> {
-    Ok(ex.query("SELECT type_id, group_id, category_id, name, lower(name) AS lower_name, mass::float8 AS mass, capacity::float8 AS capacity, volume::float8 AS volume, radius::float8 AS radius, portion_size, base_price::float8 AS base_price, published, market_group_id, race_id, icon_id FROM sde.inv_types ORDER BY type_id", &[]).await?.iter().map(type_from_row).collect())
+    Ok(ex.query("SELECT t.type_id, t.group_id, t.category_id, (n.data->>'isisGroupID')::integer AS ship_class, t.name, lower(t.name) AS lower_name, t.mass::float8 AS mass, t.capacity::float8 AS capacity, t.volume::float8 AS volume, t.radius::float8 AS radius, t.portion_size, t.base_price::float8 AS base_price, (n.data->>'metaLevel')::bigint AS meta_level, t.published, t.market_group_id, t.race_id, t.icon_id FROM sde.inv_types t LEFT JOIN sde_native.types n ON n.key = t.type_id::text ORDER BY t.type_id", &[]).await?.iter().map(type_from_row).collect())
 }
 fn group_from_row(row: &Row) -> GroupRow {
         GroupRow {

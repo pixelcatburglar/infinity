@@ -30,9 +30,9 @@ async fn custody_preserves_identity_and_isolates_generic_readers() {
     let locks = infinity_storage::dao::items::parent_locks::lock(&tx, &[], &[infinity_storage::dao::items::parent_locks::LockRequest {
         item_id: item, strength: infinity_storage::dao::items::parent_locks::LockStrength::Update,
     }]).await.unwrap();
-    infinity_storage::dao::items::transfers::hand_over(&tx, &[infinity_storage::dao::items::transfers::Transfer {
+    assert!(infinity_storage::dao::items::transfers::hand_over(&tx, &[infinity_storage::dao::items::transfers::Transfer {
         item_id: item, owner: owner + 1, location: 2, flag: 1,
-    }], &[item], &locks, &[]).await.unwrap();
+    }], &[item], &locks, &[]).await.unwrap());
     assert_eq!(list(&tx, owner, clone.clone_id).await.unwrap()[0].item_id, item);
     assert!(list(&tx, owner + 1, clone.clone_id).await.unwrap().is_empty());
     assert!(!activate(&tx, owner + 1, clone.clone_id, item).await.unwrap());

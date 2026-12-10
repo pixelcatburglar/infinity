@@ -1,12 +1,16 @@
 //! Direct player trades in station hangars, mirroring `pvptradesvc.py` and
 //! `pvptradewnd.py`. Durable state is stored in `game.trades` and
 //! `game.trade_items`; the in-memory index is a post-commit cache only.
-//! Corporation items, fitted modules, charges and PLEX-vault transfers are not
-//! supported. Idle trades are cancelled by the durable scheduler.
+//! Corporation items, fitted modules and charges are not supported. Vault PLEX
+//! becomes physical escrow; idle trades use the existing durable cancellation job.
 mod session;
 mod settle;
 mod trade_mgr;
 mod timeout;
+mod plex;
+#[cfg(all(test, any(feature = "tests-inventory", feature = "tests-economy")))]
+#[path = "tests/withdrawal_capture.rs"]
+pub(crate) mod withdrawal_capture;
 
 use std::{collections::HashMap, sync::{Mutex, OnceLock}};
 use {crate::{client::Client, db::outbox::{Effect, Outbox}, space::World}, infinity_storage::dao::trades::Trade}; use infinity_service::call::{Call, CallError, CallResult};
@@ -35,6 +39,10 @@ pub(super) fn timeout_registration() -> crate::scheduler::Registration { timeout
 
 pub(super) async fn route(c: &mut Client, call: &Call<'_>) -> CallResult {
     trade_mgr::dispatch(c, call).await
+}
+
+pub(crate) async fn withdraw_plex(c: &mut Client, call: &Call<'_>) -> CallResult {
+    plex::withdraw(c, call).await
 }
 
 pub(crate) async fn abort_for_char(ex: &(impl infinity_storage::Executor + ?Sized), sde: &infinity_sde::Sde, outbox: &mut Outbox<TradeEffect>, char_id: i64) -> Result<(), CallError> {

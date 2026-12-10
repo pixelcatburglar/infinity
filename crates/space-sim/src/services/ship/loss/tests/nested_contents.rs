@@ -164,7 +164,7 @@ async fn piloted_loss(db: &Db, sde: &Arc<infinity_sde::Sde>, character: i64, shi
             let input = input.clone();
             let loaded = loaded.to_vec();
             Box::pin(async move {
-                let Some(prepared) = prepare_player_loss(tx, &sde, &identity, &input, None, &Default::default(), outbox).await? else {
+                let Some(prepared) = prepare_player_loss(tx, &sde, &identity, &input, None, &Default::default(), outbox, None).await? else {
                     return Ok(None);
                 };
                 destroy_ship_in_transaction(tx, outbox, &identity, &sde, &input, prepared, None, &loaded, &[]).await.map(|(outcome, _)| outcome)
@@ -239,8 +239,8 @@ async fn deep_foreign_owned_closure_drops_and_cleans_attachments() {
             db.execute("INSERT INTO game.dynamic_item_modifiers (item_id, attribute_id, factor) VALUES ($1,$2,1.0) ON CONFLICT DO NOTHING", &[&id, &TEST_ATTR]).await.unwrap();
             db.execute("INSERT INTO game.insurance (ship_id, owner_id, type_id, fraction, start_date, end_date) VALUES ($1,$2,$3,1.0,1,$4) ON CONFLICT DO NOTHING", &[&id, &character, &hull, &i64::MAX]).await.unwrap();
         }
-        item_combat::apply_loads(&db, root, &[(root_module, FLAG_FITTING_FIRST, charge_kind, 3, 0)]).await.unwrap();
-        item_combat::apply_loads(&db, nested, &[(nested_module, FLAG_FITTING_FIRST, charge_kind, 2, 0)]).await.unwrap();
+        assert!(item_combat::apply_loads(&db, root, &[(root_module, FLAG_FITTING_FIRST, charge_kind, 3, 0, None)]).await.unwrap());
+        assert!(item_combat::apply_loads(&db, nested, &[(nested_module, FLAG_FITTING_FIRST, charge_kind, 2, 0, None)]).await.unwrap());
         item_combat::move_bank(&db, root, root_module, root_slave).await.unwrap();
         item_combat::move_bank(&db, nested, nested_module, nested_slave).await.unwrap();
         db.execute("INSERT INTO game.blueprints (item_id, material_efficiency, time_efficiency, runs) VALUES ($1,7,6,3) ON CONFLICT DO NOTHING", &[&blueprint]).await.unwrap();
@@ -266,18 +266,18 @@ async fn deep_foreign_owned_closure_drops_and_cleans_attachments() {
         }).await.unwrap();
         // Reservations are created only after the two consumes: a pending
         // reservation on this flag cold-loads the slot pending, refusing use.
-        let unrelated_reload = pending_reloads::insert(&db, foreign, outside, outside_module, FLAG_FITTING_FIRST, charge_kind, 1, FLAG_CARGO, outside).await.unwrap();
+        let unrelated_reload = pending_reloads::insert(&db, foreign, outside, outside_module, FLAG_FITTING_FIRST, charge_kind, 1, FLAG_CARGO, outside, None).await.unwrap();
         // Reservation matrix: destroyed weapon + destroyed source, destroyed
         // weapon + external source, external weapon + destroyed source.
-        let doomed_both = pending_reloads::insert(&db, character, root, root_module, FLAG_FITTING_FIRST, charge_kind, 1, FLAG_CARGO, outer).await.unwrap();
-        let doomed_external_source = pending_reloads::insert(&db, character, root, root_module, FLAG_FITTING_FIRST, charge_kind, 1, FLAG_CARGO, outside_stack).await.unwrap();
-        let doomed_external_weapon = pending_reloads::insert(&db, foreign, outside, outside_module, FLAG_FITTING_FIRST, charge_kind, 1, FLAG_CARGO, nested_cargo).await.unwrap();
+        let doomed_both = pending_reloads::insert(&db, character, root, root_module, FLAG_FITTING_FIRST, charge_kind, 1, FLAG_CARGO, outer, None).await.unwrap();
+        let doomed_external_source = pending_reloads::insert(&db, character, root, root_module, FLAG_FITTING_FIRST, charge_kind, 1, FLAG_CARGO, outside_stack, None).await.unwrap();
+        let doomed_external_weapon = pending_reloads::insert(&db, foreign, outside, outside_module, FLAG_FITTING_FIRST, charge_kind, 1, FLAG_CARGO, nested_cargo, None).await.unwrap();
         // Physical source item deleted before capture: the reservation names a
         // source id that is already absent at snapshot time, exercising the
         // initially-absent source policy rather than the classifier's decision.
         let absent_source = item_in(&db, charge_kind, character, 1, FLAG_CARGO, 1, false).await;
         db.execute("DELETE FROM game.items WHERE item_id=$1", &[&absent_source]).await.unwrap();
-        let doomed_absent_source = pending_reloads::insert(&db, character, root, root_module, FLAG_FITTING_FIRST, charge_kind, 1, FLAG_CARGO, absent_source).await.unwrap();
+        let doomed_absent_source = pending_reloads::insert(&db, character, root, root_module, FLAG_FITTING_FIRST, charge_kind, 1, FLAG_CARGO, absent_source, None).await.unwrap();
         let outcome = piloted_loss(&db, &sde, character, root, system, hull, &loaded).await.unwrap();
         assert!(outcome.is_some(), "piloted loss must produce a capsule outcome");
         crate::services::tests::fixture::assert_consumed(&root_before, &crate::services::tests::fixture::carried_snapshot(&db, root_clone).await, character, None, root_clone.implant_type, root);
@@ -352,8 +352,8 @@ async fn forced_error_rolls_back_closure_and_publishes_nothing() {
         created.extend([outer, module]);
         db.execute("INSERT INTO game.ship_dirt (ship_item_id, dirt_timestamp) VALUES ($1, 7)", &[&root]).await.unwrap();
         db.execute("INSERT INTO game.item_attributes (item_id, attribute_id, value) VALUES ($1,$2,3.0)", &[&outer, &TEST_ATTR]).await.unwrap();
-        item_combat::apply_loads(&db, root, &[(module, FLAG_FITTING_FIRST, charge_kind, 5, 0)]).await.unwrap();
-        let doomed = pending_reloads::insert(&db, character, root, module, FLAG_FITTING_FIRST, charge_kind, 2, FLAG_CARGO, outer).await.unwrap();
+        assert!(item_combat::apply_loads(&db, root, &[(module, FLAG_FITTING_FIRST, charge_kind, 5, 0, None)]).await.unwrap());
+        let doomed = pending_reloads::insert(&db, character, root, module, FLAG_FITTING_FIRST, charge_kind, 2, FLAG_CARGO, outer, None).await.unwrap();
         infinity_storage::dao::insurance::insure(&db, root, character, hull, 1.0, 1, i64::MAX).await.unwrap();
         selection::set_ship(&db, character, root).await.unwrap();
         db.execute("UPDATE game.characters SET solar_system_id=$2, station_id=NULL WHERE character_id=$1", &[&character, &system]).await.unwrap();
@@ -369,7 +369,7 @@ async fn forced_error_rolls_back_closure_and_publishes_nothing() {
                 let input = input.clone();
                 let captured_tx = captured_tx.clone();
                 Box::pin(async move {
-                    let prepared = prepare_player_loss(tx, &sde2, &identity, &input, None, &Default::default(), outbox).await?.expect("piloted loss must prepare");
+                    let prepared = prepare_player_loss(tx, &sde2, &identity, &input, None, &Default::default(), outbox, None).await?.expect("piloted loss must prepare");
                     assert!(destroy_ship_in_transaction(tx, outbox, &identity, &sde2, &input, prepared, None, &[], &[]).await?.0.is_some());
                     let jobs = capture_recovery_jobs(tx, character).await; *captured_tx.lock().unwrap() = jobs;
                     Err(db_err(infinity_storage::Error::InvalidItemLockRequest("forced post-loss rollback")))
@@ -569,7 +569,7 @@ async fn pending_insert_between_capture_and_lock_retries_whole_loss_once() {
                     let sde3 = sde2.clone();
                     let input = input.clone();
                     Box::pin(async move {
-                        let prepared = prepare_player_loss(tx, &sde3, &identity, &input, None, &Default::default(), outbox).await?.expect("piloted loss must prepare");
+                        let prepared = prepare_player_loss(tx, &sde3, &identity, &input, None, &Default::default(), outbox, None).await?.expect("piloted loss must prepare");
                         destroy_ship_in_transaction(tx, outbox, &identity, &sde3, &input, prepared, None, &[], &[]).await.map(|(outcome, _)| outcome)
                     })
                 },
@@ -579,7 +579,7 @@ async fn pending_insert_between_capture_and_lock_retries_whole_loss_once() {
         // wait_blocked proves the loss backend sits inside its first item lock,
         // so its unlocked capture already ran without the drift reservation.
         wait_blocked(&db, holder_pid).await;
-        let drift = pending_reloads::insert(&db, character, root, module, FLAG_FITTING_FIRST, charge_kind, 4, FLAG_CARGO, source).await.unwrap();
+        let drift = pending_reloads::insert(&db, character, root, module, FLAG_FITTING_FIRST, charge_kind, 4, FLAG_CARGO, source, None).await.unwrap();
         holder.rollback().await.unwrap();
         let outcome = tokio::time::timeout(Duration::from_secs(60), loss).await.unwrap().unwrap();
         assert!(outcome.unwrap().is_some());

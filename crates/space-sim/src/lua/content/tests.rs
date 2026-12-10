@@ -1,12 +1,14 @@
 //! Pure policy behavior and registration rejection; no database is required.
 
 use super::*;
+mod council;
 
 fn package(source: &[u8]) -> Arc<Package> {
     let data = include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/lua/content/sovereignty/data/policy.json")).to_vec();
+    let version = serde_json::from_slice::<serde_json::Value>(&data).unwrap()["version"].as_str().unwrap().to_owned();
     Arc::new(Package {
-        row: package_row("sovereignty".into(), "1".into(), Vec::new(), source.to_vec(), data.clone()).unwrap(),
-        domain: PackageDomain::Sovereignty(policy::Values::parse(&data, "1").unwrap()),
+        row: package_row("sovereignty".into(), version.clone(), Vec::new(), source.to_vec(), data.clone()).unwrap(),
+        domain: PackageDomain::Sovereignty(policy::Values::parse(&data, &version).unwrap()),
         config: LuaConfig { call_budget_instructions: 10_000, instruction_hook_interval: 100, ..Default::default() },
     })
 }
@@ -106,7 +108,11 @@ fn duplicate_unknown_and_late_registrations_fail() {
     env.set("register", register.clone()).unwrap();
     let definitions = Arc::new(Mutex::new(ContentDefinitions::default()));
     let open = Arc::new(AtomicBool::new(true));
-    super::register(&lua, &register, definitions, open.clone(), &root, "sovereignty_content", source.to_vec(), &LuaConfig::default(), None, Arc::new(infinity_sde::testing::empty(crate::sde::dbuff::BINDING_BYTES, crate::tests::SUPER_WEAPON_CONTENT)), Arc::new(CanonicalPackages::default())).unwrap();
+    let sde = infinity_sde::testing::types::placement_fixture(
+        infinity_sde::testing::empty(crate::sde::dbuff::BINDING_BYTES, crate::tests::SUPER_WEAPON_CONTENT),
+        &[(infinity_core::consts::TYPE_SOVEREIGNTY_HUB, None)],
+    );
+    super::registration::register(&lua, &register, definitions, open.clone(), &root, "sovereignty_content", source.to_vec(), &LuaConfig::default(), None, sde, Arc::new(CanonicalPackages::default())).unwrap();
     lua.load(source.as_slice()).set_environment(env.clone()).exec().unwrap();
     assert!(lua.load(source.as_slice()).set_environment(env.clone()).exec().is_err());
     assert!(lua.load("register.content{key='other',schema_version=1,content_version='1',datasets={},state_schema='sovereignty_policy_v1',operations={},progress_rules={}}").set_environment(env.clone()).exec().is_err());

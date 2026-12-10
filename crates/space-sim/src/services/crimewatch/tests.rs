@@ -89,7 +89,7 @@ fn pursuit_follows_the_response_ticket_not_the_suspect_flag() {
 fn concord_guard_refuses_only_ignored_pilot() {
     crate::tests::init_config();
     let mut s = System::default(); s.insert(crate::services::effects::tests::fixture::ball(1, 1, 2, Some(2), 0.0));
-    let stats = crate::services::combat::groups_health::ShipStats { max: [100.0; 3], resonance: [[1.0; 4]; 3], shield_tau_ms: 1e30 };
+    let stats = crate::services::combat::groups_health::ShipStats { max: [100.0; 3], resonance: [[1.0; 4]; 3], shield_tau_ms: 1e30, shield_uniformity: 1.0 };
     s.install_condition(1, crate::services::combat::groups_health::Condition { now: stats.max, stats, shield_at: filetime_now() },
         crate::services::fit::Fit::for_space_type(Arc::new(infinity_sde::testing::empty(crate::sde::dbuff::BINDING_BYTES, crate::tests::SUPER_WEAPON_CONTENT)), 1, Vec::new()));
     let generation = s.combat_membership_generation(1).unwrap();
@@ -215,7 +215,7 @@ fn historical_killmail_nullable_snapshots_roundtrip() {
         final_sec_status: 0.0, isk_lost: 8.0, blob: String::new(),
         report_kind: infinity_storage::dao::killmails::REPORT_PILOTED, victim_character_id: Some(4),
     };
-    let value = killmails::killmail_value(row, Some(9));
+    let value = infinity_service::killmails::killmail_value(row, Some(9));
     assert_eq!(marshal::loads(&marshal::dumps(&value)).unwrap(), value);
 }
 
@@ -229,7 +229,7 @@ fn unpiloted_report_keeps_victim_character_absent() {
         final_sec_status: 0.0, isk_lost: 8.0, blob: String::new(),
         report_kind: infinity_storage::dao::killmails::REPORT_UNPILOTED_ASSET, victim_character_id: None,
     };
-    let value = killmails::killmail_value(row, None);
+    let value = infinity_service::killmails::killmail_value(row, None);
     let Value::Instance(_, state) = &value else { panic!("expected KeyVal") };
     assert_eq!(state.get("victimCharacterID"), Some(&Value::None));
 }
@@ -318,7 +318,7 @@ async fn killmail_writer_indexes_war_and_rolls_back_with_reports() {
     assert_eq!(row.killmail.final_corp_id, Some(corps[1]));
     assert_eq!((row.killmail.final_ship_type, row.killmail.final_weapon_type, row.killmail.final_damage), (7, 42, 20.0));
     assert_eq!(row.killmail.final_alliance_id, None);
-    let value = killmails::killmail_value(row.killmail, Some(row.projection.war_id));
+    let value = infinity_service::killmails::killmail_value(row.killmail, Some(row.projection.war_id));
     let value = marshal::loads(&marshal::dumps(&value)).unwrap();
     let Value::Instance(_, fields) = value else { panic!("expected KeyVal") };
     assert_eq!(fields.get("killID"), Some(&Value::Int(kill_id)));
@@ -361,7 +361,7 @@ async fn killmail_writer_indexes_war_and_rolls_back_with_reports() {
 
 fn states_slot(v: &Value, slot: usize) -> &Value { &v.items().unwrap()[0].items().unwrap()[slot].items().unwrap()[0] }
 fn states_safety(v: &Value) -> i64 { v.items().unwrap()[3].as_int().unwrap_or(-1) }
-fn cwatch_call<'a>(method: &'static str, args: &'a [Value], kwargs: &'a Value) -> Call<'a> { Call { service: "crimewatch", method, args, kwargs, bound: true, bind_params: None } }
+fn cwatch_call<'a>(method: &'static str, args: &'a [Value], kwargs: &'a Value) -> Call<'a> { Call { request: None, service: "crimewatch", method, args, kwargs, bound: true, bind_params: None } }
 #[tokio::test]
 #[ignore = "requires dedicated INFINITY_TEST_DATABASE_URL with SDE"]
 async fn cwatch_controls_clear_and_naughty_use_real_routes() {

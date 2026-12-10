@@ -1,12 +1,16 @@
 //! Killmail and immutable war affiliation snapshots in `game.killmails`.
 //! This DAO has no direct client mirror or wire contract; the owning service handles those.
 //! Transactions, security policy and notifications are not handled here.
+//! Character combat logs page final blows and character victims separately, excluding
+//! private unpiloted-asset reports; the original blobs and affiliation snapshots are retained.
 
 use crate::Executor;
 use tokio_postgres::Row;
 
 pub mod wars;
 pub mod loss;
+#[cfg(feature = "test-support")]
+pub mod testing;
 
 pub async fn victim_exists(ex: &(impl Executor + ?Sized), ship: i64) -> Result<bool, crate::Error> {
     Ok(ex.query_opt("SELECT 1 FROM game.killmails WHERE victim_item_id=$1", &[&ship]).await?.is_some())
@@ -131,12 +135,27 @@ pub async fn list(ex: &(impl Executor + ?Sized), filter: Filter, key: i64, befor
         Filter::AssetLosses => "victim_id = $1 AND report_kind = 1",
         Filter::Id => "kill_id = $1",
     };
+    list_with_condition(ex, condition, key, before, num, None).await
+}
+
+/// Final blows in a character combat log, independently paged by exclusive kill ID.
+pub async fn recent_final_kills(ex: &(impl Executor + ?Sized), character: i64, before: Option<i64>, num: i64) -> Result<Vec<Killmail>, crate::Error> {
+    list_with_condition(ex, "final_char_id = $1", character, before, num, Some(REPORT_UNPILOTED_ASSET)).await
+}
+
+/// Character losses, not reports whose unpiloted asset owner matches the character.
+pub async fn recent_character_losses(ex: &(impl Executor + ?Sized), character: i64, before: Option<i64>, num: i64) -> Result<Vec<Killmail>, crate::Error> {
+    list_with_condition(ex, "victim_character_id = $1", character, before, num, Some(REPORT_UNPILOTED_ASSET)).await
+}
+
+async fn list_with_condition(ex: &(impl Executor + ?Sized), condition: &str, key: i64, before: Option<i64>, num: i64, excluded_kind: Option<i16>) -> Result<Vec<Killmail>, crate::Error> {
     let rows = ex.query(
         &format!("SELECT kill_id, kill_time, solar_system_id, victim_id, victim_corp_id, victim_ship_type, damage_taken, final_char_id,
                         final_corp_id, final_ship_type, final_weapon_type, final_damage, final_sec_status, isk_lost, blob,
                         victim_alliance_id, final_alliance_id, report_kind, victim_character_id
-                 FROM game.killmails WHERE {condition} AND ($2::bigint IS NULL OR kill_id < $2) ORDER BY kill_id DESC LIMIT $3"),
-        &[&key, &before, &num],
+                 FROM game.killmails WHERE {condition} AND ($2::bigint IS NULL OR kill_id < $2)
+                   AND ($4::smallint IS NULL OR report_kind <> $4) ORDER BY kill_id DESC LIMIT $3"),
+        &[&key, &before, &num, &excluded_kind],
     ).await?;
     Ok(rows.iter().map(Killmail::from_row).collect())
 }

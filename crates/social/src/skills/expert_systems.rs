@@ -56,7 +56,7 @@ pub async fn finish_tx<O: SkillEffects>(tx: &(impl SkillExecutor + ?Sized), outb
         let expires = now.checked_add(def.duration_filetime).ok_or_else(|| notify_error(messages::expert_systems::DURATION_OVERFLOW))?;
         if !dao::insert(tx, char_id, type_id, now, expires).await.map_err(db_err)? { return Err(notify_error(messages::expert_systems::CHANGED_RETRY)); }
     }
-    super::training::retime_after_change_tx(tx, sde, char_id, now, &before, &mut progress).await?;
+    super::training::retime_after_change_tx(tx, outbox, sde, char_id, now, &before, &mut progress).await?;
     // Emit a single final map after skill and brain notifications.
     progress.experts_changed = false;
     progress.brain_changed = true;

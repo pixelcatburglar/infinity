@@ -11,6 +11,8 @@
 //! of non-ship containers are unsupported.
 //! Corporation-locked and vote-reserved originals are refused before any hull is
 //! flipped into a sellable stack or a fitting is moved or destroyed.
+//! Instance-bound hulls retain their identity; returned charges retain their owner,
+//! and any foreign binding in the physical subtree refuses the whole operation.
 use std::{collections::{BTreeMap, BTreeSet}, sync::Arc};
 
 use crate::client::Client;
@@ -70,6 +72,8 @@ async fn repackage(c: &mut Client, call: &Call<'_>) -> CallResult {
                 let mut observed = Vec::new();
                 for (&id, &(location, station)) in requested.iter() {
                     let item = load_items(tx, &sde, ItemQuery::Id(id)).await.map_err(db_err)?.into_iter().next().ok_or_else(refuse)?;
+                    crate::services::inventory::audit::refuse_locked(tx, &sde, &item).await?;
+                    crate::services::inventory::audit::refuse_nonempty(tx, &sde, &item).await?;
                     if item.owner_id != char_id || item.location_id != station || item.location_id != location
                         || item.flag_id != FLAG_HANGAR || sde.map.station(station).is_none() {
                         return Err(refuse());
@@ -107,12 +111,12 @@ async fn repackage(c: &mut Client, call: &Call<'_>) -> CallResult {
                 for root in &roots {
                     if root.category_id != i64::from(CATEGORY_SHIP) { continue; }
                     let mut rows: Vec<_> = charges::all(tx, root.item_id).await.map_err(db_err)?
-                        .into_iter().map(|row| (row.flag_id, row.type_id, row.quantity)).collect();
+                        .into_iter().map(|row| (row.flag_id, row.type_id, row.quantity, row.binding_owner)).collect();
                     rows.sort_unstable();
-                    for &(flag, type_id, quantity) in &rows {
+                    for &(flag, type_id, quantity, binding_owner) in &rows {
                         if quantity > 0 {
                             let destination = crate::services::inventory::destination::Destination::owned(char_id, root.location_id, FLAG_HANGAR);
-                            let prep = crate::services::items::DepositPreparation::capture(tx, &sde, &destination, type_id).await?;
+                            let prep = crate::services::items::DepositPreparation::capture(tx, &sde, &destination, type_id, binding_owner).await?;
                             unloads.insert((root.item_id, flag), prep);
                         }
                     }
@@ -156,7 +160,7 @@ async fn repackage(c: &mut Client, call: &Call<'_>) -> CallResult {
                 }
                 for (&ship, expected) in &captured_charges {
                     let mut actual: Vec<_> = charges::all(tx, ship).await.map_err(db_err)?
-                        .into_iter().map(|row| (row.flag_id, row.type_id, row.quantity)).collect();
+                        .into_iter().map(|row| (row.flag_id, row.type_id, row.quantity, row.binding_owner)).collect();
                     actual.sort_unstable();
                     if actual != *expected { return Err(refuse()); }
                 }
@@ -177,8 +181,9 @@ async fn repackage(c: &mut Client, call: &Call<'_>) -> CallResult {
                 crate::services::repairable_ship::service_life::require_pristine(tx, &affected).await?;
                 refund.revalidate(tx, &sde, &locks).await?;
                 let root_ids: Vec<_> = roots.iter().map(|item| item.item_id).collect();
+                if !infinity_service::soul_bound::transfer_allowed(tx, &root_ids, char_id).await? { return Err(refuse()); }
                 let tree = infinity_storage::dao::trades::descendants(tx, &root_ids).await.map_err(db_err)?;
-                if !infinity_storage::dao::trades::reserved(tx, &tree).await.map_err(db_err)?.is_empty() {
+                if !infinity_storage::dao::items::reservations::reserved(tx, &tree).await.map_err(db_err)?.is_empty() {
                     return Err(notify_error(messages::trade::TRADE_ITEM_RESERVED));
                 }
                 if infinity_storage::dao::industry::has_active_blueprint_job(tx, &tree).await.map_err(db_err)? {
@@ -269,6 +274,8 @@ async fn repackage(c: &mut Client, call: &Call<'_>) -> CallResult {
                         ships.push(id);
                     }
                     if fitting_dao::repackage(tx, root).await.map_err(db_err)? == 0 { return Err(refuse()); }
+                    crate::services::inventory::audit::refuse_nonempty(tx, &sde, root).await?;
+                    crate::services::inventory::audit::record(tx, &sde, root, char_id, infinity_core::consts::containers::REPACKAGE, true, 0, 0).await?;
                     dogma::clear_overrides(tx, root.item_id).await.map_err(db_err)?;
                     infinity_service::items::notify_item_change(tx, &sde, outbox, root.item_id, vec![(IX_SINGLETON, Value::Bool(true))]).await?;
                 }

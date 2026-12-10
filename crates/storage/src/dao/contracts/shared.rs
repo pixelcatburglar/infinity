@@ -9,10 +9,10 @@ impl ContractItem { fn from_row(r: &Row) -> Self { Self { contract_id: r.get("co
 pub async fn items(ex: &(impl Executor + ?Sized), ids: &[i64]) -> Result<Vec<ContractItem>, Error> {
     Ok(ex.query("SELECT contract_id, item_id, type_id::bigint, quantity::bigint, in_crate FROM game.contract_items WHERE contract_id = ANY($1)", &[&ids]).await?.iter().map(ContractItem::from_row).collect())
 }
-pub struct Bid { pub bid_id: i64, pub contract_id: i64, pub bidder_id: i64, pub amount: f64, pub date: i64 }
-impl Bid { fn from_row(r: &Row) -> Self { Self { bid_id: r.get("bid_id"), contract_id: r.get("contract_id"), bidder_id: r.get("bidder_id"), amount: r.get("amount"), date: r.get("date") } } }
+pub struct Bid { pub bid_id: i64, pub contract_id: i64, pub bidder_id: i64, pub amount: i128, pub date: i64 }
+impl Bid { fn from_row(r: &Row) -> Result<Self, Error> { Ok(Self { bid_id: r.get("bid_id"), contract_id: r.get("contract_id"), bidder_id: r.get("bidder_id"), amount: crate::dao::numeric::parse_isk(r.get("amount"))?.cents(), date: r.get("date") }) } }
 pub async fn bids(ex: &(impl Executor + ?Sized), ids: &[i64]) -> Result<Vec<Bid>, Error> {
-    Ok(ex.query("SELECT bid_id, contract_id, bidder_id, amount, date FROM game.contract_bids WHERE contract_id = ANY($1) ORDER BY amount DESC", &[&ids]).await?.iter().map(Bid::from_row).collect())
+    ex.query("SELECT bid_id, contract_id, bidder_id, amount::text AS amount, date FROM game.contract_bids WHERE contract_id = ANY($1) ORDER BY game.contract_bids.amount DESC", &[&ids]).await?.iter().map(Bid::from_row).collect()
 }
 pub async fn set_status(ex: &(impl Executor + ?Sized), id: i64, old_status: i32, status: i32, completed: i64, acceptor: i64, acceptor_wallet_key: i32) -> Result<bool, Error> {
     Ok(ex.execute("UPDATE game.contracts SET status = $2, date_completed = $3, acceptor_id = $4, acceptor_wallet_key = $5 WHERE contract_id = $1 AND status = $6", &[&id, &status, &completed, &acceptor, &acceptor_wallet_key, &old_status]).await? == 1)
@@ -54,10 +54,10 @@ pub async fn destroy_escrow(ex: &(impl Executor + ?Sized), roots: &[i64], closur
     ).await?;
     Ok(())
 }
-pub struct TopBid { pub bidder_id: i64, pub wallet_key: i32, pub amount: f64 }
-impl TopBid { fn from_row(r: &Row) -> Self { Self { bidder_id: r.get("bidder_id"), wallet_key: r.get("wallet_key"), amount: r.get("amount") } } }
+pub struct TopBid { pub bidder_id: i64, pub wallet_key: i32, pub amount: i128 }
+impl TopBid { fn from_row(r: &Row) -> Result<Self, Error> { Ok(Self { bidder_id: r.get("bidder_id"), wallet_key: r.get("wallet_key"), amount: crate::dao::numeric::parse_isk(r.get("amount"))?.cents() }) } }
 pub async fn top_bid(ex: &(impl Executor + ?Sized), id: i64) -> Result<Option<TopBid>, Error> {
-    Ok(ex.query_opt("SELECT bidder_id, wallet_key, amount FROM game.contract_bids WHERE contract_id = $1 ORDER BY amount DESC, bid_id LIMIT 1", &[&id]).await?.map(|r| TopBid::from_row(&r)))
+    Ok(ex.query_opt("SELECT bidder_id, wallet_key, amount::text AS amount FROM game.contract_bids WHERE contract_id = $1 ORDER BY game.contract_bids.amount DESC, bid_id LIMIT 1", &[&id]).await?.map(|r| TopBid::from_row(&r)).transpose()?)
 }
 
 pub struct OutstandingCounts {

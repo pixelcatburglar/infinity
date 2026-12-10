@@ -58,6 +58,7 @@ enum PreparedKind {
     Depot(DepotProfile),
     Tractor,
     Cyno,
+    Remaining,
     /// The ejected-cargo can: an ordinary container, never depot behaviour.
     Can,
     Secure,
@@ -108,6 +109,17 @@ fn kind_of(state: &infinity_storage::dao::items::space_items::SpaceItem, item_ty
                 _ => return None,
             };
             Some((PreparedKind::Cyno, phase))
+        }
+        kind if crate::services::ship::deployables::remaining_kind(kind) => {
+            let definition = sde.space_components.remaining(item_type)?;
+            if state.field_radius_m != 0.0 || state.anchor_delay_ms != 0
+                || kind != crate::services::ship::deployables::remaining::kind(definition) { return None; }
+            let phase = match state.phase.as_str() {
+                PHASE_ACTIVE if stable_past => PHASE_ACTIVE,
+                PHASE_DEPLOYING => PHASE_DEPLOYING,
+                _ => return None,
+            };
+            Some((PreparedKind::Remaining, phase))
         }
         crate::services::ship::space_items::KIND_PHYSICAL if crate::services::inventory::secure::secure_type(sde, item_type) => {
             if state.field_radius_m != 0.0 || state.anchor_delay_ms != crate::services::inventory::secure::anchor_delay(sde, item_type).ok()? { return None; }
@@ -182,6 +194,7 @@ impl System {
             let child_ids: Vec<i64> = subtree.iter().copied().filter(|id| *id != item.item_id).collect();
             let subtree_ok = match state.kind.as_str() {
                 KIND_DISRUPTOR | crate::services::ship::deployables::KIND_CYNO => child_ids.is_empty(),
+                kind if crate::services::ship::deployables::remaining_kind(kind) => child_ids.is_empty(),
                 kind if kind == KIND_DEPOT || kind == crate::services::ship::deployables::KIND_TRACTOR || crate::services::ship::space_items::container_kind(kind) => true,
                 _ => false,
             };
@@ -219,7 +232,7 @@ impl System {
         let mut deployments = std::collections::HashSet::new();
         for row in &prepared {
             let profile_ok = match row.kind {
-                PreparedKind::Cyno => row.radius == 0.0 && row.anchor_delay_ms == 0
+                PreparedKind::Cyno | PreparedKind::Remaining => row.radius == 0.0 && row.anchor_delay_ms == 0
                     && matches!(row.saved.phase, PHASE_DEPLOYING | PHASE_ACTIVE)
                     && matches!(row.current.phase, PHASE_DEPLOYING | PHASE_ACTIVE),
                 PreparedKind::Tractor => row.radius == 0.0 && row.anchor_delay_ms == 0
@@ -268,6 +281,9 @@ impl System {
             if matches!(row.kind, PreparedKind::Cyno) && !self.install_cyno_beacon(id, None) {
                 anyhow::bail!("cold mobile beacon profile missing for {id}");
             }
+            if matches!(row.kind, PreparedKind::Remaining) && !self.install_remaining_deployable(id) {
+                anyhow::bail!("cold remaining deployable profile missing for {id}");
+            }
             if matches!(row.kind, PreparedKind::Can | PreparedKind::Secure) { self.publish_is_empty(id, row.empty); }
             if field_active && !self.begin_interdiction(id, id, generation, row.radius) {
                 anyhow::bail!("cold deployable field refused for {id}");
@@ -303,6 +319,14 @@ impl System {
         if let Some(definition) = sde.space_components.cyno(type_id) {
             ball.free = false;
             ball.slim = super::cyno::component_fields(definition.activate_seconds, lifecycle);
+        }
+        if let Some(definition) = sde.space_components.remaining(type_id) {
+            ball.free = false;
+            ball.global = definition.always_global;
+            ball.slim = super::cyno::component_fields(definition.deploy.activate_seconds, lifecycle);
+            if matches!(definition.behaviour, infinity_sde::space_components::remaining::Behaviour::MicroJump { .. }) {
+                ball.slim.push(("component_microJumpDriver", marshal::Value::None));
+            }
         }
         Ok(ball)
     }

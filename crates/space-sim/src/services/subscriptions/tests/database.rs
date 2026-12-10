@@ -182,7 +182,7 @@ async fn management_grants_are_atomic_and_notify_account_in_order() {
 #[ignore = "requires dedicated INFINITY_TEST_DATABASE_URL with SDE"]
 async fn rpc_grade_and_subscription_time_share_grace_authority() {
     fn call<'a>(service: &'a str, method: &'a str, kwargs: &'a marshal::Value) -> infinity_service::call::Call<'a> {
-        infinity_service::call::Call { service, method, args: &[], kwargs, bound: false, bind_params: None }
+        infinity_service::call::Call { request: None, service, method, args: &[], kwargs, bound: false, bind_params: None }
     }
     use marshal::Value;
     let db = db().await;

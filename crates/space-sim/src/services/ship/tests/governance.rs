@@ -27,11 +27,11 @@ async fn completed_dock_respects_pending_deadline_and_executes_due_once() {
     manager.session.apply(vec![("charid", Value::Int(ceo_char)), ("corpid", Value::Int(corp)), ("stationid", Value::Int(60000001))]);
     let identity = infinity_service::identity::Identity { char_id: target_char, ship_id: Some(hull), corp_id: corp, station_id: None, system_id: Some(system) };
     let (target_tx, _target_rx) = tokio::sync::mpsc::unbounded_channel();
-    let session = infinity_core::session::OnlineSession { character_id: target_char, user_id: Some(target), session_id: 8, ship_id: Some(hull), station_id: None, system_id: Some(system), corporation_id: Some(corp), alliance_id: None, faction_id: None, fleet_id: None, role: 0, corporation_role: 0 };
+    let session = infinity_core::session::OnlineSession { corp_account_key: None, character_id: target_char, user_id: Some(target), session_id: 8, ship_id: Some(hull), station_id: None, system_id: Some(system), corporation_id: Some(corp), alliance_id: None, faction_id: None, fleet_id: None, role: 0, corporation_role: 0 };
     crate::services::presence::online(&identity, &world, &manager.chat, target_tx, None, session);
     let kick_args = [Value::Int(target_char)];
     let kwargs = Value::Dict(Vec::new()); let bind = Value::Int(corp);
-    let call = infinity_service::call::Call { service: "corpRegistry", method: "KickOutMember", args: &kick_args, kwargs: &kwargs, bound: true, bind_params: Some(&bind) };
+    let call = infinity_service::call::Call { request: None, service: "corpRegistry", method: "KickOutMember", args: &kick_args, kwargs: &kwargs, bound: true, bind_params: Some(&bind) };
     let result = super::super::super::corps::dispatch(&mut manager, &call).await.unwrap().unwrap();
     assert_eq!(marshal::loads(&marshal::dumps(&result)).unwrap(), Value::None);
     assert_eq!(db.query_one("SELECT corporation_id FROM game.characters WHERE character_id=$1", &[&target_char]).await.unwrap().get::<_, i64>("corporation_id"), corp);
@@ -53,10 +53,10 @@ async fn completed_dock_respects_pending_deadline_and_executes_due_once() {
     let due_identity = infinity_service::identity::Identity { char_id: due_char, ship_id: Some(due_hull), corp_id: corp, station_id: None, system_id: Some(system) };
     let due_hub = manager.chat.clone();
     let (due_tx, _due_rx) = tokio::sync::mpsc::unbounded_channel();
-    let due_session = infinity_core::session::OnlineSession { character_id: due_char, user_id: Some(due_account), session_id: 9, ship_id: Some(due_hull), station_id: None, system_id: Some(system), corporation_id: Some(corp), alliance_id: None, faction_id: None, fleet_id: None, role: 0, corporation_role: 0 };
+    let due_session = infinity_core::session::OnlineSession { corp_account_key: None, character_id: due_char, user_id: Some(due_account), session_id: 9, ship_id: Some(due_hull), station_id: None, system_id: Some(system), corporation_id: Some(corp), alliance_id: None, faction_id: None, fleet_id: None, role: 0, corporation_role: 0 };
     crate::services::presence::online(&due_identity, &world, &due_hub, due_tx, None, due_session);
     let due_args = [Value::Int(due_char)];
-    let due_call = infinity_service::call::Call { service: "corpRegistry", method: "KickOutMember", args: &due_args, kwargs: &kwargs, bound: true, bind_params: Some(&bind) };
+    let due_call = infinity_service::call::Call { request: None, service: "corpRegistry", method: "KickOutMember", args: &due_args, kwargs: &kwargs, bound: true, bind_params: Some(&bind) };
     super::super::super::corps::dispatch(&mut manager, &due_call).await.unwrap().unwrap();
     assert_eq!(db.query_one("SELECT corporation_id FROM game.characters WHERE character_id=$1", &[&due_char]).await.unwrap().get::<_, i64>("corporation_id"), corp);
     let eligible: i64 = db.query_one("SELECT eligible_at FROM game.corp_pending_kicks WHERE corporation_id=$1 AND character_id=$2", &[&corp, &due_char]).await.unwrap().get("eligible_at");

@@ -58,6 +58,16 @@ pub struct CorporationsConfig {
     pub advance_billing_days: i64,
     /// Server policy: delay after all corporation rights are removed before exit.
     pub role_removal_cooldown_secs: i64,
+    /// Server policy: waiting period for a corporation friendly-fire change.
+    pub friendly_fire_delay_secs: i64,
+    /// Server policy: ISK paid to create a medal template.
+    pub medal_creation_fee: i64,
+    /// Server policy: ISK paid per recipient on each medal award.
+    pub medal_award_fee: i64,
+    /// Client recruitment advertisement quotation: initial placement fee in ISK.
+    pub recruitment_ad_base_fee_isk: i64,
+    /// Client recruitment advertisement quotation: ISK per advertised day.
+    pub recruitment_ad_daily_fee_isk: i64,
 }
 
 impl Default for CorporationsConfig {
@@ -73,6 +83,11 @@ impl Default for CorporationsConfig {
             bills_maintenance_secs: 600,
             advance_billing_days: 7,
             role_removal_cooldown_secs: 86400,
+            friendly_fire_delay_secs: 86400,
+            medal_creation_fee: 5_000_000,
+            medal_award_fee: 50_000,
+            recruitment_ad_base_fee_isk: 500_000,
+            recruitment_ad_daily_fee_isk: 250_000,
         }
     }
 }
@@ -92,6 +107,10 @@ impl CorporationsConfig {
         anyhow::ensure!(self.role_removal_cooldown_secs > 0, "corporations.role_removal_cooldown_secs={} is outside its valid domain", self.role_removal_cooldown_secs);
         super::duration("corporations.role_removal_cooldown_secs", self.role_removal_cooldown_secs, infinity_core::consts::FILETIME_SECOND, true)?;
         super::duration("corporations.advance_billing_days", self.advance_billing_days, infinity_core::consts::FILETIME_DAY, true)?;
+        anyhow::ensure!(self.friendly_fire_delay_secs > 0, "corporations.friendly_fire_delay_secs must be positive");
+        super::duration("corporations.friendly_fire_delay_secs", self.friendly_fire_delay_secs, infinity_core::consts::FILETIME_SECOND, true)?;
+        anyhow::ensure!(self.medal_creation_fee >= 0 && self.medal_award_fee >= 0, "corporations medal fees must be nonnegative");
+        anyhow::ensure!(self.recruitment_ad_base_fee_isk >= 0 && self.recruitment_ad_daily_fee_isk >= 0, "corporations recruitment fees must be nonnegative");
         Ok(())
     }
 }

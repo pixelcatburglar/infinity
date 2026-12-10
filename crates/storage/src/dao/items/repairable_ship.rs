@@ -106,6 +106,7 @@ pub async fn restore_new(
 ) -> Result<Option<ItemId>, crate::Error> {
     let [member] = selection.items.as_slice() else { return Ok(None) };
     if !locks.is_write_locked(member.item.get()) { return Ok(None); }
+    if !super::soul_bound::transfer_allowed(ex, &[member.item.get()], selection.group.beneficiary).await? { return Ok(None); }
     let row = ex.query_opt(
         "SELECT custom_info, name FROM game.items \
          WHERE item_id = $1 AND owner_id = $2 AND location_id = $3 AND type_id = $4 AND flag_id = $5 \
@@ -125,6 +126,7 @@ pub async fn restore_new(
     let new = ItemId::new(new_id)
         .ok_or_else(|| crate::Error::Progress(anyhow::anyhow!("restored item id {new_id} outside the physical band")))?;
     let old = member.item.get();
+    super::soul_bound::copy_binding(ex, old, new.get()).await?;
     // Non-HP overrides keep every persisted column; HP condition resets.
     ex.execute(
         "INSERT INTO game.item_attributes (item_id, attribute_id, value, updated_at, cargo_unlimited) \
@@ -134,8 +136,8 @@ pub async fn restore_new(
     ).await?;
     // Provenance first: modifier rows reference the dynamic parent.
     ex.execute(
-        "INSERT INTO game.dynamic_items (item_id, source_item_id, mutator_item_id, source_type_id, mutator_type_id, result_type_id, creator_id, created_at) \
-         SELECT $1, source_item_id, mutator_item_id, source_type_id, mutator_type_id, result_type_id, creator_id, created_at \
+        "INSERT INTO game.dynamic_items (item_id, source_item_id, mutator_item_id, source_type_id, mutator_type_id, result_type_id, creator_id, created_at, mutation_disabled) \
+         SELECT $1, source_item_id, mutator_item_id, source_type_id, mutator_type_id, result_type_id, creator_id, created_at, mutation_disabled \
          FROM game.dynamic_items WHERE item_id = $2",
         &[&new.get(), &old],
     ).await?;

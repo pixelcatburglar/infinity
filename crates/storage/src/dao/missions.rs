@@ -6,8 +6,10 @@
 use crate::Executor;
 use tokio_postgres::Row;
 
+pub mod research;
+
 const MISSION_COLUMNS: &str = "am.agent_id, am.mission_id,
-    am.dungeon_id, am.faction_id, am.state, am.system_id, am.x, am.y, am.z, am.reward_isk, am.reward_lp, am.accepted_at,
+    am.dungeon_id, am.faction_id, am.state, am.system_id, am.x, am.y, am.z, am.reward_isk, am.reward_lp, am.bonus_isk, am.bonus_minutes, am.accepted_at,
     am.kind, am.arc_id, am.dest_agent, am.cargo_type, am.cargo_qty";
 
 pub struct MissionRow {
@@ -16,12 +18,14 @@ pub struct MissionRow {
     pub x: f64, pub y: f64, pub z: f64, pub reward_isk: i64, pub reward_lp: i64,
     pub accepted_at: Option<i64>, pub kind: String, pub arc_id: Option<i64>, pub dest_agent: Option<i64>,
     pub cargo_type: Option<i32>, pub cargo_qty: Option<i32>,
+    pub bonus_isk: i64, pub bonus_minutes: i64,
 }
 impl MissionRow {
     fn from_row(r: &Row) -> Self {
         Self { agent_id: r.get("agent_id"), mission_id: r.get("mission_id"), dungeon_id: r.get("dungeon_id"), faction_id: r.get("faction_id"),
             state: r.get("state"), system_id: r.get("system_id"), x: r.get("x"), y: r.get("y"), z: r.get("z"),
             reward_isk: r.get("reward_isk"), reward_lp: r.get("reward_lp"), accepted_at: r.get("accepted_at"),
+            bonus_isk: r.get("bonus_isk"), bonus_minutes: r.get("bonus_minutes"),
             kind: r.get("kind"), arc_id: r.get("arc_id"), dest_agent: r.get("dest_agent"),
             cargo_type: r.get("cargo_type"), cargo_qty: r.get("cargo_qty") }
     }
@@ -74,4 +78,11 @@ pub async fn remove(ex: &(impl Executor + ?Sized), character_id: i64, agent_id: 
 }
 pub async fn remove_observed(ex: &(impl Executor + ?Sized), character_id: i64, agent_id: i64, mission_id: i32, state: i32) -> Result<u64, crate::Error> {
     ex.execute("DELETE FROM game.agent_missions WHERE character_id = $1 AND agent_id = $2 AND mission_id = $3 AND state = $4", &[&character_id, &agent_id, &mission_id, &state]).await
+}
+
+/// Freeze an authored timed reward only after the caller inserted a new offer.
+pub async fn freeze_bonus(ex: &(impl Executor + ?Sized), character: i64, agent: i64, bonus_isk: i64, bonus_minutes: i64) -> Result<(), crate::Error> {
+    ex.execute("UPDATE game.agent_missions SET bonus_isk=$3, bonus_minutes=$4 WHERE character_id=$1 AND agent_id=$2",
+        &[&character, &agent, &bonus_isk, &bonus_minutes]).await?;
+    Ok(())
 }

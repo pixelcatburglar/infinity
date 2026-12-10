@@ -64,7 +64,7 @@ impl PaymentFixture {
         let identity = identity(owner.character);
         let (sender, notices) = tokio::sync::mpsc::unbounded_channel();
         resources.world.register_pilot(owner.character, sender);
-        resources.world.set_online_session(owner.character, Some(infinity_core::session::OnlineSession {
+        resources.world.set_online_session(owner.character, Some(infinity_core::session::OnlineSession { corp_account_key: None,
             character_id: owner.character, user_id: Some(owner.account), session_id: 1, ship_id: None,
             station_id: None, system_id: None, corporation_id: None, alliance_id: None,
             faction_id: None, fleet_id: None, role: 0, corporation_role: 0,

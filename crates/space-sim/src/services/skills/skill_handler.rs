@@ -6,7 +6,7 @@
 //! location (`skillsvc.py:763-767`); learned skills have no item identity here.
 //! Direct skill purchases use imported availability and prices without prerequisites.
 //! Injector diminishing and rounding are server policy, not a native algorithm.
-//! Special crate skill bundle metadata is unavailable and is refused.
+//! Special crate skill bundle metadata uses the validated authored catalogue.
 use super::*;
 use super::attributes::character_attributes;
 use super::training::save_queue;
@@ -21,10 +21,11 @@ use infinity_social::skills::{brain_reads, history, view};
 pub async fn dispatch(c: &mut Client, call: &Call<'_>) -> Option<CallResult> {
     let me = c.session.int("charid").unwrap_or(0);
     let r = match (call.service, call.method) {
-        (SKILL_HANDLER, "GetSkills") | (SKILL_HANDLER, "GetAllSkills") => skills_dict(&c.db, &c.sde, me).await,
+        (SKILL_HANDLER, "GetSkills") => skills_dict(&c.db, &c.sde, me).await,
+        (SKILL_HANDLER, "GetAllSkills") => view::all_skills_dict(&c.db, &c.sde, me).await,
         // [(typeID, pointChange)] since the last login
         (SKILL_HANDLER, "GetSkillChangesForISIS") => Ok(Value::list([])),
-        (SKILL_HANDLER, "GetSkillBundleInfo") => Err(infinity_service::call::notify_error(infinity_core::messages::crates::METADATA_UNAVAILABLE)),
+        (SKILL_HANDLER, "GetSkillBundleInfo") => infinity_economy::crates::special::metadata(&c.sde, call, false),
         (SKILL_HANDLER, "CheckAndSendNotifications") => Ok(Value::None),
         (SKILL_HANDLER, "GetSkillQueueAndFreePoints") => view::queue_and_free_points(&c.db, &infinity_service::identity::Identity::from_session(&c.session)).await,
         (SKILL_HANDLER, "GetSkillQueue") => queue_list(&infinity_service::identity::Identity::from_session(&c.session), &c.db).await.map(|q| queue_value(&q)),
@@ -38,6 +39,7 @@ pub async fn dispatch(c: &mut Client, call: &Call<'_>) -> Option<CallResult> {
         },
         (SKILL_HANDLER, "GetFreeSkillPoints") => view::free_points(&c.db, me).await,
         (SKILL_HANDLER, "ApplyFreeSkillPoints") => super::free_points::apply(c, me, call.args).await,
+        (SKILL_HANDLER, "HandleSkillRapidLicences") => super::rapid_licences::handle(c, call).await,
         (SKILL_HANDLER, "GetFreeSkillPointsAppliedToQueue") => super::free_points::preview_queue(c, me).await,
         (SKILL_HANDLER, "GetFreeSkillPointsAppliedToSkills") => super::free_points::preview_skills(c, me, call.args.first().unwrap_or(&Value::List(vec![]))).await,
         (SKILL_HANDLER, "ApplyFreeSkillPointsToQueue") => super::free_points::apply_queue(c, me).await.map(|_| Value::None),

@@ -23,6 +23,42 @@ impl System {
     }
     pub(crate) fn combat_observed_time(&self) -> i64 { self.nativefact_clock }
 
+    /// Reserve one natural asteroid cloud pulse before extraction can remove
+    /// the rock. The asteroid, not the miner, remains its immutable source.
+    pub(crate) fn prepare_mining_cloud_source(&mut self, rock: i64, type_id: i32)
+        -> Result<(CombatSource, u64), Refusal> {
+        if self.rock_type(rock) != Some(type_id) || self.ball(rock).is_none() {
+            return Err(Refusal::Invalid);
+        }
+        let weapon_type_id = self.sde().and_then(|sde| sde.types.get(type_id))
+            .and_then(|data| data.attribute(infinity_core::consts::dogma::mining::ATTR_DAMAGE_CLOUD_TYPE))
+            .filter(|value| value.is_finite() && *value > 0.0 && value.fract() == 0.0 && *value <= f64::from(i32::MAX))
+            .map(|value| value as i32).ok_or(Refusal::Invalid)?;
+        self.observe_combat_utc()?;
+        self.ensure_combat_facts();
+        let generation = crate::space::targeting::next_generation();
+        let facts = self.combat_facts.as_mut().expect("ledger initialized");
+        let identity = incarnation(facts.runtime_epoch(), generation);
+        let source = CombatSource {
+            actual_actor_character: None,
+            entity: CombatEntity { item_id: rock, type_id, incarnation: identity,
+                character_id: None, corporation_id: None, alliance_id: None, faction_id: None },
+            context: FactContext { corporation_id: None, alliance_id: None, faction_id: None,
+                ship_id: None, ship_type_id: None, system_id: Some(self.id), station_id: None,
+                origin: FactOrigin::Natural },
+            source_is_npc: false, npc_security_multiplier: None,
+            controller_incarnation: None, controller_assembly_id: None,
+            module_id: None, effect_id: None, weapon_type_id: Some(weapon_type_id),
+            activation: identity, sequence: 1,
+        };
+        facts.register_source(identity, generation, 1)?;
+        if let Err(error) = facts.reserve_attempt(&source) {
+            let _ = facts.retire_source(identity, generation);
+            return Err(error);
+        }
+        Ok((source, generation))
+    }
+
 
     pub(crate) fn prepare_body_combat_source(&mut self, source_id: i64, module_id: Option<i64>,
         effect_id: Option<i64>, weapon_type_id: Option<i32>, origin: FactOrigin,

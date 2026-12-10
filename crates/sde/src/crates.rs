@@ -1,16 +1,20 @@
 //! Immutable crate presentation catalogue, loaded from native crate rows and server policy.
 //! The client crate service consumes preview directories; native rows and embedded JSONL
-//! provide their data. Opening, random rolls, special metadata and receipts are not supported.
+//! provide their data. Complete native choices and deterministic ordinary reward
+//! lists retain quantity and binding. Special references require a complete,
+//! SDE-validated authored catalogue; unresolved and random rewards fail closed.
 use std::collections::{BTreeMap, HashMap};
 
 use crate::{rows::crates::NativeRow, types::Types};
 
 mod native;
 mod policy;
+pub mod rewards;
 
 pub struct Crates {
     defs: Vec<Definition>,
     by_id: HashMap<i32, usize>,
+    pub rewards: rewards::Rewards,
 }
 
 pub struct Definition {
@@ -19,6 +23,15 @@ pub struct Definition {
     native: Option<native::NativeDefinition>,
     policy: Option<policy::Policy>,
     unavailable: Option<Unavailable>,
+    authored_special: bool,
+}
+
+/// One authoritative reward, including its recipient-binding policy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Choice {
+    pub type_id: i32,
+    pub quantity: i64,
+    pub soulbound: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,6 +47,29 @@ impl Crates {
         let policies = policy::parse(policy, types)?;
         let native = native::parse(rows, types);
         Ok(Self::compose(native, policies, |id| types.get(id).is_some()))
+    }
+
+    /// Attach explicit server rewards once at startup; native references remain authoritative.
+    pub fn with_rewards(mut self, text: &str, types: &Types) -> anyhow::Result<Self> {
+        self.rewards = rewards::Rewards::parse(text, types)?;
+        for id in self.rewards.fittings.keys() {
+            anyhow::ensure!(self.defs.iter().filter_map(|definition| definition.native.as_ref()).any(|native| native.fittings.contains(id)), "authored fitting {id} has no native crate reference");
+        }
+        for id in self.rewards.skill_bundles.keys() {
+            anyhow::ensure!(self.defs.iter().filter_map(|definition| definition.native.as_ref()).any(|native| native.skill_bundle == Some(*id)), "authored skill bundle {id} has no native crate reference");
+        }
+        for definition in &mut self.defs {
+            let Some(native) = &definition.native else { continue };
+            if !native.special || native.ambiguous || native.malformed || native.race_based
+                || native.reference_count != native.fittings.len() + usize::from(native.skill_bundle.is_some())
+                || !native.custom.is_empty() { continue; }
+            if native.fittings.iter().all(|id| self.rewards.fittings.contains_key(id))
+                && native.skill_bundle.is_none_or(|id| self.rewards.skill_bundles.contains_key(&id)) {
+                definition.authored_special = true;
+                definition.unavailable = None;
+            }
+        }
+        Ok(self)
     }
 
     fn compose(
@@ -79,10 +115,11 @@ impl Crates {
                 native: Some(row),
                 policy,
                 unavailable,
+                authored_special: false,
             });
         }
         for (type_id, policy) in policies {
-            defs.push(Definition { type_id, splash: String::new(), native: None, policy: Some(policy), unavailable: None });
+            defs.push(Definition { type_id, splash: String::new(), native: None, policy: Some(policy), unavailable: None, authored_special: false });
         }
         defs.sort_unstable_by_key(|d| d.type_id);
         let by_id = defs.iter().enumerate().map(|(i, d)| (d.type_id, i)).collect();
@@ -100,7 +137,7 @@ impl Crates {
             references, missing_fields, empty_fields, custom_fields, fixed_fields,
             native_bound, policy_entries, policy_bound, policy_groups, policy_draws,
             "crate catalogue loaded");
-        Self { defs, by_id }
+        Self { defs, by_id, rewards: rewards::Rewards::default() }
     }
 
     pub fn get(&self, id: i32) -> Option<&Definition> {
@@ -111,7 +148,54 @@ impl Crates {
 }
 
 impl Definition {
-    pub fn sale_supported(&self) -> bool { false }
+    /// Only a complete authored catalogue can resolve native special references.
+    pub fn special_rewards(&self) -> Option<(&[i32], Option<i32>)> {
+        self.native.as_ref().filter(|_| self.authored_special)
+            .map(|native| (native.fittings.as_slice(), native.skill_bundle))
+    }
+    pub fn sale_supported(&self) -> bool {
+        self.choice_rewards().is_ok_and(|rewards| !rewards.is_empty())
+    }
+
+    /// Complete native custom catalogue; an empty list is not a choice crate.
+    pub fn choices(&self) -> Result<Vec<Choice>, Unavailable> {
+        Ok(self.choice_rewards()?.iter().map(|reward| Choice {
+            type_id: reward.type_id, quantity: reward.quantity, soulbound: reward.soulbound,
+        }).collect())
+    }
+
+    fn choice_rewards(&self) -> Result<&[native::NativeReward], Unavailable> {
+        if let Some(reason) = self.unavailable { return Err(reason); }
+        let Some(native) = &self.native else { return Ok(&[]); };
+        if native.ambiguous { return Err(Unavailable::Ambiguous); }
+        if (native.reference_count > 0 && !self.authored_special) || native.race_based { return Err(Unavailable::Metadata); }
+        if native.custom.windows(2).any(|pair| pair[0].type_id == pair[1].type_id) {
+            return Err(Unavailable::Ambiguous);
+        }
+        Ok(&native.custom)
+    }
+    /// Authoritative ordinary opening results, never a preview candidate pool.
+    pub fn ordinary_rewards(&self) -> Result<Vec<Choice>, Unavailable> {
+        if let Some(reason) = self.unavailable { return Err(reason); }
+        if let Some(native) = &self.native {
+            if self.authored_special {
+                return Ok(native.ordinary.iter().map(|reward| Choice { type_id: reward.type_id, quantity: reward.quantity, soulbound: reward.soulbound }).collect());
+            }
+            if native.reference_count > 0 || native.race_based { return Err(Unavailable::Metadata); }
+            // An explicit authored policy may resolve conflicting native rows,
+            // but only a deterministic fixed-all policy can authorize opening.
+            if !native.ambiguous {
+                if !native.custom.is_empty() { return Err(Unavailable::Metadata); }
+                if !native.ordinary.is_empty() {
+                    return Ok(native.ordinary.iter().map(|reward| Choice {
+                        type_id: reward.type_id, quantity: reward.quantity, soulbound: reward.soulbound,
+                    }).collect());
+                }
+            }
+        }
+        self.policy.as_ref().and_then(policy::Policy::ordinary_rewards).ok_or(Unavailable::Metadata)
+    }
+
 
     pub fn preview(&self, custom: bool, race_id: Option<i32>) -> Result<Vec<(i32, i64)>, Unavailable> {
         if let Some(reason) = self.unavailable { return Err(reason); }
@@ -121,6 +205,7 @@ impl Definition {
             });
         }
         if let Some(native) = &self.native {
+            if self.authored_special { return Ok(native.ordinary.iter().map(|r| (r.type_id, r.quantity)).collect()); }
             let rewards = if custom { &native.custom } else { &native.ordinary };
             if !rewards.is_empty() {
                 return Ok(rewards.iter().map(|r| (r.type_id, r.quantity)).collect());

@@ -120,7 +120,7 @@ fn loss_replacement_handoff_refuses_stale_binding_and_incarnation() {
         s.insert(ball(1, Some(9), 0.0));
         s.insert(ball(3, None, 0.0));
         let mut observer = watch(&mut s, 1, 1);
-        let session = |ship| infinity_core::session::OnlineSession { character_id: 9, user_id: None,
+        let session = |ship| infinity_core::session::OnlineSession { corp_account_key: None, character_id: 9, user_id: None,
             session_id: 7, ship_id: Some(ship), station_id: None, system_id: Some(1),
             corporation_id: None, alliance_id: None, faction_id: None, fleet_id: None,
             role: 0, corporation_role: 0 };

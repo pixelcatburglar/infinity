@@ -5,7 +5,22 @@ use marshal::Value;
 use crate::{client::Client, services::{self, combat::{Ctx, targeting_charges}}, space::sovereignty::links}; use infinity_service::call::{Call, CallError}; use infinity_service::identity::Identity;
 use super::{fixture::{self, Fixture}, scenarios};
 
-async fn client(f: &Fixture, pilot: usize, system: i64) -> (Client, tokio::net::TcpStream) {
+pub(super) fn node_slim(payload: &Value, target: i64) -> Option<&Value> {
+    let args = payload.items().unwrap()[1].items().unwrap();
+    for event in args[0].items().unwrap() {
+        let call = event.items().unwrap()[1].items().unwrap();
+        if call[0].as_text().as_deref() != Some("SetState") { continue; }
+        let Value::Instance(_, bag) = &call[1].items().unwrap()[0] else { panic!("scene KeyVal") };
+        let slims = bag.get("slims").and_then(Value::items).unwrap();
+        return Some(slims.iter().find(|slim| {
+            let Value::Instance(_, fields) = slim else { return false };
+            fields.get("itemID").and_then(Value::as_int) == Some(target)
+        }).expect("distant node must be present in the real remote scene"));
+    }
+    None
+}
+
+pub(super) async fn client(f: &Fixture, pilot: usize, system: i64) -> (Client, tokio::net::TcpStream) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let peer = tokio::net::TcpStream::connect(listener.local_addr().unwrap()).await.unwrap();
     let (stream, address) = listener.accept().await.unwrap();
@@ -18,8 +33,8 @@ async fn client(f: &Fixture, pilot: usize, system: i64) -> (Client, tokio::net::
     (c, peer)
 }
 
-async fn call(c: &mut Client, service: &str, method: &str, args: &[Value], bound: bool, params: Option<&Value>, kwargs: &Value) -> Result<Value, CallError> {
-    services::dispatch(c, &Call { service, method, args, kwargs, bound, bind_params: params }).await
+pub(super) async fn call(c: &mut Client, service: &str, method: &str, args: &[Value], bound: bool, params: Option<&Value>, kwargs: &Value) -> Result<Value, CallError> {
+    services::dispatch(c, &Call { request: None, service, method, args, kwargs, bound, bind_params: params }).await
 }
 fn drop_args(rows: Vec<(i64, i64)>) -> Vec<Value> {
     vec![Value::list(rows.into_iter().map(|(id, qty)| Value::tuple([Value::Int(id), Value::Int(qty)]))), Value::None, Value::Bool(false)]

@@ -14,7 +14,7 @@ fn stats(turret_effect: Option<i32>) -> NpcStats {
 
 /// A conditioned NPC aiming at a conditioned victim, exactly like a dispatched
 /// `NpcAction::Shot`: memberships and the brain's target generation line up.
-fn engaged() -> (System, i64, i64, u64) {
+fn engaged(damage: f64) -> (System, i64, i64, u64) {
     crate::tests::init_config();
     let mut s = System::new(1, Arc::new(crate::space::Pilots::default()), 0);
     let mut me = remote_repair_db::ball(1000, 1, 1);
@@ -25,7 +25,8 @@ fn engaged() -> (System, i64, i64, u64) {
     victim.pos = [1.0, 0.0, 0.0];
     victim.signature_radius = Some(1.0);
     s.insert(victim);
-    let fit = Fit::for_space_type(infinity_sde::testing::types::combat_fixture(infinity_sde::testing::empty(crate::sde::dbuff::BINDING_BYTES, crate::tests::SUPER_WEAPON_CONTENT)), 1, Vec::new());
+    let fit = crate::services::fit::attributes::tests::ship_fit(&[
+        (ATTR_DAMAGE[0], damage), (infinity_core::consts::dogma::ATTR_DAMAGE_MULTIPLIER, 1.0)]);
     let ship_stats = ShipStats::from_fit(&fit.dogma, Key::Ship);
     let second = Fit::for_space_type(infinity_sde::testing::types::combat_fixture(infinity_sde::testing::empty(crate::sde::dbuff::BINDING_BYTES, crate::tests::SUPER_WEAPON_CONTENT)), 1, Vec::new());
     for (id, fit) in [(1000, fit), (2000, second)] {
@@ -43,7 +44,7 @@ fn engaged() -> (System, i64, i64, u64) {
 
 #[test]
 fn capture_binds_6995_and_ordinary_capture_carries_none() {
-    let (mut s, id, target, generation) = engaged();
+    let (mut s, id, target, generation) = engaged(2.0);
     let (binding, _) = capture_shot(&mut s, id, target, generation,
         &stats(Some(EFFECT_TARGET_DISINTEGRATOR_ATTACK)))
         .and_then(|inputs| inputs.spool).expect("6995 capture carries a spool");
@@ -52,12 +53,13 @@ fn capture_binds_6995_and_ordinary_capture_carries_none() {
         (target, generation, s.combat_membership_generation(id).unwrap(),
             s.combat_membership_generation(target).unwrap()));
     let ordinary = capture_shot(&mut s, id, target, generation, &stats(None)).expect("ordinary capture");
-    assert!(ordinary.spool.is_none() && ordinary.damage == [1.0, 0.0, 0.0, 0.0]);
+    assert!(ordinary.spool.is_none());
+    assert_eq!(ordinary.damage, [2.0, 0.0, 0.0, 0.0], "resident damage must override legacy NPC stats");
 }
 
 #[test]
 fn zero_damage_6995_capture_resets_the_bound_ramp() {
-    let (mut s, id, target, generation) = engaged();
+    let (mut s, id, target, generation) = engaged(0.0);
     let spool_stats = stats(Some(EFFECT_TARGET_DISINTEGRATOR_ATTACK));
     let (binding, _) = capture_shot(&mut s, id, target, generation, &spool_stats)
         .and_then(|inputs| inputs.spool).expect("6995 capture carries a spool");

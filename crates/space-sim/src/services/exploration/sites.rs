@@ -40,8 +40,17 @@ pub(crate) fn npc_sleep_origin_matches(system: i64, site_id: i64) -> bool {
 /// payload never forms a strong World reference cycle.
 pub(super) fn track_site_clearance(db: Db, world: Arc<World>, site_id: i64, system: i64, members: Vec<i64>, origin: Option<NpcSpawnOrigin>) {
     let weak = Arc::downgrade(&world);
+    let completion_db = db.clone();
+    let completion_world = Arc::downgrade(&world);
     world.post(system, move |s| {
         let group = s.spawn_group(members, move |s| {
+            let completed_at = filetime_now();
+            s.defer(async move {
+                let Some(world) = completion_world.upgrade() else { return };
+                if let Err(error) = super::upgrades::complete_at(&completion_db, &world, site_id, completed_at).await {
+                    warn!(site_id, ?error, "upgrade resource site completion");
+                }
+            });
             s.schedule(seconds_to_ms(infinity_config::game().npc.cleared_site_linger_secs as f64), move |s| {
                 s.defer(async move {
                     let Some(world) = weak.upgrade() else { return };
@@ -95,6 +104,8 @@ pub(super) fn belt_classes(security: f64) -> &'static [&'static str] {
 /// A finished site leaves (with any containers) and one of the same kind appears
 /// elsewhere in the system.
 pub(super) async fn replace_site(db: &Db, world: &World, site_id: i64) -> Result<(), CallError> {
+    if state().sites.get(&site_id).is_some_and(|site| site.run.instance.is_some()) { return Ok(()); }
+    if super::upgrades::cleared(db, world, site_id).await? { return Ok(()); }
     let Some(old) = state().sites.get(&site_id).cloned() else { return Ok(()) };
     let system = old.system;
     let has_resources = old.mining_field().is_some() || if old.dungeon_id.is_some() {
@@ -104,12 +115,13 @@ pub(super) async fn replace_site(db: &Db, world: &World, site_id: i64) -> Result
     let _settlement = if has_resources { Some(infinity_economy::market::lock().await) } else { None };
     let info = system_info(world.sde(), system)?;
     let mut taken: HashSet<String> = system_sites(system).into_iter().filter(|s| s.id != site_id).map(|s| s.target).collect();
+    let id = infinity_storage::dao::exploration::next_site_id(db).await.map_err(db_err)?;
     let new = if let Some(field) = old.mining_field() {
-        mining_site(world.sde(), system, &info, field, &mut taken)?
+        mining_site(id, world.sde(), system, &info, field, &mut taken)?
     } else if old.is_hack_site() {
-        hack_site(world.sde(), system, &info, old.strength_attr == STRENGTH_MAGNETOMETRIC, &mut taken)?
+        hack_site(id, world.sde(), system, &info, old.strength_attr == STRENGTH_MAGNETOMETRIC, &mut taken)?
     } else {
-        combat_site(world.sde(), system, &info, old.kind, &mut taken)?
+        combat_site(id, world.sde(), system, &info, old.kind, &mut taken)?
     };
     enum Replacement { Apply(Site, Option<Site>, Vec<i64>) }
     crate::progress::leaf_effect!(Replacement);
@@ -233,8 +245,149 @@ pub(super) fn wormhole_ball(s: &Site, w: &Wormhole) -> Ball {
     }
 }
 
+async fn connection_gate(key: i64) -> tokio::sync::OwnedMutexGuard<()> {
+    let gate = {
+        let mut st = state();
+        if let Some(gate) = st.wormhole_gates.get(&key).and_then(std::sync::Weak::upgrade) {
+            gate
+        } else {
+            st.wormhole_gates.retain(|_, gate| gate.strong_count() != 0);
+            let gate = Arc::new(tokio::sync::Mutex::new(()));
+            st.wormhole_gates.insert(key, Arc::downgrade(&gate));
+            gate
+        }
+    };
+    gate.lock_owned().await
+}
+
+/// A connection admission follows the original transfer worker through its
+/// checkpoint, commit and publication. The actor freezes effective fitted mass
+/// immediately before beginning the condition transition, not before animation.
+#[derive(Clone)]
+pub(crate) struct WormholeTransit {
+    site: i64,
+    other: i64,
+    character: i64,
+    mass: f64,
+    _gate: Arc<tokio::sync::OwnedMutexGuard<()>>,
+}
+
+pub(crate) struct CommittedWormhole {
+    sites: Vec<Site>,
+    collapsed: bool,
+}
+
+impl WormholeTransit {
+    pub(crate) fn site_id(&self) -> i64 { self.site }
+
+    pub(crate) async fn admit(site: i64, character: i64) -> Result<Self, CallError> {
+        let key = connection(site).ok_or_else(|| notify_error(messages::WORMHOLE_COLLAPSED))?;
+        let gate = connection_gate(key).await;
+        let other = state().sites.get(&site).and_then(|s| s.wormhole.as_ref().map(|w| w.other))
+            .ok_or_else(|| notify_error(messages::WORMHOLE_COLLAPSED))?;
+        Ok(Self { site, other, character, mass: 0.0, _gate: Arc::new(gate) })
+    }
+
+    pub(crate) fn capture(&mut self, system: &mut crate::space::System, ship: i64) -> Result<(), CallError> {
+        self.mass = system.with_combat_fit(ship, |fit, key, _|
+            fit.dogma.value(key, infinity_core::consts::dogma::ATTR_MASS))
+            .filter(|mass| mass.is_finite() && *mass > 0.0)
+            .ok_or_else(|| notify_error(messages::MUST_BE_IN_SPACE))?;
+        if polarization(self.character, self.site).is_some() {
+            return Err(notify_error(messages::WORMHOLE_POLARIZED_FOR_SHIP));
+        }
+        Ok(())
+    }
+
+    pub(crate) async fn write(&self, tx: &(impl Executor + ?Sized)) -> Result<CommittedWormhole, CallError> {
+        let refuse = || notify_error(messages::WORMHOLE_COLLAPSED);
+        let mut sites = Vec::with_capacity(2);
+        for id in [self.site.min(self.other), self.site.max(self.other)] {
+            let row = infinity_storage::dao::exploration::lock_site(tx, id).await.map_err(db_err)?.ok_or_else(refuse)?;
+            sites.push(site_from_row(row));
+        }
+        let now = filetime_now();
+        for site in &sites {
+            let w = site.wormhole.as_ref().ok_or_else(refuse)?;
+            if w.other != if site.id == self.site { self.other } else { self.site }
+                || w.mass_used >= w.mass_max
+                || now >= w.born + filetime_ticks_from_seconds(minutes_to_seconds(w.life_minutes) as i64) {
+                return Err(refuse());
+            }
+            if self.mass > w.jump_mass {
+                return Err(notify_error(messages::wormhole_mass_limit(kg_to_tonnes(w.jump_mass))));
+            }
+        }
+        if polarization(self.character, self.site).is_some() {
+            return Err(notify_error(messages::WORMHOLE_POLARIZED_FOR_SHIP));
+        }
+        let mut collapsed = false;
+        for site in &mut sites {
+            let w = site.wormhole.as_mut().ok_or_else(refuse)?;
+            if !infinity_storage::dao::exploration::spend_wormhole_mass(tx, site.id, w.other, w.mass_used, self.mass, now).await.map_err(db_err)? {
+                return Err(refuse());
+            }
+            w.mass_used += self.mass;
+            collapsed |= w.mass_used >= w.mass_max;
+        }
+        if collapsed {
+            infinity_storage::dao::exploration::delete_sites(tx, &mut vec![self.site, self.other]).await.map_err(db_err)?;
+        }
+        Ok(CommittedWormhole { sites, collapsed })
+    }
+
+    pub(crate) async fn publish(&self, world: &World, committed: CommittedWormhole) {
+        let CommittedWormhole { sites, collapsed } = committed;
+        {
+            let mut st = state();
+            st.polarized.insert((self.character, self.site.min(self.other)), filetime_now() + POLARIZATION_SECS * FILETIME_SECOND);
+            for site in &sites {
+                if collapsed { st.sites.remove(&site.id); }
+                else if let Some(current) = st.sites.get_mut(&site.id) { current.wormhole = site.wormhole.clone(); }
+            }
+        }
+        for site in sites {
+            if collapsed {
+                world.destroy_ball(site.system, site.id).await;
+                broadcast_sites(world, site.system, &[], &[site]).await;
+            } else if let Some(w) = &site.wormhole {
+                let size = wormhole_size(w);
+                world.with(site.system, move |s| s.publish_slim_field(site.id, "wormholeSize", Some(Value::Float(size)))).await;
+            }
+        }
+    }
+}
+
+/// A cold bulk query can overlap a committed collapse. Re-read that endpoint
+/// under the same connection gate before exposing it in the process index.
+pub(super) async fn load_wormhole_site(db: &Db, site: &Site) -> Result<(), CallError> {
+    let Some(w) = &site.wormhole else { return Ok(()) };
+    let _gate = connection_gate(site.id.min(w.other)).await;
+    if let Some(row) = infinity_storage::dao::exploration::lock_site(db, site.id).await.map_err(db_err)? {
+        state().sites.insert(site.id, site_from_row(row));
+    }
+    Ok(())
+}
+
+/// Restore only the current indexed endpoint, never a cold loader's stale row.
+pub(super) async fn restore_wormhole_ball(world: &World, site_id: i64) -> Result<(), CallError> {
+    let Some(key) = connection(site_id) else { return Ok(()) };
+    let _gate = connection_gate(key).await;
+    let current = state().sites.get(&site_id).cloned();
+    if let Some(site) = current {
+        if let Some(w) = &site.wormhole {
+            if site.in_space {
+                world.add_ship(site.system, wormhole_ball(&site, w)).await.map_err(CallError::Internal)?;
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Put a wormhole site's wormhole in space (once).
 pub(super) async fn ensure_wormhole_ball(db: &Db, world: &World, site_id: i64) -> Result<(), CallError> {
+    let Some(key) = connection(site_id) else { return Ok(()) };
+    let _gate = connection_gate(key).await;
     let Some((site, w)) = ({
         let mut st = state();
         st.sites.get_mut(&site_id).filter(|s| !s.in_space).and_then(|s| {
@@ -266,9 +419,10 @@ pub(super) async fn wormhole_jump(c: &mut Client, wormhole_id: i64) -> CallResul
     let Some((site, w)) = state().sites.get(&wormhole_id).and_then(|s| s.wormhole.clone().map(|w| (s.clone(), w))) else {
         return Err(notify_error(messages::WORMHOLE_COLLAPSED));
     };
-    let Some((gap, mass)) = c.world.with(system, move |s| {
+    if site.system != system { return Err(notify_error(messages::WORMHOLE_COLLAPSED)); }
+    let Some(gap) = c.world.with(system, move |s| {
         let (me, hole) = (s.ball(ship)?, s.ball(wormhole_id)?);
-        Some((dist(me.position_at(s.now_ms()), hole.position_at(s.now_ms())) - hole.radius as f64 - me.radius as f64, me.mass))
+        Some(dist(me.position_at(s.now_ms()), hole.position_at(s.now_ms())) - hole.radius as f64 - me.radius as f64)
     }).await.flatten() else { return Ok(Value::None) };
     if gap > WORMHOLE_JUMP_RANGE {
         return Err(CallError::User { msg: messages::MSG_NOT_CLOSE_ENOUGH_TO_JUMP.into(), dict: vec![("maxdist".into(), Value::Int(WORMHOLE_JUMP_RANGE as i64))] });
@@ -276,49 +430,21 @@ pub(super) async fn wormhole_jump(c: &mut Client, wormhole_id: i64) -> CallResul
     if polarization(char_id, wormhole_id).is_some() {
         return Err(notify_error(messages::WORMHOLE_POLARIZED_FOR_SHIP));
     }
-    if mass > w.jump_mass {
-        return Err(notify_error(messages::wormhole_mass_limit(kg_to_tonnes(w.jump_mass))));
-    }
     // The far side: its K162 (or the hole this K162 answers) goes into space now.
     ensure_loaded(&c.db, &c.world, w.dest_system).await?;
     ensure_wormhole_ball(&c.db, &c.world, w.other).await?;
     let Some(exit) = state().sites.get(&w.other).map(|s| s.pos) else { return Err(notify_error(messages::WORMHOLE_COLLAPSED)) };
     let pos = offset(exit, 4000.0 + rand01() * 2000.0);
-    let jump = crate::services::ship::Jump { through: wormhole_id, guid: "effects.JumpOutWormhole", other_type: Some(w.dest_class), dest_system: w.dest_system, pos };
+    let jump = crate::services::ship::Jump { through: wormhole_id, source_gate: None, guid: "effects.JumpOutWormhole", other_type: Some(w.dest_class), dest_system: w.dest_system, pos };
     crate::services::ship::jump_out_and_arrive(c, system, ship, char_id, jump).await?;
     info!(target: "infinity_server::services::exploration::sites", user = c.login.user_id, "ship {ship} jumped wormhole {} ({system} -> {})", site.target, w.dest_system);
-    state().polarized.insert((char_id, site.id.min(w.other)), filetime_now() + POLARIZATION_SECS * FILETIME_SECOND);
-    // Both ends share the mass budget; past it the connection collapses.
-    let collapsed = {
-        let mut st = state();
-        let mut used = 0.0;
-        for id in [site.id, w.other] {
-            if let Some(wh) = st.sites.get_mut(&id).and_then(|s| s.wormhole.as_mut()) {
-                wh.mass_used += mass;
-                used = wh.mass_used;
-            }
-        }
-        used >= w.mass_max
-    };
-    let world = c.world.clone();
-    if collapsed {
-        collapse(&c.db, &world, site.id).await?;
-    } else {
-        // Refresh the size the client shows for both ends.
-        for id in [site.id, w.other] {
-            persist(&c.db, id).await?;
-            let Some((s, wh)) = state().sites.get(&id).and_then(|s| s.wormhole.clone().map(|w| (s.clone(), w))) else { continue };
-            if s.in_space {
-                world.remove_ball(s.system, s.id).await;
-                let _ = world.add_ship(s.system, wormhole_ball(&s, &wh)).await;
-            }
-        }
-    }
     Ok(Value::None)
 }
 
 /// A wormhole connection closes: both ends leave space and the scanners.
 pub(super) async fn collapse(db: &Db, world: &World, site_id: i64) -> Result<(), CallError> {
+    let Some(key) = connection(site_id) else { return Ok(()) };
+    let _gate = connection_gate(key).await;
     let (ids, sites) = {
         let st = state();
         let other = st.sites.get(&site_id).and_then(|s| s.wormhole.as_ref().map(|w| w.other));
@@ -431,3 +557,6 @@ pub(super) fn select_loot<T>(mut rows: Vec<T>, limit: usize, eligible: impl Fn(&
 
 #[cfg(all(test, feature = "tests-content"))]
 mod tests;
+
+#[cfg(all(test, feature = "tests-content", feature = "tests-ships"))]
+mod wormhole_tests;

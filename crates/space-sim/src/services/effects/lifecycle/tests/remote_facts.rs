@@ -99,7 +99,9 @@ async fn player_remote_phases_clamping_frozen_source_and_cancel() {
         let after = fixture::condition(&world, 1, f.victim).await;
         assert_eq!(after.now[layer], before.stats.max[layer]);
         let frame = world.with(1, |s| crate::space::snapshot::capture_fact_checkpoint(s).unwrap().unwrap()).await.unwrap();
-        let events: Vec<_> = frame.events().map(|captured| captured.event).collect();
+        // The daily-goal subscriber still consumes only the original layer facts.
+        let events: Vec<_> = frame.events().map(|captured| captured.event)
+            .filter(|event| !matches!(event, GameEvent::CombatActionsApplied { .. })).collect();
         let [GameEvent::RemoteRepairApplied { source, target, module_id, effect_id: actual_effect, layer: actual_layer, slices, .. }] = events.as_slice() else { panic!("expected one remote repair fact") };
         assert_eq!(source.character_id, Some(f.source));
         assert_eq!(source.corporation_id, Some(1));

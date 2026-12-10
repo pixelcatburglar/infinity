@@ -29,7 +29,7 @@ async fn purchase_journal_is_atomic_and_visible_to_buyer() {
         let total = infinity_economy::market::round2(prices.values().sum());
         let kwargs = Value::None;
         let args = [Value::list(skills.iter().copied().map(Value::Int))];
-        let call = infinity_service::call::Call { service: super::super::super::SKILL_HANDLER, method: "PurchaseSkills", args: &args, kwargs: &kwargs, bound: true, bind_params: None };
+        let call = infinity_service::call::Call { request: None, service: super::super::super::SKILL_HANDLER, method: "PurchaseSkills", args: &args, kwargs: &kwargs, bound: true, bind_params: None };
         let (sender, mut notifications) = tokio::sync::mpsc::unbounded_channel();
         c.notify_tx = sender;
         let before = fixture::skill_fingerprint(&db, f.character).await.unwrap();
@@ -102,7 +102,7 @@ async fn purchase_journal_is_atomic_and_visible_to_buyer() {
         assert_eq!(infinity_core::isk::IskAmount::from_cents(charged).unwrap(), infinity_core::isk::IskAmount::from_isk(total).unwrap());
         assert_eq!(characters::balance(&db, f.character).await.unwrap(), running);
         let account_args = [Value::Int(ACCOUNT_CASH.into()), Value::None, Value::None, Value::Bool(false)];
-        let read = infinity_service::call::Call { service: "account", method: "GetTransactions", args: &account_args, kwargs: &kwargs, bound: false, bind_params: None };
+        let read = infinity_service::call::Call { request: None, service: "account", method: "GetTransactions", args: &account_args, kwargs: &kwargs, bound: false, bind_params: None };
         let native = crate::services::dispatch(&mut c, &read).await.unwrap();
         let native = marshal::loads(&marshal::dumps(&native)).unwrap();
         let Value::List(native_rows) = native else { panic!("expected native journal list") };

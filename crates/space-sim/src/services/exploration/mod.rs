@@ -6,13 +6,25 @@
 //! `game.exploration_sites`; exported layouts and explicitly authored existing-server
 //! layouts share one compiler and runtime owner. Rooms activate on actual warp
 //! exit. Actor-owned deadspace envelopes are restored before cold publication
-//! independently of the process-level site index. Wormholes retain their shared
-//! connection mass and lifetime. Unfinished NPC groups may sleep in process;
+//! independently of the process-level site index. Wormholes serialize each
+//! connection through the ship-transfer checkpoint: effective resident fitted
+//! mass, both endpoint budgets or collapse, and ship/character location commit
+//! together. Expiry and cold endpoint publication use the same connection gate.
+//! Polarization, endpoint slims and scanner removals publish only after commit;
+//! polarization remains transient across restart. Wormhole mass regeneration
+//! is not modeled. Unfinished NPC groups may sleep in process;
 //! their wave callbacks survive without replaying already-started encounters.
+//! Activity dungeons retain their UUID, room admission, complete wave plans and
+//! committed dead identities in the instance ledger. Their ordinary loot draw
+//! and authored boss loot share the real death transaction and persistent debris
+//! authority; they never enter generic random site replacement.
 //! A belt's or combat site's surviving rat group is marked at spawn so a
 //! proven-quiescent system unload may hold it in the process-local NPC sleep
 //! store and restore it on the next cold load; other NPC groups stay strict
 //! unload blockers.
+//! Only actual full-route arrivals at these distributed dungeon sites increment
+//! the legacy distribution-site statistic, independently for each fleet member.
+//! Internal room gates, mission destinations and wormholes are not that source.
 //!
 //! Static placement and generation use the shared startup SDE. Sites are stored in
 //! `game.exploration_sites`;
@@ -20,12 +32,17 @@
 //! back in space when their system is loaded again. Startup moves legacy exploration and
 //! mission sites out of planets, along with exploration overlays and asteroids.
 //! A container is opened only by a durable first-claim update; ordinary site saves
-//! preserve previously claimed containers. Mining arrivals commit their asteroid
+//! preserve previously claimed containers. Successful hackers are retained on the
+//! site row in that same transaction. Only all-required-container success publishes
+//! a whole-site completion; visitors and unsuccessful attempts receive no credit.
+//! Mining arrivals commit their asteroid
 //! field before saving the site; failed site saves release the transient reservation.
 //! Per-character signature completion persists in `game.exploration_scanned`; QA
 //! selected scans share this authorization. Probe and scan timing, recovery, site
 //! respawns and warp-exit callbacks are transient; pending work does not survive restart.
 //! Probe charges are consumed atomically before transient probes are created.
+//! Loaded probe bindings survive launch in transient probe state and are restored
+//! to separate cargo stacks on recovery.
 //! Probe origins, directional scans and wormhole range use actor-time sampled positions.
 //! Probe strength, deviation and scan time come from the pilot's resident fit
 //! at scan time; the launch-time module and hull breakdown on OnNewProbe is
@@ -49,13 +66,18 @@
 //! the caller only (OnSignalTrackerFullState with the remove-old-sites flag);
 //! it requires space and a loaded tracker and never loads, generates or expires
 //! sites or changes scan authorization.
+//! `ui/inflight/dungeoneditor.py` browses the named resident SDE dungeon
+//! catalogue, archetype titles and resolvable factions without changing generation.
+//! Editor rooms, palette, editing and play/save operations are not provided.
 
 mod scan_mgr;
+pub(super) mod dungeon;
 pub(crate) mod wormhole_mgr;
-mod generation;
-mod scanning;
+pub(crate) mod generation;
+pub(crate) mod scanning;
 mod probe_attributes;
 pub(crate) mod sites;
+pub(crate) mod upgrades;
 mod landing;
 mod persistence;
 use persistence::*;
@@ -83,7 +105,7 @@ use infinity_core::time::seconds_to_ms;
 use marshal::Value;
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use tracing::{info, warn};
 crate::progress::leaf_effect!(Vec<(Site, Site)>);
@@ -110,9 +132,10 @@ const STRENGTH_MAGNETOMETRIC: i64 = 210;
 const STRENGTH_GRAVIMETRIC: i64 = 211;
 const STRENGTH_ALL: i64 = 1136;
 const STRENGTH_WORMHOLE: i64 = 1908;
-const ARCHETYPE_COMBAT: &str = "24";
-const ARCHETYPE_RELIC: &str = "44";
-const ARCHETYPE_DATA: &str = "45";
+/// SDE dungeon archetype IDs retained by the existing generation policy.
+const ARCHETYPE_COMBAT: i64 = 24;
+const ARCHETYPE_RELIC: i64 = 44;
+const ARCHETYPE_DATA: i64 = 45;
 const ARCHETYPE_ORE: i64 = 27;
 const ARCHETYPE_ICE: i64 = 28;
 const ARCHETYPE_GAS: i64 = 30;
@@ -140,8 +163,6 @@ const PROBE_RECOVERY_DELAY_MS: u64 = 2000;
 /// Sites sit this far off a planet (m).
 const SITE_OFFSET: (f64, f64) = (8_000_000.0, 30_000_000.0);
 
-/// Site IDs (and wormhole ball IDs) continue from game.exploration_site_seq.
-static NEXT_SITE_ID: AtomicI64 = AtomicI64::new(0);
 
 fn pick<T: Clone>(items: &[T]) -> Option<T> {
     (!items.is_empty()).then(|| items[(rand01() * items.len() as f64) as usize % items.len()].clone())
@@ -243,6 +264,7 @@ struct Probe {
     char_id: i64,
     system: i64,
     type_id: i32,
+    binding_owner: Option<i64>,
     pos: V3,
     expiry: i64,
     /// Launch-time module/hull percentages for the client's empty-launcher
@@ -263,6 +285,8 @@ struct State {
     /// (character, connection) -> polarization end (FILETIME); a connection is keyed by
     /// the lower site ID of its two ends.
     polarized: HashMap<(i64, i64), i64>,
+    /// Weak connection gates let completed connections release their mutex.
+    wormhole_gates: HashMap<i64, std::sync::Weak<tokio::sync::Mutex<()>>>,
     /// Asteroid belts whose rats are in space or that were cleared recently (belt_rats).
     belts: HashSet<i64>,
 }
@@ -272,8 +296,14 @@ fn state() -> MutexGuard<'static, State> {
     infinity_core::poison::lock_or_exit(STATE.get_or_init(Default::default).lock())
 }
 
+/// Scanner probes still owned by a pilot prevent a safe logoff.
+pub(crate) fn has_active_probes(character: i64) -> bool {
+    state().probes.values().any(|probe| probe.char_id == character && probe.expiry > filetime_now())
+}
+
 fn system_sites(system: i64) -> Vec<Site> {
-    state().sites.values().filter(|s| s.system == system).cloned().collect()
+    state().sites.values().filter(|s| s.system == system && !upgrades::retiring(s.id)
+        && s.run.instance.as_ref().is_none_or(|i| i.entered_at.is_some() && i.terminal.is_none() && i.expires_at > filetime_now())).cloned().collect()
 }
 
 // ---------------------------------------------------------------- systems
@@ -409,16 +439,19 @@ pub async fn launch_probes(c: &mut Client, call: &Call<'_>) -> CallResult {
                     return Err(infinity_service::call::notify_error(messages::INSUFFICIENT_PROBE_LAUNCHER_PROBES));
                 };
                 let (type_id, have, take) = (row.type_id, row.quantity, wanted.min(row.quantity).min(cap));
-                if take <= 0 { return Ok((false, type_id, take, Vec::new())); }
+                if row.binding_owner.is_some_and(|owner| owner != char_id) {
+                    return Err(notify_error(messages::soul_bound::TRANSFER_FORBIDDEN));
+                }
+                if take <= 0 { return Ok((false, type_id, take, Vec::new(), row.binding_owner)); }
                 let remaining = infinity_storage::dao::exploration::consume_probes(tx, ship, flag, type_id, have, take).await.map_err(db_err)?
                     .ok_or_else(|| infinity_service::call::notify_error(messages::INSUFFICIENT_PROBE_LAUNCHER_PROBES))?;
                 outbox.notify_client("OnModuleAttributeChanges", vec![super::combat::quantity_change(char_id, ship, flag, type_id, remaining, remaining + take)]);
                 outbox.operation(Launch::Probes);
                 let seeds = super::combat::loaded::seed_entries(tx, ship, &[(module, flag)]).await?;
-                Ok::<_, CallError>((remaining == 0, type_id, take, seeds))
+                Ok::<_, CallError>((remaining == 0, type_id, take, seeds, row.binding_owner))
             })
         },
-        |(depleted, type_id, take, seeds), outbox: Outbox<Launch>| {
+        |(depleted, type_id, take, seeds, binding_owner), outbox: Outbox<Launch>| {
             let c = &mut *c;
             async move {
             let world = c.world.clone();
@@ -431,11 +464,12 @@ pub async fn launch_probes(c: &mut Client, call: &Call<'_>) -> CallResult {
                 match effect {
                     Effect::Notification(notification) => notification.dispatch(&world, Some(&mut *c))?,
                     Effect::Operation(Launch::Probes) => {
+                        world.abort_safe_logoff(char_id, crate::space::safe_logoff::Reason::Launch);
                         let lifetime_ms = world.sde().types.attribute(type_id, ATTR_EXPLOSION_DELAY).unwrap_or(3_600_000.0);
                         let expiry = now + (lifetime_ms * 10_000.0) as i64;
                         for _ in 0..take {
                             let id = crate::space::probe_ids::next_probe_id();
-                            let probe = Probe { char_id, system, type_id, pos, expiry, bonuses };
+                            let probe = Probe { char_id, system, type_id, binding_owner, pos, expiry, bonuses };
                             c.notify("OnNewProbe", vec![probe_value(id, &probe)]);
                             state().probes.insert(id, probe);
                         }
@@ -523,7 +557,12 @@ pub(super) async fn warp_to_scan(c: &mut Client, target: &str, min_range: f64, o
         return super::ship::warp_destination(&infinity_service::identity::Identity::from_session(&c.session), &c.db, &c.world, c.session.int("solarsystemid"), order, crate::space::system::warp::WarpDestination::Ordinary { point: site.pos, object_radius: Some(3000.0), min_range }, None, Value::Dict(vec![])).await;
     }
     let on_exit = landing::callback(&c.db, &c.world, c.login.user_id, char_id, site.id, None)?;
-    super::ship::warp_destination(&infinity_service::identity::Identity::from_session(&c.session), &c.db, &c.world, c.session.int("solarsystemid"), order, crate::space::system::warp::WarpDestination::Ordinary { point: site.pos, object_radius: None, min_range }, Some(on_exit), Value::Dict(vec![])).await
+    let point = if site.run.instance.is_some() {
+        let definition = dungeons::definition(&site)?;
+        let arrival = definition.room(definition.entry).ok_or_else(|| CallError::Internal(anyhow::anyhow!("activity entry room missing")))?.arrival;
+        std::array::from_fn(|axis| site.pos[axis] + arrival[axis])
+    } else { site.pos };
+    super::ship::warp_destination(&infinity_service::identity::Identity::from_session(&c.session), &c.db, &c.world, c.session.int("solarsystemid"), order, crate::space::system::warp::WarpDestination::Site { point, min_range, site_id: site.id }, Some(on_exit), Value::Dict(vec![])).await
 }
 
 
@@ -548,10 +587,19 @@ pub(super) fn container_locked(container: i64) -> bool {
     hack_target(container).is_some_and(|t| !t.hacked)
 }
 
+/// Preserve authored names and object metadata when changing hack state.
+fn set_container_security(ball:&mut Ball,security_state:i64) {
+    if let Some((_,value))=ball.slim.iter_mut().find(|(key,_)|*key=="hackingSecurityState") {
+        *value=Value::Int(security_state);
+    } else {
+        ball.slim.push(("hackingSecurityState",Value::Int(security_state)));
+    }
+}
+
 /// Show a container as secure (0), being hacked (1) or hacked (2).
 pub(super) async fn set_container_state(world: &World, system: i64, container: i64, security_state: i64) {
     let Some(mut ball) = world.remove_ball(system, container).await else { return };
-    ball.slim = vec![("hackingSecurityState", Value::Int(security_state))];
+    set_container_security(&mut ball,security_state);
     let _ = world.add_ship(system, ball).await;
 }
 /// Locked variant for callers that retain the market guard through publication.
@@ -563,7 +611,7 @@ async fn set_container_state_locked(
     market: &infinity_economy::market::economy_lock::Guard,
 ) -> Result<(), CallError> {
     let Some(mut ball) = world.remove_ball(system, container).await else { return Ok(()) };
-    ball.slim = vec![("hackingSecurityState", Value::Int(security_state))];
+    set_container_security(&mut ball,security_state);
     world.add_ship_locked(system, ball, market).await.map_err(CallError::Internal)
 }
 
@@ -605,7 +653,16 @@ pub(super) async fn container_hacked(db: &Db, world: &Arc<World>, container: i64
                     archetype: site.archetype, hack_kind: kind, occurred_at: filetime_now(), context,
                 });
                 infinity_storage::dao::exploration::set_container_owner(tx, container, char_id).await.map_err(db_err)?;
-                outbox.operation(Completion::Open(site_from_row(site)));
+                infinity_storage::dao::exploration::add_successful_participants(tx, site_id, &[char_id]).await.map_err(db_err)?;
+                let site = site_from_row(site);
+                let site_kind = match kind {
+                    HackKind::Data => infinity_service::facts::SiteKind::Data,
+                    HackKind::Relic => infinity_service::facts::SiteKind::Relic,
+                };
+                // The retained content rule and durable original membership
+                // prove All/Any/ObjectKeys in this successful hack transaction.
+                dungeons::complete_in(tx, outbox, &site, site_kind, filetime_now()).await?;
+                outbox.operation(Completion::Open(site));
                 Ok(())
             })
         },
@@ -722,6 +779,7 @@ pub(super) fn gm_overlay_refresh(c: &mut Client) -> Result<String, CallError> {
 
 pub async fn dispatch(c: &mut Client, call: &Call<'_>) -> Option<CallResult> {
     match call.service {
+        "dungeon" => dungeon::dispatch(c, call),
         "scanMgr" => scan_mgr::dispatch(c, call).await,
         "wormholeMgr" => wormhole_mgr::dispatch(c, call).await,
         "keeper" => dungeons::gates::dispatch(c, call).await,
@@ -730,3 +788,6 @@ pub async fn dispatch(c: &mut Client, call: &Call<'_>) -> Option<CallResult> {
 }
 
 #[cfg(all(test, feature = "tests-content"))] pub(super) mod tests;
+#[cfg(all(test, feature = "tests-social"))]
+#[path = "tests/project_fixture.rs"]
+pub(in crate::services) mod project_fixture;

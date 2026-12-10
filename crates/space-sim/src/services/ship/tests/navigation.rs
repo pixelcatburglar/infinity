@@ -48,7 +48,7 @@ async fn unsupported_subject_does_not_warp_to_a_matching_ball() {
     client.session.apply(vec![("charid", Value::Int(1)), ("shipid", Value::Int(hull)), ("solarsystemid", Value::Int(system)), ("solarsystemid2", Value::Int(system))]);
     let before = world.ball(system, hull).await.unwrap();
     let args = [Value::str("epinstance"), Value::Int(target_id)];
-    let call = Call { service: "beyonce", method: "CmdWarpToStuff", args: &args, kwargs: &Value::None, bound: false, bind_params: None };
+    let call = Call { request: None, service: "beyonce", method: "CmdWarpToStuff", args: &args, kwargs: &Value::None, bound: false, bind_params: None };
     assert!(matches!(crate::services::dispatch(&mut client, &call).await, Ok(Value::None)));
     assert!(world.after(system, 1100).await);
     let after = world.ball(system, hull).await.unwrap();

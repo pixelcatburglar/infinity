@@ -145,6 +145,22 @@ pub(crate) fn complete_damage_outcome(
     outcome: crate::space::combat::ActorDamageOutcome,
 ) -> Result<(DamageOutcome, Option<tokio::sync::oneshot::Receiver<Result<(), CallError>>>), CallError> {
         let result = DamageOutcome { dealt: outcome.dealt, lethal: outcome.lethal };
+        if outcome.dealt > 0.0 && outcome.source.force_origin.is_none() {
+            let reason = if outcome.source.facts.is_some_and(|facts| facts.source_is_npc) || s.is_npc(target) {
+                crate::space::safe_logoff::Reason::Pve
+            } else { crate::space::safe_logoff::Reason::Aggression };
+            s.abort_safe_logoff(target, reason);
+            if let Some(attacker) = outcome.source.attacker_ball_id {
+                s.abort_safe_logoff(attacker, reason);
+            }
+            if let Some(ship) = outcome.source.attacker_id.and_then(|character| s.pilot_ball(character).map(|ball| ball.id)) {
+                s.abort_safe_logoff(ship, reason);
+            }
+        }
+        if outcome.dealt > 0.0 && !outcome.lethal {
+            s.skyhook_hit(target, outcome.old, outcome.new, s.combat_observed_time(), &outcome.source);
+            s.mercenary_den_hit(target, outcome.new, s.combat_observed_time(), &outcome.source);
+        }
         if let Some(batch) = outcome.member_loss.clone() {
             let Some(world) = s.combat_world() else {
                 crate::space::combat::squadron::rollback_member_loss(s, target, batch.token, batch.generation);
@@ -176,10 +192,16 @@ pub(crate) fn complete_damage_outcome(
             let plan = snapshot.clone();
             let npc = snapshot.is_npc;
             let deployable = s.deployable(target).is_some();
+            let skyhook = s.skyhook_parent(target) == Some(target);
+            let mercenary_den = s.mercenary_den(target).is_some();
             let db = db.clone();
             let new = outcome.new;
             if !s.try_defer(async move {
-                let result = if deployable {
+                let result = if skyhook {
+                    crate::services::skyhooks::combat::settle_loss(db, world, system, plan).await
+                } else if mercenary_den {
+                    crate::services::mercenary_dens::combat::settle_loss(db, world, system, plan).await
+                } else if deployable {
                     deployables::settle_deployable_loss(db, world, system, plan).await
                 } else if npc {
                     super::groups_health::settle_npc_loss(db, world, system, plan, new).await
@@ -259,11 +281,15 @@ async fn settle_loss(
     // and only before any gate; ordinary and unpiloted losses keep the source
     // system gate alone.
     let piloted_capsule = identity.is_some() && snapshot.kind.is_some_and(|kind| medical::is_capsule(&sde, kind));
-    let fences = if piloted_capsule {
+    let lost_ship = snapshot.item_id;
+    let abyssal = world.with(system, move |s| crate::services::abyssal::death::loss_key(s, lost_ship)).await.flatten();
+    let fences = if piloted_capsule || abyssal.is_some() {
         Some(crate::services::effects::online::capture_online_fences(&world, &[identity.unwrap().char_id]).await)
     } else { None };
     let ships: Vec<_> = snapshot.recloner.as_ref().into_iter().flat_map(|at| at.candidates.iter())
         .map(|candidate| (system, candidate.carrier)).collect();
+    #[cfg(all(test, feature = "tests-social"))]
+    crate::services::projects::tests::after_lethal_capture(snapshot.item_id).await;
     let armed = match super::loaded::LoadedHolds::arm(&world, &ships,
         infinity_service::call::notify_error(infinity_core::messages::fitting::CHARGES_SETTLING)).await {
         Ok(armed) => armed,
@@ -388,7 +414,7 @@ async fn settle_loss(
                     // checkpoint or loaded write. A victim that is already lost
                     // or no longer current is the existing no-loss outcome and
                     // leaves those writes untouched.
-                    let Some(prepared) = prepare_player_loss(tx, &sde, identity, &input, fences.as_ref(), &carrier_settlement, outbox).await? else {
+                    let Some(prepared) = prepare_player_loss(tx, &sde, identity, &input, fences.as_ref(), &carrier_settlement, outbox, abyssal).await? else {
                         return Ok((false, None, crate::space::combat::squadron::CommittedCheckpoint::default(), Vec::new()));
                     };
                     crate::services::effects::heat::damage::checkpoint(tx, &modules).await?;
@@ -477,7 +503,7 @@ async fn settle_loss(
                         release_loss(&world, system, &snapshot).await;
                     }
                 }
-                if !published && piloted_capsule {
+                if !published && (piloted_capsule || abyssal.is_some()) {
                     // A stale session CAS must not deliver the old body's refresh
                     // to the substitute connection; other recipients, durable
                     // events and generation-guarded online operations still run.
@@ -535,7 +561,13 @@ async fn settle_loss(
             Err(error)
         }
     };
-    cargo_holds.finish(&db, &world, result, &[]).await
+    let result = cargo_holds.finish(&db, &world, result, &[]).await;
+    drop(_ship_guards);
+    drop(_market);
+    if let Some(key) = abyssal {
+        crate::services::abyssal::evacuation::finish_if_terminal(&db, &world, key.run_id).await?;
+    }
+    result
 }
 
 async fn release_loss(world: &World, system: i64, snapshot: &crate::space::combat::FirstLethalSnapshot) {
@@ -562,6 +594,20 @@ pub(crate) async fn reconcile_pending_loss(
     db: Db, world: Arc<World>, system: i64, ship: i64,
     snapshot: Arc<crate::space::combat::FirstLethalSnapshot>,
 ) {
+    if world.with(system,move |s|s.mercenary_den(ship).is_some()).await.unwrap_or(false) {
+        if let Err(error)=crate::services::mercenary_dens::combat::settle_loss(db,world.clone(),system,snapshot.clone()).await {
+            tracing::warn!(ship,?error,"pending mercenary den loss failed");
+            release_loss(&world,system,&snapshot).await;
+        }
+        return;
+    }
+    if world.with(system,move |s|s.skyhook_parent(ship)==Some(ship)).await.unwrap_or(false) {
+        if let Err(error)=crate::services::skyhooks::combat::settle_loss(db,world.clone(),system,snapshot.clone()).await {
+            tracing::warn!(ship,?error,"pending skyhook loss failed");
+            release_loss(&world,system,&snapshot).await;
+        }
+        return;
+    }
     let deployable = world.with(system, {
         let item = ship;
         move |actor| actor.deployable(item).is_some()

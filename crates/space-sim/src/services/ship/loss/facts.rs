@@ -1,5 +1,7 @@
 //! Frozen player-loss facts built from the loss transaction's actual inputs.
 //! Retail averages are binary64 observations.
+//! Total and destroyed-only quantities are frozen separately; old journal rows
+//! without destroyed quantities remain explicitly unknown to reimbursement consumers.
 use std::{collections::HashMap, sync::{Arc, Mutex}};
 use crate::{db::outbox::{Outbox, SourceKey}, lua::events::{GameEvent, combat::{CombatEntity, ConflictKind, KillParticipant, LossValuation, ValuationCategory, ValuationComponent, ValuationSource}}, services::{combat::damage::DamageSource}, space::{combat::ContributionEntry, snapshot::FactCheckpoint}}; use infinity_core::binary_amount::BinaryAmount; use infinity_service::facts::FactContext; use infinity_service::identity::Identity; use infinity_service::call::CallError;
 use super::LossOutcome;
@@ -101,18 +103,18 @@ pub(in crate::services) struct PreparedLoss {
 }
 
 pub(super) fn valuation(ship_type: i32, items: &crate::services::crimewatch::Lost, prices: &HashMap<i32, f64>, observed_at: i64, payout: infinity_core::isk::IskAmount) -> Result<LossValuation, CallError> {
-    let component = |category, type_id, quantity| -> Result<ValuationComponent, CallError> {
+    let component = |category, type_id, quantity, destroyed_quantity| -> Result<ValuationComponent, CallError> {
         let unit_price = prices.get(&type_id).map(|price| BinaryAmount::from_f64(*price)).transpose().map_err(CallError::Internal)?;
-        Ok(ValuationComponent { category, type_id, quantity, unit_price })
+        Ok(ValuationComponent { category, type_id, quantity, destroyed_quantity: Some(destroyed_quantity), unit_price })
     };
     let mut components = Vec::with_capacity(items.len() + 1);
-    components.push(component(ValuationCategory::Hull, ship_type, 1)?);
+    components.push(component(ValuationCategory::Hull, ship_type, 1, 1)?);
     for item in items.iter().flat_map(|item| std::iter::once(item).chain(item.contents.iter())) {
         let category = if item.flag == infinity_core::consts::FLAG_IMPLANT { ValuationCategory::DestroyedImplant }
             else if infinity_service::inventory::is_fitting_flag(item.flag) { ValuationCategory::Fitting } else { ValuationCategory::Cargo };
         let quantity = item.dropped.checked_add(item.destroyed)
             .ok_or_else(|| CallError::Internal(anyhow::anyhow!("loss quantity overflow")))?;
-        components.push(component(category, item.type_id, quantity)?);
+        components.push(component(category, item.type_id, quantity, item.destroyed)?);
     }
     Ok(LossValuation { components, source: ValuationSource::RetailPricesAverage, source_revision: None, valuation_observed_at: observed_at, npc_insurance_paid: payout })
 }

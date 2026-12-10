@@ -13,7 +13,7 @@ fn ball(id: i64, pilot: Option<i64>, x: f64) -> space::Ball {
 }
 
 async fn rpc(client: &mut Client, service: &str, method: &str, args: &[Value]) -> CallResult {
-    crate::services::dispatch(client, &Call { service, method, args, kwargs: &Value::None, bound: false, bind_params: None }).await
+    crate::services::dispatch(client, &Call { request: None, service, method, args, kwargs: &Value::None, bound: false, bind_params: None }).await
 }
 
 /// Args of each `OnFleetStateChange` notification packet queued in the client's
@@ -233,7 +233,7 @@ async fn fleet_space_dispatch_and_explicit_clears() {
     assert!(world.after(system, infinity_core::time::seconds_to_ms(1.0)).await);
     assert!(destiny(leader_rx.try_recv().unwrap()).iter().any(|e| matches!(&e.items().unwrap()[1].items().unwrap()[0], Value::Bytes(n) if n.as_slice() == b"AddBalls")));
     assert_eq!(fleet_snapshot(&mut leader_rx), Some(vec![keyval([("targetTags", Value::Dict(vec![(Value::Int(15), Value::str("A"))]))])]));
-    world.set_online_session(leader, Some(infinity_core::session::OnlineSession {
+    world.set_online_session(leader, Some(infinity_core::session::OnlineSession { corp_account_key: None,
         character_id: leader, user_id: None, session_id: 1, ship_id: Some(11), station_id: None,
         system_id: Some(system), corporation_id: None, alliance_id: None, faction_id: None,
         fleet_id: Some(fleet_id), role: 0, corporation_role: 0,

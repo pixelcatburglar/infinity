@@ -5,7 +5,7 @@ use crate::services::sovereignty::CaptureContributor;
 
 fn row() -> CaptureRow {
     CaptureRow { target_item_id: 1, system_id: 1, ownership_epoch: 1, controlling_team: None,
-        scoring_team: None, defender_team: 0, score: 0.0, rate: 0.0, blocked: false,
+        scoring_team: None, defender_team: infinity_core::consts::OWNER_UNOWNED, score: 0.0, rate: 0.0, blocked: false,
         score_sim_time: 0, checkpoint_wall_time: 0, revision: 0, capture_time_seconds: 10.0,
         defensive_regen_rate: 0.0, checkpoint_interval_ms: 1000,
         content_namespace: "test".into(), content_version: "test".into() }
@@ -46,25 +46,25 @@ fn proof_includes_stopped_replaced_generations() {
 #[test]
 fn delayed_earlier_change_cuts_even_with_higher_watermark() {
     let mut system = System::default();
-    system.sovereignty.links.anchor = Some(row());
-    system.sovereignty.links.current = Some(row());
-    system.sovereignty.links.segments.push(segment(1, 1, 1, 0, 8));
-    system.sovereignty.links.watermarks.insert(1, 9);
+    system.sovereignty.links.targets.entry(1).or_default().anchor = Some(row());
+    system.sovereignty.links.targets.entry(1).or_default().current = Some(row());
+    system.sovereignty.links.targets.entry(1).or_default().segments.push(segment(1, 1, 1, 0, 8));
+    system.sovereignty.links.targets.entry(1).or_default().watermarks.insert(1, 9);
     super::super::invalidate(&mut system, &[SourceChange { character_id: 1, revision: 2, effective_at: 2 * S }]);
-    assert_eq!(system.sovereignty.links.segments[0].end, 2 * S);
+    assert_eq!(system.sovereignty.links.targets.entry(1).or_default().segments[0].end, 2 * S);
 }
 
 #[test]
 fn invalidation_closes_existing_interval_while_under_pressure() {
     let mut system = System::default();
-    system.sovereignty.links.anchor = Some(row());
-    system.sovereignty.links.current = Some(row());
-    system.sovereignty.links.pressure = true;
-    system.sovereignty.links.segments.push(segment(1, 1, 1, 0, 8));
+    system.sovereignty.links.targets.entry(1).or_default().anchor = Some(row());
+    system.sovereignty.links.targets.entry(1).or_default().current = Some(row());
+    system.sovereignty.links.targets.entry(1).or_default().pressure = true;
+    system.sovereignty.links.targets.entry(1).or_default().segments.push(segment(1, 1, 1, 0, 8));
     super::super::invalidate(&mut system, &[SourceChange { character_id: 1, revision: 2, effective_at: 3 * S }]);
-    assert!(system.sovereignty.links.pressure);
-    assert_eq!(system.sovereignty.links.segments.len(), 1);
-    assert_eq!(system.sovereignty.links.segments[0].end, 3 * S);
+    assert!(system.sovereignty.links.targets.entry(1).or_default().pressure);
+    assert_eq!(system.sovereignty.links.targets.entry(1).or_default().segments.len(), 1);
+    assert_eq!(system.sovereignty.links.targets.entry(1).or_default().segments[0].end, 3 * S);
 }
 
 #[test]
@@ -100,14 +100,14 @@ fn contributions_merge_identical_intervals_and_clip_to_observation() {
 #[test]
 fn claimant_is_the_exact_crossing_generation_after_source_cut() {
     let mut system = System::default();
-    system.sovereignty.links.anchor = Some(row());
-    system.sovereignty.links.current = Some(row());
+    system.sovereignty.links.targets.entry(1).or_default().anchor = Some(row());
+    system.sovereignty.links.targets.entry(1).or_default().current = Some(row());
     let old = segment(1, 1, 0, 0, 20);
     let mut new = segment(1, 1, 1, 4, 20);
     new.contributor.corporation_id = 2;
-    system.sovereignty.links.segments = vec![old, new.clone()];
+    system.sovereignty.links.targets.entry(1).or_default().segments = vec![old, new.clone()];
     super::super::invalidate(&mut system, &[SourceChange { character_id: 1, revision: 1, effective_at: 4 * S }]);
-    let state = &system.sovereignty.links;
+    let state = &system.sovereignty.links.targets[&1];
     let (r, endpoint) = replay(state, state.anchor.as_ref().unwrap(), 12 * S);
     assert_eq!(r.score_sim_time, 10 * S);
     let obs = observation(state, r, 1, endpoint);
@@ -119,12 +119,12 @@ fn claimant_is_the_exact_crossing_generation_after_source_cut() {
 #[test]
 fn out_of_order_source_changes_preserve_earliest_cut() {
     let mut system = System::default();
-    system.sovereignty.links.anchor = Some(row());
-    system.sovereignty.links.current = Some(row());
-    system.sovereignty.links.segments.push(segment(1, 1, 0, 0, 10));
+    system.sovereignty.links.targets.entry(1).or_default().anchor = Some(row());
+    system.sovereignty.links.targets.entry(1).or_default().current = Some(row());
+    system.sovereignty.links.targets.entry(1).or_default().segments.push(segment(1, 1, 0, 0, 10));
     super::super::invalidate(&mut system, &[SourceChange { character_id: 1, revision: 2, effective_at: 7 * S }]);
     super::super::invalidate(&mut system, &[SourceChange { character_id: 1, revision: 1, effective_at: 3 * S }]);
-    assert_eq!(system.sovereignty.links.segments[0].end, 3 * S);
+    assert_eq!(system.sovereignty.links.targets.entry(1).or_default().segments[0].end, 3 * S);
 }
 
 #[test]
@@ -140,17 +140,17 @@ fn natural_paid_expiry_at_goal_is_a_claim() {
 fn source_cut_at_goal_prevents_freeze_until_current_cycle() {
     let mut system = System::default();
     system.sovereignty.version = Some((1, 1));
-    system.sovereignty.links.anchor = Some(row());
-    system.sovereignty.links.current = Some(row());
-    system.sovereignty.links.segments.push(segment(1, 1, 0, 0, 15));
+    system.sovereignty.links.targets.entry(1).or_default().anchor = Some(row());
+    system.sovereignty.links.targets.entry(1).or_default().current = Some(row());
+    system.sovereignty.links.targets.entry(1).or_default().segments.push(segment(1, 1, 0, 0, 15));
     super::super::invalidate(&mut system, &[SourceChange { character_id: 1, revision: 1, effective_at: 10 * S }]);
-    boundary(&mut system, 10 * S);
-    assert!(system.sovereignty.links.frozen.is_none());
-    assert_eq!(system.sovereignty.links.current.as_ref().unwrap().score, 1.0);
+    boundary(&mut system, 1, 10 * S);
+    assert!(system.sovereignty.links.targets.entry(1).or_default().frozen.is_none());
+    assert_eq!(system.sovereignty.links.targets.entry(1).or_default().current.as_ref().unwrap().score, 1.0);
     let current = segment(1, 1, 1, 12, 20);
-    system.sovereignty.links.segments.push(current.clone());
-    boundary(&mut system, 12 * S);
-    let frozen = system.sovereignty.links.frozen.as_ref().unwrap();
+    system.sovereignty.links.targets.entry(1).or_default().segments.push(current.clone());
+    boundary(&mut system, 1, 12 * S);
+    let frozen = system.sovereignty.links.targets.entry(1).or_default().frozen.as_ref().unwrap();
     assert_eq!(frozen.target.score_sim_time, 12 * S);
     assert_eq!(frozen.claimant, Some(current.contributor));
 }
@@ -186,12 +186,117 @@ fn opponent_reverses_an_unclaimable_full_score() {
 #[test]
 fn delayed_source_cut_before_goal_requires_current_claimant() {
     let mut system = System::default();
-    system.sovereignty.links.anchor = Some(row());
-    system.sovereignty.links.current = Some(row());
-    system.sovereignty.links.segments = vec![segment(1, 1, 0, 0, 20), segment(1, 2, 0, 0, 20)];
+    system.sovereignty.links.targets.entry(1).or_default().anchor = Some(row());
+    system.sovereignty.links.targets.entry(1).or_default().current = Some(row());
+    system.sovereignty.links.targets.entry(1).or_default().segments = vec![segment(1, 1, 0, 0, 20), segment(1, 2, 0, 0, 20)];
     super::super::invalidate(&mut system, &[SourceChange { character_id: 1, revision: 1, effective_at: 5 * S }]);
-    let state = &system.sovereignty.links;
+    let state = &system.sovereignty.links.targets[&1];
     let (r, claimant) = replay(state, state.anchor.as_ref().unwrap(), 10 * S);
     assert_eq!(r.score_sim_time, 10 * S);
     assert_eq!(claimant, Some(state.segments[1].contributor.clone()));
+}
+
+#[test]
+fn owned_enemy_side_overtime_and_defender_recovery() {
+    let mut anchor = row();
+    anchor.defender_team = 10;
+    anchor.controlling_team = Some(10);
+    anchor.score = 1.0;
+    anchor.defensive_regen_rate = 0.1;
+    let state = State { segments: vec![segment(2,2,0,0,5),segment(3,3,0,0,5),segment(10,1,0,2,3)], ..Default::default() };
+    let (damaged, endpoint) = replay(&state,&anchor,5*S);
+    assert!(endpoint.is_none());
+    assert!(!damaged.blocked);
+    assert!((damaged.score-0.6).abs()<1e-9, "enemy alliances aggregate; defenders block both");
+    let assault = State { segments:vec![segment(2,2,0,0,20),segment(3,3,0,0,20)],..State::default() };
+    let (enemy_full,claimant) = replay(&assault,&anchor,20*S);
+    assert_eq!(enemy_full.controlling_team,Some(ATTACKING_TEAM));
+    assert!(claimant.is_some(),"owned endpoint keeps the actual contributor for the campaign refusal");
+    let (restored, _) = replay(&State::default(),&damaged,50*S);
+    assert_eq!((restored.controlling_team,restored.score),(Some(10),1.0));
+    let mut system = System::default();
+    let now = infinity_core::time::filetime_from_unix_ms(system.now_ms());
+    system.sovereignty.alliance = Some(10);
+    system.sovereignty.hub = Some(1);
+    system.sovereignty.version = Some((1,1));
+    system.sovereignty.links.targets.entry(1).or_default().current = Some(anchor);
+    system.sovereignty.windows.push(infinity_storage::dao::sovereignty::windows::WindowRow {
+        system_id:system.id,ownership_epoch:1,day:0,frozen_at:now-20*S,
+        starts_at:now-10*S,ends_at:now-1,prime_hour:12,capital:false,adm:1.0,
+        content_version:"test".into(),index_version:"test".into(),state:0,
+    });
+    assert!(!super::super::window_allows(&system,2), "fresh enemy capture outside the window");
+    system.sovereignty.links.targets.entry(1).or_default().current = Some(damaged);
+    super::super::refresh_windows(&mut system);
+    assert!(super::super::window_allows(&system,2), "incomplete defender control keeps overtime");
+    assert!(super::super::window_allows(&system,10));
+    system.sovereignty.links.targets.entry(1).or_default().current = Some(restored);
+    super::super::refresh_windows(&mut system);
+    assert!(!super::super::window_allows(&system,2), "restored control ends overtime");
+}
+
+#[test]
+fn simultaneous_node_assaults_keep_source_adm_and_endpoint_proofs_separate() {
+    let mut system = System::default();
+    // The host's Hub generation must not become either node's source generation.
+    system.sovereignty.version = Some((99, 99));
+    for (target, defender, adm, revision) in [(11, 10, 2.0, 7), (12, 20, 4.0, 8)] {
+        let mut anchor = row();
+        anchor.target_item_id = target;
+        anchor.system_id = 99;
+        anchor.defender_team = defender;
+        anchor.controlling_team = Some(defender);
+        anchor.defensive_regen_rate = 0.1;
+        system.sovereignty.links.targets.insert(target, State {
+            anchor: Some(anchor.clone()), current: Some(anchor), adm: Some(adm), source_revision: revision,
+            segments: vec![segment(30, target, 1, 0, 50)], ..Default::default()
+        });
+    }
+    boundary(&mut system, 11, 10 * S);
+    boundary(&mut system, 12, 10 * S);
+    assert!((system.sovereignty.links.targets[&11].current.as_ref().unwrap().score - 0.5).abs() < 1e-9);
+    assert!((system.sovereignty.links.targets[&12].current.as_ref().unwrap().score - 0.25).abs() < 1e-9);
+    boundary(&mut system, 11, 20 * S);
+    let first = system.sovereignty.links.targets[&11].frozen.as_ref().unwrap();
+    assert_eq!((first.target.target_item_id, first.system_revision, first.target.score_sim_time), (11, 7, 20 * S));
+    assert_eq!(first.claimant.as_ref().unwrap().character_id, 11);
+    assert!(system.sovereignty.links.targets[&12].frozen.is_none());
+    super::super::retire_target(&mut system, 11);
+    boundary(&mut system, 12, 40 * S);
+    let second = system.sovereignty.links.targets[&12].frozen.as_ref().unwrap();
+    assert_eq!((second.target.target_item_id, second.system_revision, second.target.score_sim_time), (12, 8, 40 * S));
+    assert_eq!(second.claimant.as_ref().unwrap().character_id, 12);
+}
+
+#[test]
+fn unattended_node_recovers_at_source_adm_without_restoring_old_links() {
+    let mut anchor = row();
+    anchor.target_item_id = 11;
+    anchor.defender_team = 10;
+    anchor.controlling_team = Some(ATTACKING_TEAM);
+    anchor.score = 0.5;
+    anchor.defensive_regen_rate = 0.1;
+    let mut system = System::default();
+    system.sovereignty.links.targets.insert(11, State {
+        anchor: Some(anchor.clone()), current: Some(anchor), adm: Some(2.0), source_revision: 7, ..Default::default()
+    });
+    boundary(&mut system, 11, 100 * S);
+    let recovering = system.sovereignty.links.targets[&11].current.as_ref().unwrap();
+    assert_eq!((recovering.controlling_team, recovering.score), (Some(10), 0.0));
+    assert!((recovering.rate - 0.05).abs() < 1e-9);
+    assert!(system.sovereignty.links.targets[&11].frozen.is_none());
+    boundary(&mut system, 11, 300 * S);
+    let endpoint = system.sovereignty.links.targets[&11].frozen.as_ref().unwrap();
+    assert_eq!((endpoint.target.controlling_team, endpoint.target.score, endpoint.target.score_sim_time), (Some(10), 1.0, 300 * S));
+    assert!(endpoint.claimant.is_none());
+    assert!(endpoint.contributors.is_empty());
+    assert!(system.sovereignty.links.targets[&11].active.is_empty());
+    // An actual defending pilot reaches the same endpoint faster and keeps
+    // their source proof; it is not mistaken for unattended regeneration.
+    let target = &system.sovereignty.links.targets[&11];
+    let mut active = State { adm: Some(2.0), ..Default::default() };
+    active.segments.push(segment(10, 55, 1, 0, 40));
+    let (defended, claimant) = replay(&active, target.anchor.as_ref().unwrap(), 30 * S);
+    assert_eq!((defended.controlling_team, defended.score, defended.score_sim_time), (Some(10), 1.0, 30 * S));
+    assert_eq!(claimant.unwrap().character_id, 55);
 }

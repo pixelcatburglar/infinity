@@ -31,7 +31,7 @@ pub async fn inject_tx<O: SkillEffects>(tx: &(impl SkillExecutor + ?Sized), outb
     for item in items {
         consume(tx, outbox, item, 1).await?;
     }
-    learning::learn_tx(tx, char_id, &types, now).await?;
+    learning::learn_tx(tx, outbox, char_id, &types, now).await?;
     let changed: Vec<_> = types.into_iter().collect();
     if start.is_some() {
         let type_id = *changed.first().ok_or_else(refusal)?;

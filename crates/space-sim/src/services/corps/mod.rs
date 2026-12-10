@@ -48,9 +48,13 @@ pub(crate) mod sanctions;
 pub(crate) mod item_locking;
 pub(crate) mod alliance_corp_registry;
 mod roles;
+mod corp_station_mgr;
 use roles::resign_ceo;
 
 pub async fn dispatch(c: &mut Client, call: &Call<'_>) -> Option<CallResult> {
+    if let Some(result) = corp_station_mgr::dispatch(c, call).await { return Some(result); }
+    if let Some(result) = infinity_social::corps::corp_rec_proxy::dispatch(&c.db, &c.session, call,
+        |value, outbox: Outbox| dispatch_world(value, outbox, &c.world)).await { return Some(result); }
     if let Some(result) = alliance_corp_registry::dispatch(c, call).await { return Some(result); }
     if let Some(result) = corp_registry::dispatch(c, call).await { return Some(result); }
     if let Some(result) = item_locking::dispatch(c, call).await { return Some(result); }

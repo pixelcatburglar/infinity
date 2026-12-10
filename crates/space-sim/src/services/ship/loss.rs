@@ -19,6 +19,9 @@
 //! are not promised. A piloted capsule-group hull additionally dies with its
 //! unprotected active augmentation rows, leaves a named physical corpse and
 //! respawns through the medical home station in the same transaction.
+//! An admitted ordinary Abyss loss uses the same medical lock union and home
+//! rebirth for a hull and its body together, with no escape-bay or space capsule.
+//! Its exact frozen member identity becomes lost in that same transaction.
 use infinity_core::consts::{FLAG_FRIGATE_ESCAPE_BAY, IX_FLAG, IX_LOCATION_ID, TYPE_CAPSULE};
 use infinity_storage::dao::{characters::selection, items::{boarding, creation, loading::ItemQuery, ship as item_dao}};
 use {infinity_storage::Executor, crate::db::outbox::{Outbox, SourceKey}};
@@ -33,7 +36,7 @@ use crate::{db::Db, space::World};
 use infinity_sde::Sde;
 pub(crate) mod facts;
 pub(crate) mod medical;
-mod drops;
+pub(crate) mod drops;
 mod corpse;
 pub(in crate::services) mod manifest;
 
@@ -288,6 +291,7 @@ pub(crate) struct PreparedPlayerLoss<'tx> {
     /// union. `None` means Home rebirth (no mapper, no live usable facility or
     /// every candidate short of fuel).
     recloner: Option<crate::services::clones::recloner::Prepared>,
+    abyssal: Option<infinity_storage::dao::abyssal::types::MemberKey>,
 }
 
 /// Prepare a real piloted victim inside the caller's transaction. `Ok(None)`
@@ -299,30 +303,42 @@ pub(in crate::services) async fn prepare_player_loss<'tx, E: Send>(
     ex: &'tx (impl Executor + ?Sized), sde: &Arc<Sde>, identity: &Identity,
     input: &LossInput, fences: Option<&OnlineFences>,
     settlement: &crate::services::combat::loaded::Settlement, outbox: &mut Outbox<E>,
+    abyssal: Option<infinity_storage::dao::abyssal::types::MemberKey>,
 ) -> Result<Option<PreparedPlayerLoss<'tx>>, CallError> {
     let (Some(ship), Some(system)) = (identity.ship_id, identity.system_id) else { return Ok(None) };
     if identity.char_id <= 0 || input.victim.character_id != Some(identity.char_id) || input.victim.item_id != ship {
         return Err(CallError::Internal(anyhow::anyhow!("loss victim identity mismatch")));
+    }
+    if let Some(key) = abyssal {
+        let member = infinity_storage::dao::abyssal::members::get(ex, key.run_id, identity.char_id).await.map_err(db_err)?;
+        let rooms = infinity_storage::dao::abyssal::rooms::list(ex, key.run_id).await.map_err(db_err)?;
+        if !member.as_ref().is_some_and(|member| member.generation == key.generation && member.revision == key.revision
+            && member.ship_id == ship && key.ship_id == ship && key.character_id == identity.char_id
+            && member.state == infinity_storage::dao::abyssal::types::MemberState::Inside
+            && rooms.iter().any(|room| Some(room.room) == member.room && room.system_id == system && room.generation == key.generation)) {
+            return Err(db_err(infinity_storage::Error::StaleSnapshot("Abyss loss membership changed")));
+        }
     }
     // The type read precedes lock-set formation so a capsule-group hull can
     // merge the owner's medical requests; the locked row is rechecked against
     // it and against the victim snapshot the caller fenced for.
     let Some(ship_type) = infinity_storage::dao::items::inventory::type_id(ex, ship).await.map_err(db_err)? else { return Ok(None) };
     let capsule = medical::is_capsule(sde, ship_type);
-    if capsule && fences.is_none() {
+    let body_loss = capsule || abyssal.is_some();
+    if body_loss && fences.is_none() {
         return Err(CallError::Internal(anyhow::anyhow!("capsule loss missing medical fences")));
     }
-    if (!capsule && fences.is_some()) || ship_type != input.victim.type_id {
+    if (!body_loss && fences.is_some()) || ship_type != input.victim.type_id {
         return Err(db_err(infinity_storage::Error::StaleSnapshot("loss snapshot changed")));
     }
     let award_hull = infinity_core::poison::lock_or_exit(input.pending.killmarks.lock()).candidate().map(|candidate| candidate.ship);
     // Discovery forms the candidate carrier/module/fuel lock requests before
     // the first item lock; only a mapped piloted capsule contributes them.
-    let mut candidates = match (capsule, input.recloner.as_ref()) {
+    let mut candidates = match (capsule && abyssal.is_none(), input.recloner.as_ref()) {
         (true, Some(at)) if !at.candidates.is_empty() => Some(crate::services::clones::recloner::discover(ex, sde, at, system).await?),
         _ => None,
     };
-    let Some(items) = lock_loss_items(ex, sde, ship, Some(identity.char_id), capsule.then_some(identity.char_id), award_hull, candidates.as_ref(), &settlement.item_requests()).await? else { return Ok(None) };
+    let Some(items) = lock_loss_items(ex, sde, ship, Some(identity.char_id), body_loss.then_some(identity.char_id), award_hull, candidates.as_ref(), &settlement.item_requests()).await? else { return Ok(None) };
     let locks = &items.locks;
     if !locks.row(ship).is_some_and(|row| row.type_id == ship_type) {
         return Err(db_err(infinity_storage::Error::StaleSnapshot("loss snapshot changed")));
@@ -344,7 +360,7 @@ pub(in crate::services) async fn prepare_player_loss<'tx, E: Send>(
     // frozen exactly once per attempt and never again by the destruction body.
     let source = facts::freeze_source(ex, &input.pending, infinity_storage::dao::repairable_ship::SourceKind::PilotedShip,
         ship, identity.char_id, ship_type, system, input.lethal_at, input.position).await?;
-    Ok(Some(PreparedPlayerLoss { ship_type, capsule, items, source, recloner }))
+    Ok(Some(PreparedPlayerLoss { ship_type, capsule, items, source, recloner, abyssal }))
 }
 
 pub(in crate::services) async fn destroy_ship_in_transaction<X: From<OnlineChanged> + Send>(
@@ -356,6 +372,7 @@ pub(in crate::services) async fn destroy_ship_in_transaction<X: From<OnlineChang
     let (Some(ship), Some(system)) = (identity.ship_id, identity.system_id) else { return Ok((None, Vec::new())) };
     let ship_type = prepared.ship_type;
     let capsule = prepared.capsule;
+    let body_loss = capsule || prepared.abyssal.is_some();
     prepared.items.locks.refresh(ex).await.map_err(db_err)?;
     let locks = &prepared.items.locks;
     let source = &prepared.source;
@@ -371,7 +388,7 @@ pub(in crate::services) async fn destroy_ship_in_transaction<X: From<OnlineChang
     // the capsule outcome. The one capacity evaluation runs after the shared
     // preparation and root guards, so it takes the piloted-fit branch.
     let mut survivor = None;
-    if !capsule {
+    if !body_loss {
         let candidate = {
             let mut bay = locks.rows().iter().filter(|row| row.location_id == ship && row.flag_id == FLAG_FRIGATE_ESCAPE_BAY && row.jump_clone_id.is_none());
             match (bay.next(), bay.next()) {
@@ -419,7 +436,7 @@ pub(in crate::services) async fn destroy_ship_in_transaction<X: From<OnlineChang
     // station. A mapped capsule with a usable live facility keeps its Home
     // resolution out of the transaction entirely.
     let mut body = None;
-    let home = if capsule {
+    let home = if body_loss {
         body = Some(infinity_social::skills::body_change::begin_loss_tx(ex, outbox, sde, identity.char_id, now, |item| {
             lost.push(super::super::crimewatch::LostItem { type_id: item.type_id, flag: item.flag_id,
                 singleton: true, dropped: 0, destroyed: 1, contents: Vec::new() });
@@ -493,6 +510,9 @@ pub(in crate::services) async fn destroy_ship_in_transaction<X: From<OnlineChang
         selection::set_ship(ex, identity.char_id, capsule).await.map_err(db_err)?;
         capsule
     };
+    if let Some(key) = prepared.abyssal {
+        crate::services::abyssal::death::member_lost_in(ex, key, now).await?;
+    }
     outbox.event_from(SourceKey::new("ShipLost", ship), GameEvent::ShipLost { char_id: identity.char_id, ship_id: ship, type_id: ship_type, system_id: system });
     let position = match &destination {
         LossDestination::Fleet(arrival) => [arrival.x, arrival.y, arrival.z],
@@ -530,7 +550,7 @@ pub(in crate::services) async fn destroy_ship_in_transaction<X: From<OnlineChang
     Ok((Some(outcome), shifted))
 }
 
-#[cfg(all(test, feature = "tests-ships"))] mod tests;
+#[cfg(all(test, feature = "tests-ships"))] pub(crate) mod tests;
 #[cfg(all(test, feature = "tests-lua"))]
 #[path = "loss/tests/lua_acceptance.rs"]
 mod lua_acceptance;

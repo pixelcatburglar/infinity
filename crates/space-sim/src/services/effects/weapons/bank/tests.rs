@@ -112,7 +112,7 @@ impl Rig {
     async fn reseed_member(&self, member: usize, row: Option<charges::Loaded>) {
         let (ship, module, flag) = (self.f.ship, self.guns[member], FLAG_HI_SLOT_FIRST + member as i32);
         let seed = row.map(|row| crate::space::combat::loaded::LoadedSeed {
-            module, flag, type_id: Some(row.type_id), quantity: row.quantity, pending: false });
+            module, flag, type_id: Some(row.type_id), quantity: row.quantity, pending: false, binding_owner: row.binding_owner });
         self.f.world.with(self.f.system, move |s| {
             assert!(s.reseed_loaded(ship, vec![(charges::LoadedSlotKey { ship, module, flag }, seed)]));
         }).await.unwrap();
@@ -121,7 +121,7 @@ impl Rig {
         self.f.db.execute("INSERT INTO game.module_charges (ship_id,flag_id,type_id,quantity) VALUES ($1,$2,$3,$4)
             ON CONFLICT (ship_id,flag_id) DO UPDATE SET type_id=EXCLUDED.type_id,quantity=EXCLUDED.quantity",
             &[&self.f.ship, &(FLAG_HI_SLOT_FIRST + member as i32), &charge, &3_i64]).await.unwrap();
-        self.reseed_member(member, Some(charges::Loaded { type_id: charge, quantity: 3 })).await;
+        self.reseed_member(member, Some(charges::Loaded { type_id: charge, quantity: 3, binding_owner: None })).await;
     }
     async fn drop_charge(&self, member: usize) {
         self.f.db.execute("DELETE FROM game.module_charges WHERE ship_id=$1 AND flag_id=$2",
@@ -563,7 +563,7 @@ async fn missile_launch_spends_one_charge_and_impact_spends_none() {
     let (ship, system) = (f.ship, f.system);
     f.world.with(system, move |s| {
         assert!(s.reseed_loaded(ship, vec![(charges::LoadedSlotKey { ship, module: module_id, flag: FLAG_HI_SLOT_FIRST },
-            Some(crate::space::combat::loaded::LoadedSeed { module: module_id, flag: FLAG_HI_SLOT_FIRST, type_id: Some(ammo), quantity: 2, pending: false }))]));
+            Some(crate::space::combat::loaded::LoadedSeed { module: module_id, flag: FLAG_HI_SLOT_FIRST, type_id: Some(ammo), quantity: 2, pending: false, binding_owner: None }))]));
     }).await.unwrap();
     set_locked_target(f.owner, victim, true);
     let stop = Arc::new(AtomicBool::new(false));

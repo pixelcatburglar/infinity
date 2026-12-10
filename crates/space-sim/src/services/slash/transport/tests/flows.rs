@@ -18,7 +18,7 @@ async fn prepare(f: &mut Fixture) -> i64 {
 
 async fn call(c: &mut Client, service: &str, method: &str, args: &[Value]) -> CallResult {
     let kwargs = Value::None;
-    crate::services::dispatch(c, &Call { service, method, args, kwargs: &kwargs, bound: false, bind_params: None }).await
+    crate::services::dispatch(c, &Call { request: None, service, method, args, kwargs: &kwargs, bound: false, bind_params: None }).await
 }
 
 fn field(row: &Value, name: &str) -> i64 { infinity_service::values::value_field(row, name).unwrap().as_int().unwrap() }

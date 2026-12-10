@@ -1,0 +1,19 @@
+{
+  "version": "1",
+  "window_mean_seconds": 259200,
+  "window_sigma_seconds": 10800,
+  "window_duration_seconds": 7200,
+  "window_announcement_seconds": 7200,
+  "friendly_link_seconds": 300,
+  "hostile_link_seconds": 600,
+  "acquire_period_seconds": 86400,
+  "acquire_fee_isk": 200000000,
+  "default_reinforce_hour": 12,
+  "default_tax": 0.0,
+  "default_standing": 0.0,
+  "quick_link_seconds": 1,
+  "orbit_min_clearance_m": 500000.0,
+  "orbit_radius_fraction": 0.5,
+  "link_alert_delay_seconds": [120, 300],
+  "friendly_alert_jumps": 2
+}

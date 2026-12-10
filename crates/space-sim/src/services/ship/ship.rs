@@ -6,8 +6,10 @@
 //! map and station graphics. Successful ordinary undocking records its lifecycle
 //! event with the location change. GM departures share the same transaction and
 //! publication core, using the final destination without an Undocked event.
-//! Upwell undocking, structure `LeaveShip`, POS
-//! `SetShipPassword` and `GetShipFittingInfo` are unsupported.
+//! Ordinary departures validate all four visible strategic-cruiser subsystems
+//! against actual fitted rows, sharing CheckEnoughSubSystemToUndock admission.
+//! Upwell undocking, structure `LeaveShip` and POS `SetShipPassword` are unsupported.
+//! Crate fitting metadata uses the validated authored catalogue.
 use super::*;
 
 /// The caller must hold `economy` until session updates are handled.
@@ -69,6 +71,13 @@ pub(super) async fn depart(identity: &Identity, db: &crate::db::Db, world: &spac
             let hull = if character != 0 {
                 Some(transport::station::lock_hull(tx, &sde, &identity, user).await?)
             } else { None };
+            if destination.is_none() {
+                if let Some(hull) = &hull {
+                    if !crate::services::fitting::subsystems::complete(tx, &sde, hull).await? {
+                        return Err(crate::services::fitting::subsystems::refused());
+                    }
+                }
+            }
             let affiliation = if character != 0 {
                 let current = character_dao::current(tx, character).await.map_err(db_err)?
                     .ok_or_else(|| infinity_service::call::notify_error(messages::gm::GM_TRANSPORT_CONFLICT))?;
@@ -138,6 +147,8 @@ async fn undock_rpc(c: &mut Client) -> CallResult {
 
 pub(super) async fn dispatch(c: &mut Client, call: &Call<'_>) -> Option<CallResult> {
     match call.method {
+        "SafeLogoff" | "AbortSafeLogoff" => Some(super::safe_logoff::dispatch(c, call).await),
+        "SelfDestruct" | "AbortSelfDestruct" => Some(super::self_destruct::dispatch(c, call).await),
         "Undock" => Some(undock_rpc(c).await),
         "Board" => Some(super::boarding::board(c, call.args.first().and_then(|v| v.as_int()).unwrap_or(0), call.args.get(1).and_then(|v| v.as_int())).await),
         "StoreVessel" => Some(super::stored::store(c, call).await),
@@ -146,12 +157,13 @@ pub(super) async fn dispatch(c: &mut Client, call: &Call<'_>) -> Option<CallResu
         "ScoopToSMA" => Some(super::stored::scoop::scoop(c, call).await),
         "Eject" => Some(super::eject::eject(c, call).await),
         "AssembleShip" => Some(crate::services::fitting::ship::assemble(c, call).await),
-        "CheckEnoughSubSystemToUndock" => Some(Ok(Value::Bool(true))),
+        "FitShips" => Some(crate::services::fitting::multi_fit::fit_ships(c, call).await),
+        "CheckEnoughSubSystemToUndock" => Some(crate::services::fitting::subsystems::check(c, call).await),
         "GetDirtTimestamp" => Some(super::cleaning::get(c, call).await),
         "ResetDirtTimestamp" => Some(super::cleaning::reset(c, call).await),
         "LeaveShip" => Some(Err(infinity_service::call::notify_error(infinity_core::messages::ship::LEAVE_UNAVAILABLE))),
         "SetShipPassword" => Some(Err(infinity_service::call::notify_error(infinity_core::messages::ship::PASSWORD_UNAVAILABLE))),
-        "GetShipFittingInfo" => Some(Err(infinity_service::call::notify_error(infinity_core::messages::crates::METADATA_UNAVAILABLE))),
+        "GetShipFittingInfo" => Some(infinity_economy::crates::special::metadata(&c.sde, call, true)),
         "GetShipConfiguration" => Some(super::configuration::get(c, call).await),
         "ConfigureShip" => Some(super::configuration::configure(c, call).await),
         "Drop" => Some(super::deployment::drop_items(c, call).await),

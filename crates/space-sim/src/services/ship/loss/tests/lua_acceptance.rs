@@ -176,7 +176,7 @@ async fn real_database_events_and_intercepts() {
         infinity_storage::dao::lua_store::set(&test_db, SCRIPT, "allow_market", "true").await.unwrap();
         let args = [marshal::Value::Int(station_id), marshal::Value::Int(type_id.into()), marshal::Value::Float(0.01), marshal::Value::Int(1), marshal::Value::Int(0), marshal::Value::Int(1), marshal::Value::Int(1), marshal::Value::Bool(false), marshal::Value::None];
         let kwargs = marshal::Value::Dict(vec![]);
-        let call = infinity_service::call::Call { service: "marketProxy", method: "PlaceBuyOrder", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+        let call = infinity_service::call::Call { request: None, service: "marketProxy", method: "PlaceBuyOrder", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
         assert!(services::dispatch(&mut client, &call).await.is_ok(), "allowed native market placement");
         assert_eq!(fixture::order_count(&test_db, char_id).await.unwrap(), 1);
         let orders_before = infinity_storage::dao::market::orders::my_orders(&test_db, char_id).await.unwrap();
@@ -195,7 +195,7 @@ async fn real_database_events_and_intercepts() {
         assert_eq!((orders_after[0].id, orders_after[0].escrow, orders_after[0].vol_remaining, orders_after[0].price), (orders_before[0].id, orders_before[0].escrow, orders_before[0].vol_remaining, orders_before[0].price));
         assert_eq!(fixture::owned_item_count(&test_db, char_id).await.unwrap(), items);
         assert_eq!(infinity_economy::wallets::balance(&test_db, char_id).await.ok(), balance);
-        let claim = infinity_service::call::Call { service: "acceptance", method: "claimed", args: &[], kwargs: &kwargs, bound: false, bind_params: None };
+        let claim = infinity_service::call::Call { request: None, service: "acceptance", method: "claimed", args: &[], kwargs: &kwargs, bound: false, bind_params: None };
         assert!(matches!(services::dispatch(&mut client, &claim).await, Ok(marshal::Value::Int(42))));
         assert_eq!(get(&test_db, "claim_saw_allow").await, Some(serde_json::json!(1)));
         world.system(system_id).await.unwrap();
@@ -228,7 +228,7 @@ async fn real_database_events_and_intercepts() {
         input.pending.prepare_killmarks(&input, &sde, false).unwrap();
         let insured_at = infinity_core::time::filetime_now();
         infinity_storage::dao::insurance::insure(&test_db, fixture.ship_id, char_id, ship_type, 1.0, insured_at, insured_at + 3600 * infinity_core::consts::FILETIME_SECOND).await.unwrap();
-        let reload_id = infinity_storage::dao::items::pending_reloads::insert(&test_db, char_id, fixture.ship_id, fixture.ship_id, 0, ship_type, 1, infinity_core::consts::FLAG_CARGO, fixture.ship_id).await.unwrap();
+        let reload_id = infinity_storage::dao::items::pending_reloads::insert(&test_db, char_id, fixture.ship_id, fixture.ship_id, 0, ship_type, 1, infinity_core::consts::FLAG_CARGO, fixture.ship_id, None).await.unwrap();
         let owned_before_loss = fixture::owned_item_count(&test_db, char_id).await.unwrap();
         let balance_before_loss = infinity_economy::wallets::balance(&test_db, char_id).await.ok();
         let wallet_events_before = crate::db::outbox::tests::wallet_events(&test_db, char_id).await.len();
@@ -239,7 +239,7 @@ async fn real_database_events_and_intercepts() {
             let input = input.clone();
             let sde = sde.clone();
             Box::pin(async move {
-                let prepared = prepare_player_loss(tx, &sde, &identity, &input, None, &Default::default(), outbox).await?.expect("piloted loss must prepare");
+                let prepared = prepare_player_loss(tx, &sde, &identity, &input, None, &Default::default(), outbox, None).await?.expect("piloted loss must prepare");
                 assert!(destroy_ship_in_transaction(tx, outbox, &identity, &sde, &input, prepared, None, &[], &[]).await?.0.is_some());
                 Err(CallError::Internal(anyhow::anyhow!("intentional rollback after ship loss")))
             })
@@ -283,7 +283,7 @@ async fn real_database_events_and_intercepts() {
                 let input = input.clone();
                 let sde = sde.clone();
                 Box::pin(async move {
-                    let prepared = prepare_player_loss(tx, &sde, &identity, &input, None, &Default::default(), outbox).await?.expect("piloted loss must prepare");
+                    let prepared = prepare_player_loss(tx, &sde, &identity, &input, None, &Default::default(), outbox, None).await?.expect("piloted loss must prepare");
                     destroy_ship_in_transaction(tx, outbox, &identity, &sde, &input, prepared, None, &[], &[]).await.map(|(outcome, _)| outcome)
                 })
             }, |value, outbox| { let world = world.clone(); async move { crate::services::effects::online::dispatch_changed_world(value, outbox, &world) } }).await.unwrap().unwrap();
@@ -330,7 +330,7 @@ async fn real_database_events_and_intercepts() {
                 Box::pin(async move {
                     // The victim is already lost and killmailed, so the shared
                     // preparation is the idempotent no-loss answer.
-                    let Some(prepared) = prepare_player_loss(tx, &sde, &identity, &input, None, &Default::default(), outbox).await? else {
+                    let Some(prepared) = prepare_player_loss(tx, &sde, &identity, &input, None, &Default::default(), outbox, None).await? else {
                         return Ok(None);
                     };
                     destroy_ship_in_transaction(tx, outbox, &identity, &sde, &input, prepared, None, &[], &[]).await.map(|(outcome, _)| outcome)

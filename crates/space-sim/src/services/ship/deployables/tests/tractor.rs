@@ -158,7 +158,7 @@ async fn nine_types_tow_and_collect_offline_then_owner_takes_and_scoops() {
             outsider.session.apply(vec![("charid", Value::Int(foreign)), ("corpid", Value::Int(1)), ("shipid", Value::Int(foreign_ship)),
                 ("stationid", Value::None), ("solarsystemid", Value::Int(f.system)), ("solarsystemid2", Value::Int(f.system))]);
             let bound = Value::tuple([Value::Int(unit)]);
-            assert!(crate::services::dispatch(&mut outsider, &infinity_service::call::Call {
+            assert!(crate::services::dispatch(&mut outsider, &infinity_service::call::Call { request: None,
                 service: crate::services::inventory::INVENTORY, method: "List", args: &[], kwargs: &Value::None,
                 bound: true, bind_params: Some(&bound),
             }).await.is_err(), "foreign readers cannot open the automatic hold");
@@ -254,12 +254,34 @@ async fn persistent_wreck_hierarchy_capacity_and_combat_terminal_conserve_assets
         let nested = insert(&f, nested_type, root, 1, true).await;
         let child = insert(&f, cargo, nested, 3, false).await;
         let loose = insert(&f, cargo, root, 2, false).await;
+        let online = f.world.online_session(f.owner);
+        let (tx, mut notices) = tokio::sync::mpsc::unbounded_channel();
+        f.client.notify_tx = tx.clone();
+        f.world.register_pilot(f.owner, tx);
+        f.world.set_online_session(f.owner, online);
         f.world.publish_persistent_debris(root).await.unwrap();
         wait_contents(&f, unit, root, nested_type).await;
         let child_row = infinity_storage::dao::items::loading::load_items(&f.db, ItemQuery::Id(child)).await.unwrap().pop().unwrap();
         assert_eq!((child_row.location_id, child_row.owner_id, child_row.quantity), (nested, f.owner, 3));
         assert!(support::contents(&f, unit).await.iter().any(|item| item.item_id == nested));
         assert!(support::contents(&f, unit).await.iter().any(|item| item.item_id == loose));
+        let mut delivered = Vec::new();
+        for id in [nested, loose] {
+            let moved = infinity_service::items::load_items(&f.db, &f.sde, ItemQuery::Id(id)).await.unwrap().pop().unwrap();
+            let expected = vec![infinity_service::items::item_row(&moved),
+                infinity_service::items::item_change_dict([(infinity_core::consts::IX_LOCATION_ID, Value::Int(root)),
+                    (infinity_core::consts::IX_FLAG, Value::Int(i64::from(FLAG_CARGO)))]), Value::None];
+            if !delivered.iter().any(|(event, args)| event == "OnItemChange" && *args == expected) {
+                tokio::time::timeout(std::time::Duration::from_secs(5), async {
+                    while let Some((event, args)) = notices.recv().await {
+                        let matches = event == "OnItemChange" && args == expected;
+                        delivered.push((event, args));
+                        if matches { return; }
+                    }
+                    panic!("tractor owner notification channel closed");
+                }).await.expect("automatic persistent pickup must deliver the original cargo payload to the tractor owner");
+            }
+        }
         // Refill the same ordinary can after its first successful automatic
         // take, with the real inventory entry that publishes isEmpty=false.
         let system = f.sde.map.system(f.system).unwrap();
@@ -270,7 +292,7 @@ async fn persistent_wreck_hierarchy_capacity_and_combat_terminal_conserve_assets
         f.world.set_online_session(f.owner, Some(online));
         let first = insert(&f, cargo, f.ship, 1, false).await;
         let params = Value::tuple([Value::Int(f.system), Value::Int(i64::from(infinity_core::consts::GROUP_SOLAR_SYSTEM))]);
-        crate::services::ship::dispatch(&mut f.client, &infinity_service::call::Call {
+        crate::services::ship::dispatch(&mut f.client, &infinity_service::call::Call { request: None,
             service: "ship", method: "Jettison", args: &[Value::list([Value::Int(first)])], kwargs: &Value::None,
             bound: true, bind_params: Some(&params),
         }).await.unwrap().unwrap();

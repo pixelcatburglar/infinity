@@ -85,6 +85,14 @@ pub(crate) fn has_target(character: i64, target: i64) -> bool {
     state().targets.get(&character).is_some_and(|targets| targets.contains(&target))
 }
 
+/// Test consumers wait for an accepted lock without resending its request.
+#[cfg(all(test, feature = "tests-content", feature = "tests-services", feature = "tests-combat", feature = "tests-ships"))]
+pub(in crate::services) fn lock_active_or_pending(character: i64, target: i64) -> bool {
+    let state = state();
+    state.targets.get(&character).is_some_and(|targets| targets.contains(&target))
+        || state.locking.contains_key(&(character, target))
+}
+
 /// Whether a pilot other than `character` holds a completed lock on `target`.
 /// Pending attempts and the character's own lock do not count.
 pub(crate) fn board_target_locked_by_other(character: i64, target: i64) -> bool {
@@ -342,11 +350,11 @@ pub(crate) fn charge_key(ship: i64, flag: i32, type_id: i32) -> Value {
 /// `{shipID: {flagID: row(locationID, flagID, typeID, quantity)}}` for the ship state.
 
 
-pub(crate) async fn loaded(db: &(impl Executor + ?Sized), ship: i64, flag: i32) -> Result<Option<(i32, i64)>, CallError> {
+pub(crate) async fn loaded(db: &(impl Executor + ?Sized), ship: i64, flag: i32) -> Result<Option<(i32, i64, Option<i64>)>, CallError> {
     Ok(infinity_storage::dao::items::charges::loaded(db, ship, flag)
         .await
         .map_err(db_err)?
-        .map(|r| (r.type_id, r.quantity)))
+        .map(|r| (r.type_id, r.quantity, r.binding_owner)))
 }
 
 use crate::services::items::{deposit_prepared, is_static_location, DepositPreparation};
@@ -372,8 +380,8 @@ pub(in crate::services) async fn unload<X: Send>(db: &(impl Executor + ?Sized), 
 }
 
 async fn unload_to<X: Send>(db: &(impl Executor + ?Sized), sde: &Arc<infinity_sde::Sde>, outbox: &mut Outbox<X>, owner: i64, ship: i64, module: &Item, prep: &mut DepositPreparation, locks: &LockedItems<'_>, parent: Option<&ParentGuard<'_, '_>>) -> Result<Option<crate::services::items::DepositReceipt>, CallError> {
-    let Some((type_id, qty)) = loaded(db, ship, module.flag_id).await? else { return Ok(None) };
-    if prep.type_id != type_id { return Err(notify_error(messages::ITEM_NOT_AT_ORIGINAL_LOCATION)); }
+    let Some((type_id, qty, binding_owner)) = loaded(db, ship, module.flag_id).await? else { return Ok(None) };
+    if prep.type_id != type_id || prep.binding_owner != binding_owner { return Err(notify_error(messages::ITEM_NOT_AT_ORIGINAL_LOCATION)); }
     crate::services::inventory::hold_storage::check_destination(db, sde, prep.destination.capacity_owner, prep.destination.location, prep.destination.flag,
         &[crate::services::inventory::hold_storage::Addition { type_id, singleton: false, quantity: i64::from(qty) }], Default::default(), crate::services::inventory::hold_storage::CapacitySource::Current).await?;
     infinity_storage::dao::items::combat::delete_charge(db, ship, module.flag_id).await.map_err(db_err)?;
@@ -484,7 +492,7 @@ pub(crate) fn requires_loaded_charge(sde: &infinity_sde::Sde, module_type: i32) 
             .and_then(|attr| module.attribute(attr.attribute_id)).is_some_and(|value| value > 0.0)
 }
 
-pub(super) type ReservedLoad = (i64, i32, i32, i64, i64);
+pub(super) type ReservedLoad = (i64, i32, i32, i64, i64, Option<i64>);
 
 #[derive(Clone)]
 struct PendingLoad {
@@ -602,11 +610,11 @@ pub(in crate::services) async fn unload_ammo_core(c: &mut Client, ship: i64, mod
                         if let Some(module) = load_items(tx, &sde, ItemQuery::IdAt(id, ship)).await.map_err(db_err)?.into_iter().next() {
                             if module.owner_id != owner || !infinity_service::inventory::is_fitting_flag(module.flag_id) { return Err(refuse()); }
                             let charge = if engaged_ship { charge_view.get(&module.flag_id).copied() } else { loaded(tx, ship, module.flag_id).await? };
-                            let (prep, canonical) = if let Some((type_id, _)) = charge {
-                                if let Some(index) = selected.iter().position(|(_, _, prep, _): &(Item, _, Option<DepositPreparation>, _)| prep.as_ref().is_some_and(|prep| prep.destination == destination && prep.type_id == type_id)) {
+                            let (prep, canonical) = if let Some((type_id, _, binding_owner)) = charge {
+                                if let Some(index) = selected.iter().position(|(_, _, prep, _): &(Item, _, Option<DepositPreparation>, _)| prep.as_ref().is_some_and(|prep| prep.destination == destination && prep.type_id == type_id && prep.binding_owner == binding_owner)) {
                                     (None, Some(index))
                                 } else {
-                                    (Some(DepositPreparation::capture(tx, &sde, &destination, type_id).await?), Some(selected.len()))
+                                    (Some(DepositPreparation::capture(tx, &sde, &destination, type_id, binding_owner).await?), Some(selected.len()))
                                 }
                             } else { (None, None) };
                             selected.push((module, charge, prep, canonical));
@@ -642,7 +650,7 @@ pub(in crate::services) async fn unload_ammo_core(c: &mut Client, ship: i64, mod
                     && selected.iter().filter_map(|(_, _, prep, _)| prep.as_ref()).any(|prep| !prep.is_excluded()))
                     .map(|item| ParentSnapshot { item, ancestry: ancestry.clone() });
                 let guard = snapshot.as_ref().map(|snapshot| ParentGuard::revalidate(&locks, std::slice::from_ref(snapshot))).transpose()?;
-                if !infinity_storage::dao::trades::reserved(tx, &[ship, location]).await.map_err(db_err)?.is_empty() { return Err(refuse()); }
+                if !infinity_storage::dao::items::reservations::reserved(tx, &[ship, location]).await.map_err(db_err)?.is_empty() { return Err(refuse()); }
                 if crate::services::inventory::movement::authority::authorize_destination(tx, &sde, &identity, &reach, &container, Some(flag)).await? != Some(destination) { return Err(refuse()); }
                 for (m, ids) in &banks {
                     if bank(tx, ship, *m).await? != *ids { return Err(refuse()); }

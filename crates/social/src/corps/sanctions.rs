@@ -138,11 +138,14 @@ pub async fn winning_option(ex: &(impl Executor + ?Sized), case: i64, option_id:
 
 /// Execute the guarded action in the existing transaction. The upper bridge observes
 /// live presence and marks its acknowledged law write at the original mutation point.
-pub async fn activate_in(
-    tx: &(impl Executor + ?Sized), sde: &Sde, outbox: &mut impl runtime::GovernanceEffects,
+pub async fn activate_in<X, E, F, S>(
+    tx: &X, sde: &Sde, outbox: &mut E,
     actor: i64, case_id: i64, kick_target: Option<i64>,
-    online: impl FnOnce(i64) -> bool + Send, mark_written: impl FnOnce() + Send,
-) -> Result<Option<i64>, CallError> {
+    online: impl FnOnce(i64) -> bool + Send, mark_written: impl FnOnce() + Send, settle: F,
+) -> Result<Option<i64>, S>
+where X: Executor + ?Sized, E: runtime::GovernanceEffects, S: From<CallError> + Send,
+    F: for<'a> FnOnce(&'a X, &'a mut E) -> infinity_storage::transaction::TxFuture<'a, (), S> + Send,
+{
             // Classify the admission set before locking: the case's corporation plus
 
             // the caller and the member an expulsion names.
@@ -155,20 +158,20 @@ pub async fn activate_in(
                 if let Some(target) = winning.parameter { characters.push(target); }
             }
             if !registry::lock_admission(tx, &[], &[corporation], &characters).await.map_err(db_err)? {
-                return Err(CallError::Internal(anyhow::anyhow!("corporation association changed during sanctioned action")));
+                return Err(CallError::Internal(anyhow::anyhow!("corporation association changed during sanctioned action")).into());
             }
             let case = vote_dao::lock_case(tx, case_id).await.map_err(db_err)?.ok_or_else(invalid)?;
             if case.corporation_id != corporation {
-                return Err(CallError::Internal(anyhow::anyhow!("vote case corporation changed during sanctioned action")));
+                return Err(CallError::Internal(anyhow::anyhow!("vote case corporation changed during sanctioned action")).into());
             }
             let action = dao::lock(tx, case_id).await.map_err(db_err)?.ok_or_else(invalid)?;
             if !permissions::is_active_ceo(tx, actor, case.corporation_id).await? {
-                return Err(notify_error(text::SANCTION_AUTHORITY_REQUIRED));
+                return Err(notify_error(text::SANCTION_AUTHORITY_REQUIRED).into());
             }
             if action.acted_upon { return Ok(None); }
             let now = filetime_now();
             if action.expired_at.is_some() || action.expires <= now {
-                return Err(notify_error(text::SANCTION_EXPIRED));
+                return Err(notify_error(text::SANCTION_EXPIRED).into());
             }
             let mut destination = None;
             mark_written();
@@ -179,13 +182,16 @@ pub async fn activate_in(
                 }
                 vote_request::VOTE_KICK => {
                     let target = winning.parameter.ok_or_else(invalid)?;
-                    if kick_target != Some(target) { return Err(invalid()); }
+                    if kick_target != Some(target) { return Err(invalid().into()); }
                     destination = match exit::request(tx, || online(target), target, actor, case.corporation_id, now).await? {
-                        exit::Admission::Ready => Some(leave_inner(tx, sde, outbox, target, actor, now).await?),
+                        exit::Admission::Ready => {
+                            settle(tx, outbox).await?;
+                            Some(leave_inner(tx, sde, outbox, target, actor, now).await?)
+                        },
                         // The saved pending intent is the enacted outcome: the
                         // existing role-removal, presence and issuer rules finish it.
                         exit::Admission::AwaitRoleRemoval | exit::Admission::WaitUntil(_) | exit::Admission::AwaitSafePresence => None,
-                        exit::Admission::Denied => return Err(notify_error(text::VOTE_TARGET_INVALID)),
+                        exit::Admission::Denied => return Err(notify_error(text::VOTE_TARGET_INVALID).into()),
                     };
                 }
                 vote_request::VOTE_LOCKDOWN | vote_request::VOTE_UNLOCK => {
@@ -201,10 +207,10 @@ pub async fn activate_in(
                     };
                     item_locks::apply_in(tx, sde, outbox, case.corporation_id, case_id, target, action_kind, now).await?;
                 }
-                _ => return Err(invalid()),
+                _ => return Err(invalid().into()),
             }
             if !dao::mark_acted(tx, case_id, now).await.map_err(db_err)? {
-                return Err(CallError::Internal(anyhow::anyhow!("sanctioned action was marked concurrently")));
+                return Err(CallError::Internal(anyhow::anyhow!("sanctioned action was marked concurrently")).into());
             }
             votes::notify(tx, outbox, case.corporation_id, case_id, "OnSanctionedActionChanged").await?;
             Ok(destination)

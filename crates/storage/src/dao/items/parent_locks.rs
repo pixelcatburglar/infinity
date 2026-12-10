@@ -16,6 +16,7 @@ pub struct Parent {
     pub quantity: i64,
     pub singleton: bool,
     pub jump_clone_id: Option<i64>,
+    pub binding_owner: Option<i64>,
 }
 
 impl Parent {
@@ -29,6 +30,7 @@ impl Parent {
             quantity: row.get("quantity"),
             singleton: row.get("singleton"),
             jump_clone_id: row.get("jump_clone_id"),
+            binding_owner: row.get("binding_owner"),
         }
     }
 
@@ -38,6 +40,7 @@ impl Parent {
             && self.location_id == other.location_id && self.flag_id == other.flag_id
             && self.quantity == other.quantity && self.singleton == other.singleton
             && self.jump_clone_id == other.jump_clone_id
+            && self.binding_owner == other.binding_owner
     }
 
     /// Item identity and jump-clone eligibility stay with the caller. Category, group and custom info are not compared.
@@ -45,13 +48,14 @@ impl Parent {
         self.type_id == item.type_id && self.owner_id == item.owner_id
             && self.location_id == item.location_id && self.flag_id == item.flag_id
             && self.quantity == item.quantity && self.singleton == item.singleton
+            && self.binding_owner == item.binding_owner
     }
 }
 
 /// Capture unrestricted item metadata without acquiring locks.
 pub async fn capture(ex: &(impl Executor + ?Sized), ids: &[i64]) -> Result<Vec<Parent>, crate::Error> {
     let rows = ex.query(
-        "SELECT item_id, type_id, owner_id, location_id, flag_id, quantity, singleton, jump_clone_id FROM game.items WHERE item_id = ANY($1) ORDER BY item_id",
+        "SELECT item_id, type_id, owner_id, location_id, flag_id, quantity, singleton, jump_clone_id, (SELECT bound_owner_id FROM game.item_soul_bindings b WHERE b.item_id = game.items.item_id) AS binding_owner FROM game.items WHERE item_id = ANY($1) ORDER BY item_id",
         &[&ids],
     ).await?;
     Ok(rows.iter().map(Parent::from_row).collect())
@@ -106,7 +110,7 @@ impl<'tx> LockedItems<'tx> {
         Self {
             inline_hull: Some(Parent { item_id: hull.item_id, type_id: hull.type_id, owner_id: hull.owner_id,
                 location_id: hull.location_id, flag_id: hull.flag_id, quantity: hull.quantity,
-                singleton: hull.singleton, jump_clone_id: None }),
+                singleton: hull.singleton, jump_clone_id: None, binding_owner: hull.binding_owner }),
             rows: Vec::new(), strengths: BTreeMap::new(), _transaction: PhantomData,
         }
     }
@@ -126,8 +130,8 @@ pub async fn lock<'tx>(ex: &'tx (impl Executor + ?Sized), hull_ids: &[i64], requ
     let mut rows = Vec::with_capacity(strengths.len());
     for id in hulls.iter().copied().chain(strengths.keys().copied().filter(|id| !hulls.contains(id))) {
         let sql = match strengths[&id] {
-            LockStrength::Share => "SELECT item_id, type_id, owner_id, location_id, flag_id, quantity, singleton, jump_clone_id FROM game.items WHERE item_id = $1 FOR SHARE",
-            LockStrength::Update => "SELECT item_id, type_id, owner_id, location_id, flag_id, quantity, singleton, jump_clone_id FROM game.items WHERE item_id = $1 FOR UPDATE",
+            LockStrength::Share => "SELECT item_id, type_id, owner_id, location_id, flag_id, quantity, singleton, jump_clone_id, (SELECT bound_owner_id FROM game.item_soul_bindings b WHERE b.item_id = game.items.item_id) AS binding_owner FROM game.items WHERE item_id = $1 FOR SHARE",
+            LockStrength::Update => "SELECT item_id, type_id, owner_id, location_id, flag_id, quantity, singleton, jump_clone_id, (SELECT bound_owner_id FROM game.item_soul_bindings b WHERE b.item_id = game.items.item_id) AS binding_owner FROM game.items WHERE item_id = $1 FOR UPDATE",
         };
         if let Some(row) = ex.query_opt(sql, &[&id]).await? { rows.push(Parent::from_row(&row)); }
     }

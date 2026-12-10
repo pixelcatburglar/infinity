@@ -214,7 +214,7 @@ pub(crate) async fn cleanup(carrier: &Carrier) {
 pub(crate) async fn bind_launch_pilot(world: &crate::space::World, carrier: &Carrier, sender: crate::space::NotifyTx) -> std::sync::Arc<crate::space::containment::PilotBinding> {
     world.register_pilot(carrier.owner, sender.clone());
     let binding = world.bind_pilot(carrier.owner, sender, None, None).unwrap();
-    world.set_online_session(carrier.owner, Some(infinity_core::session::OnlineSession { character_id: carrier.owner, user_id: Some(carrier.account), session_id: 1, ship_id: Some(carrier.ship), station_id: None, system_id: Some(carrier.system), corporation_id: Some(1), alliance_id: None, faction_id: None, fleet_id: None, role: 0, corporation_role: 0 }));
+    world.set_online_session(carrier.owner, Some(infinity_core::session::OnlineSession { corp_account_key: None, character_id: carrier.owner, user_id: Some(carrier.account), session_id: 1, ship_id: Some(carrier.ship), station_id: None, system_id: Some(carrier.system), corporation_id: Some(1), alliance_id: None, faction_id: None, fleet_id: None, role: 0, corporation_role: 0 }));
     world.system(carrier.system).await.unwrap();
     let cold = crate::services::crimewatch::law::LawCold::acquire(world).await;
     let sun_warp_in = world.with(carrier.system, {

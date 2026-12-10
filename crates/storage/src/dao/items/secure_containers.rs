@@ -1,6 +1,6 @@
 //! Durable secure-container credentials and revision-bound session admission.
 //! `invCacheContainer` supplies password kinds; services own hashing and policy.
-//! `game.items` remains the custody authority. Audit-log locking is not modelled.
+//! `game.items` remains the custody authority; ALSC configuration shares this row.
 use crate::Executor;
 
 #[derive(Clone)]
@@ -8,11 +8,12 @@ pub struct Protection {
     pub revision: i64,
     pub general: Option<Vec<u8>>,
     pub configuration: Option<Vec<u8>>,
+    pub config_flags: i32,
 }
 
 pub async fn get(ex: &(impl Executor + ?Sized), item: i64) -> Result<Option<Protection>, crate::Error> {
-    Ok(ex.query_opt("SELECT item_id, revision, general_hash, configuration_hash FROM game.secure_containers WHERE item_id=$1 FOR SHARE", &[&item]).await?.map(|row| Protection {
-        revision: row.get("revision"), general: row.get("general_hash"), configuration: row.get("configuration_hash"),
+    Ok(ex.query_opt("SELECT item_id, revision, general_hash, configuration_hash, config_flags FROM game.secure_containers WHERE item_id=$1 FOR SHARE", &[&item]).await?.map(|row| Protection {
+        revision: row.get("revision"), general: row.get("general_hash"), configuration: row.get("configuration_hash"), config_flags: row.get("config_flags"),
     }))
 }
 
@@ -33,4 +34,8 @@ pub async fn grant(ex: &(impl Executor + ?Sized), item: i64, character: i64, ses
 
 pub async fn admitted(ex: &(impl Executor + ?Sized), item: i64, character: i64, session: i64, owner: i64, which: i64, revision: i64) -> Result<bool, crate::Error> {
     Ok(ex.query_opt("SELECT 1 FROM game.secure_container_access WHERE item_id=$1 AND character_id=$2 AND session_id=$3 AND owner_id=$4 AND password_kind=$5 AND revision=$6", &[&item,&character,&session,&owner,&which,&revision]).await?.is_some())
+}
+
+pub async fn configure(ex: &(impl Executor + ?Sized), item: i64, revision: i64, flags: i32) -> Result<bool, crate::Error> {
+    Ok(ex.execute("UPDATE game.secure_containers SET config_flags=$3, revision=revision+1 WHERE item_id=$1 AND revision=$2", &[&item, &revision, &flags]).await? == 1)
 }

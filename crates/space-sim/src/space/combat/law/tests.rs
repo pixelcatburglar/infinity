@@ -7,7 +7,7 @@ use super::*;
 
 #[cfg(feature = "tests-space")]
 fn owner(corporation: i64) -> OwnerKind {
-    OwnerKind::Character { character: 7, corporation, alliance: None, friendly_fire: false, security: SecurityFact::new(7) }
+    OwnerKind::Character { character: 7, corporation, alliance: None, friendly_fire: Default::default(), security: SecurityFact::new(7) }
 }
 
 #[cfg(feature = "tests-space")]
@@ -133,7 +133,7 @@ fn affiliation_never_invents_a_character_from_a_corporation() {
     assert_eq!(ball_affiliation(&OwnerKind::Historical { character: 7 }), (infinity_core::consts::OWNER_UNOWNED, -1));
     assert_eq!(ball_affiliation(&OwnerKind::Unowned), (infinity_core::consts::OWNER_UNOWNED, -1));
     assert_eq!(ball_affiliation(&OwnerKind::Npc { corporation: 1_000_125, component: None }), (1_000_125, -1));
-    assert_eq!(ball_affiliation(&OwnerKind::Character { character: 7, corporation: 100, alliance: Some(9), friendly_fire: true, security: SecurityFact::new(7) }), (100, 9));
+    assert_eq!(ball_affiliation(&OwnerKind::Character { character: 7, corporation: 100, alliance: Some(9), friendly_fire: infinity_storage::dao::corporations::aggression::Settings { enabled: true, ..Default::default() }, security: SecurityFact::new(7) }), (100, 9));
 }
 
 #[cfg(feature = "tests-space")]

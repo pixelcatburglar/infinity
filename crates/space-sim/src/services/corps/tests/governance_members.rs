@@ -5,7 +5,7 @@ use marshal::Value;
 async fn query_ids(db: &crate::db::Db, sde: &infinity_sde::Sde, actor: i64, corp: i64, criteria: &Value, implied: bool, titles: bool) -> Vec<i64> {
     let args = [criteria.clone(), Value::Bool(implied), Value::Bool(titles)];
     let kwargs = Value::Dict(vec![]);
-    let call = infinity_service::call::Call { service: "corpRegistry", method: "GetMemberIDsByQuery", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+    let call = infinity_service::call::Call { request: None, service: "corpRegistry", method: "GetMemberIDsByQuery", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
     members::query(db, sde, actor, corp, &call).await.unwrap().items().unwrap().iter().map(|value| value.as_int().unwrap()).collect()
 }
 
@@ -53,7 +53,7 @@ async fn paged_rpc_and_query_flags_use_current_members() {
         let query_args = [criteria, Value::Bool(true), Value::Bool(true)];
         let kwargs = Value::Dict(vec![]);
         let binding = Value::Int(corp);
-        let query_call = Call { service: "corpRegistry", method: "GetMemberIDsByQuery", args: &query_args, kwargs: &kwargs, bound: true, bind_params: Some(&binding) };
+        let query_call = Call { request: None, service: "corpRegistry", method: "GetMemberIDsByQuery", args: &query_args, kwargs: &kwargs, bound: true, bind_params: Some(&binding) };
         let result = super::super::dispatch(&mut client, &query_call).await.unwrap().unwrap();
         let result = marshal::loads(&marshal::dumps(&result)).unwrap();
         let mut expected = vec![ceo, direct, titled];
@@ -75,7 +75,7 @@ async fn paged_rpc_and_query_flags_use_current_members() {
             let args = [Value::Int(page)];
             let kwargs = Value::Dict(vec![]);
             let binding = Value::Int(corp);
-            let call = Call { service: "corpRegistry", method: "GetMembersPaged", args: &args, kwargs: &kwargs, bound: true, bind_params: Some(&binding) };
+            let call = Call { request: None, service: "corpRegistry", method: "GetMembersPaged", args: &args, kwargs: &kwargs, bound: true, bind_params: Some(&binding) };
             let result = super::super::dispatch(&mut client, &call).await.unwrap().unwrap();
             let result = marshal::loads(&marshal::dumps(&result)).unwrap();
             let Value::Instance(class, state) = result else { panic!("expected paged result set") };
@@ -98,7 +98,7 @@ async fn paged_rpc_and_query_flags_use_current_members() {
         let args = [];
         let kwargs = Value::Dict(vec![]);
         let binding = Value::Int(corp);
-        let detailed = Call { service: "corpRegistry", method: "GetMemberTrackingInfo", args: &args, kwargs: &kwargs, bound: true, bind_params: Some(&binding) };
+        let detailed = Call { request: None, service: "corpRegistry", method: "GetMemberTrackingInfo", args: &args, kwargs: &kwargs, bound: true, bind_params: Some(&binding) };
         assert!(super::super::dispatch(&mut client, &detailed).await.unwrap().is_err());
         let simple = Call { method: "GetMemberTrackingInfoSimple", ..detailed };
         let Value::Instance(_, state) = super::super::dispatch(&mut client, &simple).await.unwrap().unwrap() else { panic!("expected tracking rowset") };

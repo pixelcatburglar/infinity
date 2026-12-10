@@ -123,7 +123,7 @@ pub(super) async fn cloak_and_warp_consumer(scene: &mut panic::fixture::Scene, d
     let (destination, point, clearance, distance) = destination.expect("visible non-belt celestial beyond minimum warp distance within native capacitor");
     let warp_args = [Value::str("item"), Value::Int(destination)];
     let warp_kwargs = Value::None;
-    let warp_call = Call { service: "beyonce", method: "CmdWarpToStuff", args: &warp_args, kwargs: &warp_kwargs, bound: false, bind_params: None };
+    let warp_call = Call { request: None, service: "beyonce", method: "CmdWarpToStuff", args: &warp_args, kwargs: &warp_kwargs, bound: false, bind_params: None };
     assert_eq!(receiver.client.session.int("charid"), Some(owner));
     assert_eq!(receiver.client.session.int("shipid"), Some(ship));
     assert_eq!(receiver.client.session.int("solarsystemid"), Some(system));
@@ -217,7 +217,7 @@ pub(super) async fn cloak_and_warp_consumer(scene: &mut panic::fixture::Scene, d
         assert!(world.after(system, 100).await, "actor stopped during restored warp");
     }
     if !arrived {
-        let stop = Call { service: "beyonce", method: "CmdStop", args: &[], kwargs: &Value::None, bound: false, bind_params: None };
+        let stop = Call { request: None, service: "beyonce", method: "CmdStop", args: &[], kwargs: &Value::None, bound: false, bind_params: None };
         crate::services::ship::dispatch(&mut receiver.client, &stop).await.expect("stop dispatch").expect("stop incomplete warp");
         assert!(world.after(system, 1_000).await, "actor stopped before incomplete warp cancellation");
         for _ in 0..100 {

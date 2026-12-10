@@ -98,3 +98,6 @@ pub(super) fn loss_damage(seed: u64, item: ItemId, prior: f64, max_life: f64, ma
 
 
 #[cfg(all(test, feature = "tests-services"))] mod tests;
+
+#[cfg(all(test, feature = "tests-social"))]
+pub(in crate::services) mod project_fixture;

@@ -107,7 +107,7 @@ async fn deploy_owned(resources: Resources, identity: Identity, request: DeployR
             }).collect();
             let _locks = infinity_service::items::custody::lock_items(tx, &sde, &requests, &[]).await?;
             if inventory::descendants_and_ancestors(tx, &[request.source_item_id], &[ship_id]).await.map_err(db_err)? != candidates
-                || !infinity_storage::dao::trades::reserved(tx, &[request.source_item_id, ship_id]).await.map_err(db_err)?.is_empty() { return Err(refused()); }
+                || !infinity_storage::dao::items::reservations::reserved(tx, &[request.source_item_id, ship_id]).await.map_err(db_err)?.is_empty() { return Err(refused()); }
             let hull = load_items(tx, &sde, ItemQuery::Id(ship_id)).await.map_err(db_err)?.into_iter().next().ok_or_else(refused)?;
             if hull.owner_id != character || hull.location_id != system_id || hull.category_id != i64::from(CATEGORY_SHIP) || !hull.singleton { return Err(refused()); }
             let source = load_items(tx, &sde, ItemQuery::Id(request.source_item_id)).await.map_err(db_err)?.into_iter().next().ok_or_else(refused)?;

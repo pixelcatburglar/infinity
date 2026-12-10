@@ -37,7 +37,7 @@ async fn balance(s: &Scenario, corp: i64) -> Result<String> {
 
 async fn public_rpc(s: &mut Scenario, method: &str, args: &[Value]) -> CallResult {
     let kwargs = Value::None;
-    let call = Call { service: "allianceRegistry", method, args, kwargs: &kwargs, bound: false, bind_params: None };
+    let call = Call { request: None, service: "allianceRegistry", method, args, kwargs: &kwargs, bound: false, bind_params: None };
     dispatch(&mut s.f.client, &call).await.expect("public alliance RPC routed")
 }
 

@@ -11,6 +11,7 @@ mod volume;
 mod wrap;
 mod gm_expiry;
 mod mixed_ownership;
+mod precision;
 
 
 

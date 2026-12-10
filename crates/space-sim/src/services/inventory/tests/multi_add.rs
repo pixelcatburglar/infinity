@@ -31,7 +31,7 @@ async fn station_cargo_batch_is_atomic_and_rejects_foreign_selection() {
     let scenario = crate::tests::catch_scenario(async {
         for (bind, from, kwargs) in [(&ship_bind, station, &cargo_flag), (&hangar_bind, ship, &hangar_flag)] {
             let args = [Value::list([Value::Int(first), Value::Int(second)]), Value::Int(from)];
-            let call = Call { service: INVENTORY, method: "MultiAdd", args: &args, kwargs, bound: true, bind_params: Some(bind) };
+            let call = Call { request: None, service: INVENTORY, method: "MultiAdd", args: &args, kwargs, bound: true, bind_params: Some(bind) };
             assert_eq!(crate::services::dispatch(&mut client, &call).await.unwrap(), Value::None);
             let rows = load_items(&db, &client.sde, ItemQuery::Ids(&[first, second])).await.unwrap();
             assert_eq!(rows.len(), 2);
@@ -40,13 +40,13 @@ async fn station_cargo_batch_is_atomic_and_rejects_foreign_selection() {
         }
         let before = load_items(&db, &client.sde, ItemQuery::Ids(&[first, second, foreign])).await.unwrap().into_iter().map(|row| infinity_service::items::item_row(&row)).collect::<Vec<_>>();
         let args = [Value::list([Value::Int(first), Value::Int(foreign)]), Value::Int(station)];
-        let call = Call { service: INVENTORY, method: "MultiAdd", args: &args, kwargs: &cargo_flag, bound: true, bind_params: Some(&ship_bind) };
+        let call = Call { request: None, service: INVENTORY, method: "MultiAdd", args: &args, kwargs: &cargo_flag, bound: true, bind_params: Some(&ship_bind) };
         assert!(matches!(crate::services::dispatch(&mut client, &call).await, Err(CallError::User { .. })));
         assert_eq!(load_items(&db, &client.sde, ItemQuery::Ids(&[first, second, foreign])).await.unwrap().iter().map(infinity_service::items::item_row).collect::<Vec<_>>(), before);
         let too_large = (capacity / unit).floor() as i64 + 1;
         db.execute("UPDATE game.items SET quantity=$2 WHERE item_id=$1", &[&second, &too_large]).await.unwrap();
         let args = [Value::list([Value::Int(first), Value::Int(second)]), Value::Int(station)];
-        let call = Call { service: INVENTORY, method: "MultiAdd", args: &args, kwargs: &cargo_flag, bound: true, bind_params: Some(&ship_bind) };
+        let call = Call { request: None, service: INVENTORY, method: "MultiAdd", args: &args, kwargs: &cargo_flag, bound: true, bind_params: Some(&ship_bind) };
         assert!(matches!(crate::services::dispatch(&mut client, &call).await, Err(CallError::User { .. })));
         let rows = load_items(&db, &client.sde, ItemQuery::Ids(&[first, second])).await.unwrap();
         assert!(rows.iter().all(|row| row.location_id == station && row.flag_id == FLAG_HANGAR));

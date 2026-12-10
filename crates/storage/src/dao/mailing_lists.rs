@@ -18,6 +18,7 @@ pub struct List {
     pub owner_id: i64,
     pub default_access: i16,
     pub default_member_access: i16,
+    pub cost: String,
     pub welcome_title: Option<String>,
     pub welcome_body: Option<String>,
     pub deleted_at: Option<i64>,
@@ -28,6 +29,7 @@ impl List {
             list_id: row.get("list_id"), name_key: row.get("name_key"),
             display_name: row.get("display_name"), owner_id: row.get("owner_id"),
             default_access: row.get("default_access"), default_member_access: row.get("default_member_access"),
+            cost: row.get("mail_cost"),
             welcome_title: row.get("welcome_title"), welcome_body: row.get("welcome_body"),
             deleted_at: row.get("deleted_at"),
         }
@@ -77,20 +79,21 @@ pub async fn normalize_name(ex: &(impl Executor + ?Sized), name: &str) -> Result
 }
 
 pub async fn get_info(ex: &(impl Executor + ?Sized), id: i64) -> Result<Option<List>, Error> {
-    Ok(ex.query_opt("SELECT * FROM game.mailing_lists WHERE list_id = $1", &[&id]).await?.as_ref().map(List::from_row))
+    Ok(ex.query_opt("SELECT *, cost::text AS mail_cost FROM game.mailing_lists WHERE list_id = $1", &[&id]).await?.as_ref().map(List::from_row))
 }
 pub async fn find_active_by_key(ex: &(impl Executor + ?Sized), key: &str) -> Result<Option<List>, Error> {
-    Ok(ex.query_opt("SELECT * FROM game.mailing_lists WHERE name_key = $1 AND deleted_at IS NULL", &[&key]).await?.as_ref().map(List::from_row))
+    Ok(ex.query_opt("SELECT *, cost::text AS mail_cost FROM game.mailing_lists WHERE name_key = $1 AND deleted_at IS NULL", &[&key]).await?.as_ref().map(List::from_row))
 }
 pub async fn get_for_update(ex: &(impl Executor + ?Sized), id: i64) -> Result<Option<List>, Error> {
-    Ok(ex.query_opt("SELECT * FROM game.mailing_lists WHERE list_id = $1 FOR UPDATE", &[&id]).await?.as_ref().map(List::from_row))
+    Ok(ex.query_opt("SELECT *, cost::text AS mail_cost FROM game.mailing_lists WHERE list_id = $1 FOR UPDATE", &[&id]).await?.as_ref().map(List::from_row))
 }
-pub async fn create(ex: &(impl Executor + ?Sized), key: &str, display: &str, owner: i64, access: i16, role: i16, created: i64) -> Result<List, Error> {
-    let row = ex.query_one("INSERT INTO game.mailing_lists (name_key, display_name, owner_id, default_access, default_member_access, created_at) VALUES ($1, $2, $3, $4, $5, $6) RETURNING *", &[&key, &display, &owner, &access, &role, &created]).await?;
+pub async fn create(ex: &(impl Executor + ?Sized), key: &str, display: &str, owner: i64, access: i16, role: i16, cost: infinity_core::isk::IskAmount, created: i64) -> Result<List, Error> {
+    let cost = cost.decimal();
+    let row = ex.query_one("INSERT INTO game.mailing_lists (name_key, display_name, owner_id, default_access, default_member_access, cost, created_at) VALUES ($1, $2, $3, $4, $5, $6::text::numeric, $7) RETURNING *, cost::text AS mail_cost", &[&key, &display, &owner, &access, &role, &cost, &created]).await?;
     Ok(List::from_row(&row))
 }
 pub async fn joined_lists(ex: &(impl Executor + ?Sized), character: i64) -> Result<Vec<(List, i16)>, Error> {
-    let rows = ex.query("SELECT l.*, m.member_access FROM game.mailing_list_members m JOIN game.mailing_lists l ON l.list_id = m.list_id WHERE m.character_id = $1 AND l.deleted_at IS NULL ORDER BY l.list_id", &[&character]).await?;
+    let rows = ex.query("SELECT l.*, l.cost::text AS mail_cost, m.member_access FROM game.mailing_list_members m JOIN game.mailing_lists l ON l.list_id = m.list_id WHERE m.character_id = $1 AND l.deleted_at IS NULL ORDER BY l.list_id", &[&character]).await?;
     Ok(rows.iter().map(|row| (List::from_row(row), MemberAccess::from_row(row).member_access)).collect())
 }
 pub async fn mark_deleted(ex: &(impl Executor + ?Sized), id: i64, deleted: i64) -> Result<u64, Error> {
@@ -133,8 +136,9 @@ pub async fn clear_access(ex: &(impl Executor + ?Sized), id: i64, entity: i64) -
 pub async fn clear_all_access(ex: &(impl Executor + ?Sized), id: i64) -> Result<u64, Error> {
     ex.execute("WITH targets AS (SELECT entity_id FROM game.mailing_list_access WHERE list_id = $1 ORDER BY entity_id FOR UPDATE) DELETE FROM game.mailing_list_access a USING targets t WHERE a.list_id = $1 AND a.entity_id = t.entity_id", &[&id]).await
 }
-pub async fn update_defaults(ex: &(impl Executor + ?Sized), id: i64, access: i16, role: i16) -> Result<u64, Error> {
-    ex.execute("UPDATE game.mailing_lists SET default_access = $2, default_member_access = $3 WHERE list_id = $1", &[&id, &access, &role]).await
+pub async fn update_defaults(ex: &(impl Executor + ?Sized), id: i64, access: i16, role: i16, cost: infinity_core::isk::IskAmount) -> Result<u64, Error> {
+    let cost = cost.decimal();
+    ex.execute("UPDATE game.mailing_lists SET default_access = $2, default_member_access = $3, cost = $4::text::numeric WHERE list_id = $1", &[&id, &access, &role, &cost]).await
 }
 pub async fn save_welcome(ex: &(impl Executor + ?Sized), id: i64, title: &str, body: &str) -> Result<u64, Error> {
     ex.execute("UPDATE game.mailing_lists SET welcome_title = $2, welcome_body = $3 WHERE list_id = $1", &[&id, &title, &body]).await

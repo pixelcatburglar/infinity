@@ -19,7 +19,8 @@
 //! Private listings pay only the minimum broker fee. Deposits are refunded when taken, not
 //! on deletion or later courier completion or failure. Auction tax rate and cap and the paid
 //! deposit are persisted; legacy listings default to zero. Corporate payments and refunds use
-//! the captured wallet division. Wallet journals and faction-warfare fee upgrades are unsupported;
+//! the captured wallet division. Every contract money leg is journaled atomically in exact cents;
+//! faction-warfare fee upgrades are unsupported.
 //! corporation custody uses authorized office divisions or station Deliveries.
 //! Corporation-assigned contracts are available to current members acting personally;
 //! corporate courier completion requires current membership and actual package custody.

@@ -23,6 +23,9 @@
 //! identity through dequeue; the `target` service wire stays unchanged.
 //! An idle owner offers one GM relocation slot; starting any other work drops
 //! that offer before awaiting, refusing forwarding instead of forming wait cycles.
+//! Safe logoff is claimed by this request child from an actor-authorized
+//! generation. Its existing supervisor leaves the world, then sends activation,
+//! flushes and closes; ordinary abrupt disconnection still leaves immediately.
 
 use infinity_wire::conn::{Conn, Writer};
 use infinity_service::values::user_error;
@@ -42,6 +45,7 @@ use tracing::{debug, info, warn};
 
 pub(crate) mod lifecycle;
 mod skill_queue_diagnostics;
+mod safe_logoff;
 
 /// Internal pilot-channel request to recompile a brain.
 pub(crate) const BRAIN_REFRESH: &str = "__brain";
@@ -95,6 +99,7 @@ pub struct Client {
     pub(crate) binding: Option<std::sync::Arc<crate::space::containment::PilotBinding>>,
     notify_rx: mpsc::UnboundedReceiver<(String, Vec<Value>)>,
     pub cfg: Arc<Config>,
+    safe_logoff_completion: Option<crate::space::safe_logoff::Ticket>,
     pub db: Db,
     pub sde: Arc<infinity_sde::Sde>,
     pub chat: std::sync::Arc<crate::chat::Hub>,
@@ -104,6 +109,10 @@ pub struct Client {
     pub outbox: Vec<Packet>,
     /// Bound objects handed to this client: OID -> (service, bindParams).
     pub bound: std::collections::HashMap<String, (String, Value)>,
+    /// Connection-local virtual skill state; never reserves or consumes items.
+    pub(crate) rapid_licence_preview: Option<infinity_social::skills::rapid_licences::RapidLicencePreview>,
+    /// One connection-local research cancellation prompt, bound to character and agent.
+    pub(crate) research_cancel_confirmation: Option<(i64, i64)>,
     next_oid: i64,
 }
 
@@ -148,6 +157,7 @@ impl Client {
             transport: Default::default(),
             binding: None,
             notify_rx,
+            safe_logoff_completion: None,
             cfg,
             db,
             sde,
@@ -156,6 +166,8 @@ impl Client {
             session,
             outbox: Vec::new(),
             bound: Default::default(),
+            rapid_licence_preview: None,
+            research_cancel_confirmation: None,
             next_oid: 1,
         }
     }
@@ -180,6 +192,9 @@ impl Client {
         let change = self.session.apply(updates);
         if change.is_empty() {
             return;
+        }
+        if let Some(binding) = &self.binding {
+            binding.abort_safe_logoff(crate::space::safe_logoff::Reason::Session);
         }
         let new = infinity_core::session::OnlineSession::from_session(&self.session);
         if old != new {
@@ -411,6 +426,8 @@ impl Client {
                     drop(transport.withdraw());
                     if event == "__ship_destroyed" {
                         services::ship_destroyed(self, &args).await?;
+                    } else if event == crate::space::safe_logoff::COMPLETE {
+                        if self.accept_safe_logoff(registration, &args).await { break; }
                     } else if event == BRAIN_REFRESH {
                         if let Err(error) = services::dogma::brain::update(self).await {
                             match error {
@@ -458,13 +475,18 @@ impl Client {
         if let Err(e) = &cleanup {
             warn!(target: "infinity_server::client", user = self.login.user_id, "leave world failed: {e:#}");
         }
+        let activation = if result.is_ok() && cleanup.is_ok() && !registration.is_cancelled()
+            && self.safe_logoff_completion.take().is_some() {
+            self.notify("OnSafeLogoffActivated", vec![]);
+            self.flush().await
+        } else { Ok(()) };
         let close = self.conn.close().await;
         if let Err(e) = &close {
             warn!(target: "infinity_server::client", user = self.login.user_id, "connection close failed: {e:#}");
         }
         info!(target: "infinity_server::client", user = self.login.user_id, "client disconnected");
         registration.record_cleanup(cleanup.is_ok(), close.is_ok());
-        result.and(cleanup).and(close)
+        result.and(cleanup).and(activation).and(close)
     }
 
     /// The character leaves the game (disconnect, or logging off to character selection):
@@ -475,6 +497,9 @@ impl Client {
             self.change_session(vec![("fleetid", Value::None), ("wingid", Value::None), ("squadid", Value::None), ("fleetrole", Value::None)]);
         }
         let identity = Identity::from_session(&self.session);
+        if let Some(binding) = &self.binding {
+            binding.abort_safe_logoff(crate::space::safe_logoff::Reason::Manual);
+        }
         let system = self.session.int("solarsystemid");
         let client_id = self.login.client_id;
         let world = std::sync::Arc::downgrade(&self.world);
@@ -552,7 +577,15 @@ impl Client {
         };
         *key = (service, method);
         let (service, method) = (&key.0, &key.1);
-        let call = Call {
+        let request = match &p.source {
+            Address::Client { call_id: Value::Int(call_id), .. }
+            | Address::Node { call_id: Value::Int(call_id), .. }
+            | Address::Any { call_id: Value::Int(call_id), .. } => {
+                Some(infinity_service::call::RequestKey { session_id: self.session.sid, call_id: *call_id })
+            }
+            _ => None,
+        };
+        let call = Call { request,
             service: &service,
             method: &method,
             args: &args,

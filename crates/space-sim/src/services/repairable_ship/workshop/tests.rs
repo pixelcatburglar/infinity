@@ -28,13 +28,13 @@ async fn corporate_output_requires_live_office_and_take_role_and_duplicate_input
         let args = [Value::List(vec![Value::Int(office), Value::Int(office)]), Value::Int(office),
             Value::Int(corp), Value::Int(office), Value::Int(i64::from(FLAG_CORP_SAG1))];
         let kwargs = Value::Dict(vec![]);
-        let call = Call { service: "repairableShipMgr", method: "OnDisassemble", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+        let call = Call { request: None, service: "repairableShipMgr", method: "OnDisassemble", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
         assert!(disassemble(&mut client, &call).await.is_err());
         let item = infinity_storage::dao::items::loading::Item { item_id: office, type_id: TYPE_OFFICE, owner_id: corp,
-            location_id: station, flag_id: FLAG_HANGAR, quantity: 1, singleton: true, group_id: 0, category_id: 0, custom_info: None };
+            location_id: station, flag_id: FLAG_HANGAR, quantity: 1, singleton: true, group_id: 0, category_id: 0, custom_info: None, binding_owner: None };
         let different = infinity_storage::dao::items::loading::Item { quantity: 2, ..item.clone() };
         let args = [Value::List(vec![infinity_service::items::item_row(&item), infinity_service::items::item_row(&different)]), Value::Dict(vec![])];
-        let call = Call { service: "repairableShipMgr", method: "OnRefurbishment", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+        let call = Call { request: None, service: "repairableShipMgr", method: "OnRefurbishment", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
         assert!(refurbish(&mut client, &call).await.is_err());
         let restore = client.sde.repairable_ship.restore_per_component();
         let max_life = client.sde.repairable_ship.max_life();
@@ -51,7 +51,7 @@ async fn corporate_output_requires_live_office_and_take_role_and_duplicate_input
         let damage = restore * 1.5;
         test_db.execute("INSERT INTO game.item_service_life (item_id,damage) VALUES ($1,$2)", &[&target, &damage]).await.unwrap();
         let args = [Value::list([Value::Int(source)]), Value::Int(station), Value::Int(actor.character), Value::Int(station), Value::Int(i64::from(FLAG_HANGAR))];
-        let call = Call { service: "repairableShipMgr", method: "OnDisassemble", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+        let call = Call { request: None, service: "repairableShipMgr", method: "OnDisassemble", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
         assert_eq!(disassemble(&mut client, &call).await.unwrap(), Value::list([Value::Int(source)]));
         assert!(test_db.query_opt("SELECT item_id FROM game.items WHERE item_id=$1", &[&source]).await.unwrap().is_none());
         let count_sql = "SELECT COALESCE(sum(quantity),0)::bigint AS n FROM game.items WHERE owner_id=$1 AND location_id=$2 AND flag_id=$3 AND type_id=$4 AND NOT singleton";
@@ -60,23 +60,23 @@ async fn corporate_output_requires_live_office_and_take_role_and_duplicate_input
         let original = infinity_service::items::item_row(&load_items(&test_db, &client.sde, ItemQuery::Id(target)).await.unwrap().remove(0));
         let other_component = client.sde.types.iter().filter_map(|ty| client.sde.repairable_ship.component(ty.type_id)).find(|&id| id != component).unwrap();
         let args = [Value::list([original.clone()]), Value::Dict(vec![(Value::Int(i64::from(other_component)), Value::Int(1))])];
-        let call = Call { service: "repairableShipMgr", method: "OnRefurbishment", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+        let call = Call { request: None, service: "repairableShipMgr", method: "OnRefurbishment", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
         assert!(refurbish(&mut client, &call).await.is_err());
         let args = [Value::list([original.clone()]), Value::Dict(vec![(Value::Int(i64::from(component)), Value::Int(yield_count + 1))])];
-        let call = Call { service: "repairableShipMgr", method: "OnRefurbishment", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+        let call = Call { request: None, service: "repairableShipMgr", method: "OnRefurbishment", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
         assert!(refurbish(&mut client, &call).await.is_err());
         let args = [Value::list([original.clone()]), Value::Dict(vec![(Value::Int(i64::from(component)), Value::Int(1))])];
-        let call = Call { service: "repairableShipMgr", method: "OnRefurbishment", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+        let call = Call { request: None, service: "repairableShipMgr", method: "OnRefurbishment", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
         assert_eq!(refurbish(&mut client, &call).await.unwrap(), Value::Dict(vec![(original.clone(), Value::Float(damage - restore))]));
         let stored: f64 = test_db.query_one("SELECT damage FROM game.item_service_life WHERE item_id=$1", &[&target]).await.unwrap().get("damage");
         assert_eq!(stored, damage - restore);
         assert_eq!(count().await, yield_count - 1);
         let args = [Value::list([original.clone()]), Value::Dict(vec![(Value::Int(i64::from(component)), Value::Int(2))])];
-        let call = Call { service: "repairableShipMgr", method: "OnRefurbishment", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+        let call = Call { request: None, service: "repairableShipMgr", method: "OnRefurbishment", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
         assert!(refurbish(&mut client, &call).await.is_err());
         assert_eq!(count().await, yield_count - 1);
         let args = [Value::list([original.clone()]), Value::Dict(vec![(Value::Int(i64::from(component)), Value::Int(1))])];
-        let call = Call { service: "repairableShipMgr", method: "OnRefurbishment", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+        let call = Call { request: None, service: "repairableShipMgr", method: "OnRefurbishment", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
         assert_eq!(refurbish(&mut client, &call).await.unwrap(), Value::Dict(vec![(original, Value::Float(0.0))]));
         assert_eq!(count().await, yield_count - 2);
         let stored: f64 = test_db.query_one("SELECT damage FROM game.item_service_life WHERE item_id=$1", &[&target]).await.unwrap().get("damage");
@@ -94,7 +94,7 @@ async fn corporate_output_requires_live_office_and_take_role_and_duplicate_input
         infinity_storage::dao::items::transfers::insert(&test_db, shared, actor.character, station, FLAG_HANGAR, 2).await.unwrap();
         let originals = load_items(&test_db, &client.sde, ItemQuery::Ids(&[first, second])).await.unwrap().into_iter().map(|item| infinity_service::items::item_row(&item)).collect::<Vec<_>>();
         let args = [Value::List(originals.clone()), Value::Dict(vec![(Value::Int(i64::from(shared)), Value::Int(2))])];
-        let call = Call { service: "repairableShipMgr", method: "OnRefurbishment", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+        let call = Call { request: None, service: "repairableShipMgr", method: "OnRefurbishment", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
         assert_eq!(refurbish(&mut client, &call).await.unwrap(), Value::Dict(originals.into_iter().map(|row| (row, Value::Float(0.0))).collect()));
         let damages = life_dao::get_many(&test_db, &[ItemId::new(first).unwrap(), ItemId::new(second).unwrap()]).await.unwrap();
         assert_eq!((damages[&ItemId::new(first).unwrap()], damages[&ItemId::new(second).unwrap()]), (0.0, 0.0));

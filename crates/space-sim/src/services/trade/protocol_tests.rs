@@ -20,7 +20,7 @@ async fn client(db: Db, sde: Arc<Sde>, world: Arc<World>, user: i64, character: 
 
 async fn call(c: &mut Client, method: &str, args: &[Value], id: Option<i64>, kwargs: &Value) -> CallResult {
     let bind = id.map(Value::Int);
-    super::super::route(c, &Call { service: "trademgr", method, args, kwargs, bound: id.is_some(), bind_params: bind.as_ref() }).await
+    super::super::route(c, &Call { request: None, service: "trademgr", method, args, kwargs, bound: id.is_some(), bind_params: bind.as_ref() }).await
 }
 
 async fn assert_timeout(db: &Db, id: i64) -> i64 {
@@ -134,7 +134,7 @@ async fn clone_dispatch_refusals_preserve_trade_and_success_cancels() {
         if !cooldown { db.execute("UPDATE game.characters SET last_clone_jump = NULL WHERE character_id = $1", &[&a]).await.unwrap(); }
         let args = [Value::Int(location), Value::Int(clone), Value::Float(fee), Value::Bool(confirmed)];
         let bind = Value::tuple([Value::Int(station), Value::Int(infinity_core::consts::GROUP_STATION)]);
-        let call = Call { service: "jumpCloneSvc", method: "CloneJump", args: &args, kwargs: &empty, bound: true, bind_params: Some(&bind) };
+        let call = Call { request: None, service: "jumpCloneSvc", method: "CloneJump", args: &args, kwargs: &empty, bound: true, bind_params: Some(&bind) };
         assert!(crate::services::clones::dispatch(&mut c, &call).await.unwrap().is_err());
         assert_eq!(trades::get(&db, trade.id).await.unwrap().unwrap().state, "open");
         assert_eq!(db.query_one("SELECT location_id FROM game.items WHERE item_id = $1", &[&root]).await.unwrap().get::<_, i64>("location_id"), trade.id);
@@ -142,7 +142,7 @@ async fn clone_dispatch_refusals_preserve_trade_and_success_cancels() {
     }
     let args = [Value::Int(dest), Value::Int(dest_clone), Value::Float(fee), Value::Bool(true)];
     let bind = Value::tuple([Value::Int(station), Value::Int(infinity_core::consts::GROUP_STATION)]);
-    let call = Call { service: "jumpCloneSvc", method: "CloneJump", args: &args, kwargs: &empty, bound: true, bind_params: Some(&bind) };
+    let call = Call { request: None, service: "jumpCloneSvc", method: "CloneJump", args: &args, kwargs: &empty, bound: true, bind_params: Some(&bind) };
     crate::services::clones::dispatch(&mut c, &call).await.unwrap().expect("funded valid clone jump must cancel trade");
     assert_eq!(infinity_storage::dao::wallets::characters::balance(&db, a).await.unwrap(), infinity_core::isk::IskAmount::from_cents(10_000).unwrap());
     assert_eq!(trades::get(&db, trade.id).await.unwrap().unwrap().state, "cancelled");
@@ -210,7 +210,7 @@ async fn two_clients_settle_through_service_routes() {
     assert_eq!(initiated, ("OnTradeInitiate".into(), vec![Value::Int(a), moniker]));
     assert!(rb.try_recv().is_err());
     let bind_args = [Value::Int(trade.id), Value::tuple([Value::str("List"), Value::tuple([]), empty.clone()])];
-    let bind_call = Call { service: "trademgr", method: "MachoBindObject", args: &bind_args, kwargs: &empty, bound: false, bind_params: None };
+    let bind_call = Call { request: None, service: "trademgr", method: "MachoBindObject", args: &bind_args, kwargs: &empty, bound: false, bind_params: None };
     let bound = crate::services::dispatch(&mut cb, &bind_call).await.ok().expect("target bind");
     let [callback, list] = bound.items().expect("bind tuple") else { panic!("bind result must have two elements") };
     assert!(matches!(callback, Value::Callback(_)));
@@ -232,52 +232,68 @@ async fn two_clients_settle_through_service_routes() {
     let bind = Value::tuple([Value::Int(station), Value::Int(10004), Value::Int(a)]);
     let foreign = transfers::insert(&db, normal, b, station, infinity_core::consts::FLAG_HANGAR, 1).await.unwrap();
     let foreign_args = [Value::Int(foreign), Value::Int(station)];
-    let foreign_add = Call { service: "invInventory", method: "Add", args: &foreign_args, kwargs: &empty, bound: true, bind_params: Some(&bind) };
+    let foreign_add = Call { request: None, service: "invInventory", method: "Add", args: &foreign_args, kwargs: &empty, bound: true, bind_params: Some(&bind) };
     assert!(crate::services::inventory::dispatch(&mut ca, &foreign_add).await.expect("inventory route").is_err());
     let foreign_row = db.query_one("SELECT owner_id, location_id FROM game.items WHERE item_id = $1", &[&foreign]).await.unwrap();
     assert_eq!(foreign_row.get::<_, i64>("owner_id"), b);
     assert_eq!(foreign_row.get::<_, i64>("location_id"), station);
-    let plex_args = [Value::Int(1), Value::Int(1), Value::str("VaultToDirectTrade")];
-    let plex = Call { service: "invbroker", method: "WithdrawPlexFromVault", args: &plex_args, kwargs: &empty, bound: false, bind_params: None };
-    refusal!(crate::services::inventory::dispatch(&mut ca, &plex).await.expect("PLEX route"), infinity_core::messages::trade::TRADE_PLEX_UNSUPPORTED);
+    let plex_args = [Value::Int(1), Value::Int(trade.id), Value::str("VaultToDirectTrade"), Value::None, Value::Int(a)];
+    let plex = Call { request: None, service: "invbroker", method: "WithdrawPlexFromVault", args: &plex_args, kwargs: &empty, bound: false, bind_params: None };
+    refusal!(crate::services::inventory::dispatch(&mut ca, &plex).await.expect("PLEX route"), infinity_core::messages::trade::TRADE_BUSY);
     for id in [root, child] {
         let args = [Value::Int(id), Value::Int(trade.id)];
-        let icall = Call { service: "invInventory", method: "Add", args: &args, kwargs: &empty, bound: true, bind_params: Some(&bind) };
+        let icall = Call { request: None, service: "invInventory", method: "Add", args: &args, kwargs: &empty, bound: true, bind_params: Some(&bind) };
         assert!(crate::services::inventory::dispatch(&mut ca, &icall).await.expect("inventory route").is_err());
         let args = [Value::list([Value::Int(id)])];
-        let bcall = Call { service: "invbroker", method: "TrashItems", args: &args, kwargs: &empty, bound: true, bind_params: None };
+        let bcall = Call { request: None, service: "invbroker", method: "TrashItems", args: &args, kwargs: &empty, bound: true, bind_params: None };
         assert!(crate::services::inventory::dispatch(&mut ca, &bcall).await.unwrap().is_err());
         let args = [Value::Int(id)];
-        let bcall = Call { service: "invbroker", method: "GetInventoryFromId", args: &args, kwargs: &empty, bound: true, bind_params: None };
+        let bcall = Call { request: None, service: "invbroker", method: "GetInventoryFromId", args: &args, kwargs: &empty, bound: true, bind_params: None };
         assert!(crate::services::inventory::dispatch(&mut ca, &bcall).await.unwrap().is_err());
     }
     for id in [root, child] {
         let args = [Value::Int(root), Value::Int(id), Value::Int(1), Value::Int(a)];
-        let split = Call { service: "invbroker", method: "SplitStack", args: &args, kwargs: &empty, bound: true, bind_params: None };
+        let split = Call { request: None, service: "invbroker", method: "SplitStack", args: &args, kwargs: &empty, bound: true, bind_params: None };
         assert!(crate::services::inventory::dispatch(&mut ca, &split).await.unwrap().is_err());
         let args = [Value::list([Value::tuple([Value::Int(id), Value::Int(stack), Value::Int(1)])])];
-        let merge = Call { service: "invInventory", method: "MultiMerge", args: &args, kwargs: &empty, bound: true, bind_params: Some(&bind) };
+        let merge = Call { request: None, service: "invInventory", method: "MultiMerge", args: &args, kwargs: &empty, bound: true, bind_params: Some(&bind) };
         assert!(crate::services::inventory::dispatch(&mut ca, &merge).await.expect("inventory route").is_err());
         let item_bind = Value::tuple([Value::Int(id)]);
-        let stack_all = Call { service: "invInventory", method: "StackAll", args: &[], kwargs: &empty, bound: true, bind_params: Some(&item_bind) };
+        let stack_all = Call { request: None, service: "invInventory", method: "StackAll", args: &[], kwargs: &empty, bound: true, bind_params: Some(&item_bind) };
         assert!(crate::services::inventory::dispatch(&mut ca, &stack_all).await.expect("inventory route").is_err());
     }
     assert!(call(&mut ca, "OfferMoney", &[Value::Float(10.0)], Some(trade.id), &empty).await.is_ok());
+    assert!(call(&mut cb, "OfferMoney", &[Value::Float(2.25)], Some(trade.id), &empty).await.is_ok());
     assert_timeout(&db, trade.id).await;
     let bad = infinity_service::values::keyval([("tradeContainerID", Value::Int(trade.id)), ("money", Value::list([Value::Float(0.0), Value::Float(0.0)])), ("tradeItems", Value::list([]))]);
     assert!(matches!(call(&mut ca, "MakeOffer", &[bad], Some(trade.id), &empty).await, Ok(Value::Bool(false))));
     assert_timeout(&db, trade.id).await;
     let rows = infinity_service::items::load_items(&db, &sde, infinity_storage::dao::items::loading::ItemQuery::Location(trade.id)).await.unwrap();
-    let manifest = infinity_service::values::keyval([("tradeContainerID", Value::Int(trade.id)), ("money", Value::list([Value::Float(10.0), Value::Float(0.0)])), ("tradeItems", Value::list(rows.iter().map(|i| infinity_service::items::item_row(&i))))]);
+    let manifest = infinity_service::values::keyval([("tradeContainerID", Value::Int(trade.id)), ("money", Value::list([Value::Float(10.0), Value::Float(2.25)])), ("tradeItems", Value::list(rows.iter().map(|i| infinity_service::items::item_row(&i))))]);
     assert!(matches!(call(&mut ca, "MakeOffer", &[manifest.clone()], Some(trade.id), &empty).await, Ok(Value::Bool(true))));
     assert_timeout(&db, trade.id).await;
+    for owner in [a, b] {
+        assert!(infinity_storage::dao::wallets::journal::list(&db, owner, None, infinity_storage::dao::wallets::journal::Period::Since(0)).await.unwrap().is_empty());
+    }
     assert!(matches!(call(&mut cb, "MakeOffer", &[manifest], Some(trade.id), &empty).await, Ok(Value::Bool(true))));
     assert_no_timeout(&db, trade.id).await;
     assert!(call(&mut ca, "Abort", &[], Some(trade.id), &empty).await.is_ok());
     assert_eq!(trades::get(&db, trade.id).await.unwrap().unwrap().state, "done");
     assert_eq!(db.query_one("SELECT owner_id FROM game.items WHERE item_id = $1", &[&child]).await.unwrap().get::<_, i64>("owner_id"), b);
-    assert_eq!(infinity_storage::dao::wallets::characters::balance(&db, a).await.unwrap(), infinity_core::isk::IskAmount::from_cents(9_000).unwrap());
-    assert_eq!(infinity_storage::dao::wallets::characters::balance(&db, b).await.unwrap(), infinity_core::isk::IskAmount::from_cents(11_000).unwrap());
+    assert_eq!(infinity_storage::dao::wallets::characters::balance(&db, a).await.unwrap(), infinity_core::isk::IskAmount::from_cents(9_225).unwrap());
+    assert_eq!(infinity_storage::dao::wallets::characters::balance(&db, b).await.unwrap(), infinity_core::isk::IskAmount::from_cents(10_775).unwrap());
+    for (owner, expected) in [(a, [(-1_000, "90.00"), (225, "92.25")]), (b, [(1_000, "110.00"), (-225, "107.75")])] {
+        let mut journal = infinity_storage::dao::wallets::journal::list(&db, owner, Some(infinity_core::consts::ACCOUNT_CASH), infinity_storage::dao::wallets::journal::Period::Since(0)).await.unwrap();
+        journal.sort_by_key(|row| row.transaction_id);
+        assert_eq!(journal.len(), 2);
+        for (index, (row, (cents, balance))) in journal.iter().zip(expected).enumerate() {
+            assert_eq!(row.entry_type_id, 1); // appConst.refPlayerTrading
+            assert_eq!((row.owner1, row.owner2), if index == 0 { (a, b) } else { (b, a) });
+            assert_eq!(row.reference_id, trade.id);
+            assert_eq!(row.amount, infinity_core::isk::IskAmount::from_cents(cents).unwrap());
+            assert_eq!(row.balance, balance);
+        }
+    }
     for rx in [&mut ra, &mut rb] {
         let mut events = Vec::new(); while let Ok(event) = rx.try_recv() { events.push(event); }
         assert_eq!(events.iter().filter(|(name, _)| name == "OnTradeComplete").count(), 1);
@@ -307,6 +323,8 @@ async fn two_clients_settle_through_service_routes() {
     assert!(std::iter::from_fn(|| rb.try_recv().ok()).any(|(name, _)| name == "OnTradeCancel"));
     db.execute("DELETE FROM game.items WHERE owner_id = ANY($1)", &[&vec![a, b]]).await.unwrap();
     db.execute("DELETE FROM game.trades WHERE trade_id = ANY($1)", &[&vec![trade.id, disconnect_trade.id]]).await.unwrap();
+    db.execute("DELETE FROM game.wallet_journal WHERE account_id IN (SELECT account_id FROM game.wallet_accounts WHERE owner_id = ANY($1))", &[&vec![a, b]]).await.unwrap();
+    db.execute("DELETE FROM game.wallet_accounts WHERE owner_id = ANY($1)", &[&vec![a, b]]).await.unwrap();
     db.execute("DELETE FROM game.characters WHERE character_id = ANY($1)", &[&vec![a, b, third]]).await.unwrap();
     db.execute("DELETE FROM game.accounts WHERE user_id = $1", &[&account]).await.unwrap();
 }

@@ -184,19 +184,35 @@ fn validate_hull(sde: &Sde, hull: &GameItem, owner: i64) -> Result<(), CallError
     Ok(())
 }
 
-/// The current room of a ship hold bound by an earlier snapshot. The hull lock
-/// must be acquired by this function; the snapshot's ship, flag, attribute and
-/// observed override state are re-verified against the joined witness row
-/// before the captured limit is trusted.
-pub(crate) async fn room(ex: &(impl Executor + ?Sized), sde: &Sde, owner: i64, snapshot: &HoldCapacity) -> Result<Room, CallError> {
-    let refuse = || infinity_service::call::notify_error(infinity_core::messages::ITEM_NOT_AT_ORIGINAL_LOCATION);
-    if !ship::lock_reload_ship(ex, snapshot.ship).await.map_err(db_err)? { return Err(refuse()); }
-    let bound = infinity_storage::dao::items::dogma::hull_override(ex, snapshot.ship, snapshot.attribute).await.map_err(db_err)?.ok_or_else(refuse)?;
-    if !snapshot.matches(&bound.item, bound.state) { return Err(refuse()); }
-    validate_hull(sde, &bound.item, owner)?;
+/// Lock and validate the snapshot's real hull once. Callers may use the joined
+/// witness for their source-location checks before reading hold occupancy.
+pub(crate) async fn bind_hull(ex: &(impl Executor + ?Sized), sde: &Sde, owner: i64, snapshot: &HoldCapacity) -> Result<Option<infinity_storage::dao::items::dogma::HullOverride>, CallError> {
+    if !ship::lock_reload_ship(ex, snapshot.ship).await.map_err(db_err)? { return Ok(None); }
+    let Some(bound) = infinity_storage::dao::items::dogma::hull_override(ex, snapshot.ship, snapshot.attribute).await.map_err(db_err)? else { return Ok(None); };
+    if !ship_category(sde, &bound.item)? || bound.item.owner_id != owner || !bound.item.singleton || bound.item.quantity != 1 {
+        return Ok(None);
+    }
+    if !snapshot.matches(&bound.item, bound.state) {
+        return Err(infinity_service::call::notify_error(infinity_core::messages::ITEM_NOT_AT_ORIGINAL_LOCATION));
+    }
+    Ok(Some(bound))
+}
+
+/// Occupancy under the same transaction's hull lock and joined override witness.
+pub(crate) async fn bound_room(ex: &(impl Executor + ?Sized), sde: &Sde, snapshot: &HoldCapacity, bound: &infinity_storage::dao::items::dogma::HullOverride) -> Result<Room, CallError> {
+    if !snapshot.matches(&bound.item, bound.state) {
+        return Err(infinity_service::call::notify_error(infinity_core::messages::ITEM_NOT_AT_ORIGINAL_LOCATION));
+    }
     let items = loading::load_items(ex, ItemQuery::LocationFlags(snapshot.ship, &[snapshot.flag])).await.map_err(db_err)?;
     let used = used(ex, sde, snapshot.ship, snapshot.flag, &items).await?;
     Ok(Room { capacity: snapshot.limit, used })
+}
+
+/// Current room bound to an earlier fit snapshot, revalidated under the hull lock.
+pub(crate) async fn room(ex: &(impl Executor + ?Sized), sde: &Sde, owner: i64, snapshot: &HoldCapacity) -> Result<Room, CallError> {
+    let bound = bind_hull(ex, sde, owner, snapshot).await?
+        .ok_or_else(|| infinity_service::call::notify_error(infinity_core::messages::ITEM_NOT_AT_ORIGINAL_LOCATION))?;
+    bound_room(ex, sde, snapshot, &bound).await
 }
 
 

@@ -259,6 +259,7 @@ async fn run_cold(db: &Db, world: &World, scope: &crate::services::inventory::re
                 super::KIND_DISRUPTOR => state.field_radius_m.is_finite() && state.field_radius_m > 0.0,
                 super::KIND_DEPOT | super::KIND_TRACTOR => state.field_radius_m == 0.0,
                 super::KIND_CYNO => state.field_radius_m == 0.0 && fact.terminal_kind != "Scoop",
+                kind if super::remaining_kind(kind) => state.field_radius_m == 0.0 && fact.terminal_kind != "Scoop",
                 kind if crate::services::ship::space_items::container_kind(kind) => state.field_radius_m == 0.0,
                 _ => false,
             };
@@ -338,7 +339,7 @@ async fn run_cold(db: &Db, world: &World, scope: &crate::services::inventory::re
             db.transaction(|tx, outbox: &mut Outbox| {
                 let (capture, sde, attempt) = (capture.clone(), sde.clone(), attempt.clone());
                 Box::pin(async move { terminal::execute_in(tx, &sde, outbox, &attempt, terminal::ExecutionInput::Cold { capture: &capture }).await })
-            }, |value, outbox| async move { crate::db::outbox::dispatch_world(value, outbox, world) }).await
+            }, |value, outbox| async move { crate::services::inventory::notifications::dispatch_pilot(value, outbox, world, character) }).await
         }
     };
     let first_error = match execute(attempt.clone()).await {
@@ -395,7 +396,7 @@ async fn expire_cold(db: &Db, world: &World, data: &LifecycleJob) -> Result<(), 
             let now = infinity_core::time::filetime_now();
             if state.deployment_id != data.deployment_id || state.terminal_epoch < data.epoch
                 || state.expires_at <= 0 || state.expires_at > now || state.pending_terminal.is_some()
-                || !(state.kind == super::KIND_DISRUPTOR || state.kind == super::KIND_DEPOT || state.kind == super::KIND_TRACTOR || state.kind == super::KIND_CYNO || crate::services::ship::space_items::container_kind(&state.kind))
+                || !(state.kind == super::KIND_DISRUPTOR || state.kind == super::KIND_DEPOT || state.kind == super::KIND_TRACTOR || state.kind == super::KIND_CYNO || super::remaining_kind(&state.kind) || crate::services::ship::space_items::container_kind(&state.kind))
                 || !matches!(state.phase.as_str(), "unanchored" | "anchoring" | "anchored" | "unanchoring" | super::PHASE_DEPLOYING | super::PHASE_ACTIVE | super::PHASE_REINFORCED) {
                 return Err(unknown());
             }

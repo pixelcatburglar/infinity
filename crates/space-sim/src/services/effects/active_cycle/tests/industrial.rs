@@ -130,7 +130,7 @@ async fn a_launched_drone_and_one_real_compressor_follow_the_core() {
         let cold = Fit::load_in_space(db, &space.client.world, system, character, ship).await.unwrap();
         assert!(compression::validate(&cx, &cold.dogma, &Module { id: compressor_id, type_id: compressor.type_id, flag: compressor.flag_id }, &effect, None).await.is_err(), "no live core refuses the compressor");
         let kwargs = Value::Dict(vec![]);
-        let launched = crate::services::drones::inventory::launch::launch(&mut space.client, &infinity_service::call::Call { service: "ship", method: "LaunchDrones",
+        let launched = crate::services::drones::inventory::launch::launch(&mut space.client, &infinity_service::call::Call { request: None, service: "ship", method: "LaunchDrones",
             args: &[Value::list([Value::tuple([Value::Int(drone_id), Value::Int(1)])]), Value::None, Value::Bool(false)], kwargs: &kwargs, bound: true,
             bind_params: Some(&Value::list([Value::Int(system), Value::Int(GROUP_SOLAR_SYSTEM)])) }).await.expect("launch");
         assert_eq!(launched, Value::Dict(vec![(Value::Int(drone_id), Value::list([Value::Int(drone_id)]))]), "the skill-matched drone launches before the core");

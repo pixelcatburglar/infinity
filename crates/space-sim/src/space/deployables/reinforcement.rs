@@ -54,6 +54,13 @@ impl System {
         self.deployables.by_item.get(&target).is_some_and(|row| row.current.phase == PHASE_REINFORCED)
     }
 
+    pub(crate) fn depot_reinforcement_armed(&self, target: i64) -> bool {
+        self.deployables.by_item.get(&target).is_some_and(|row| {
+            row.depot.is_some() && row.current.phase == PHASE_ACTIVE
+                && row.claim.is_none() && row.terminal.is_none()
+        })
+    }
+
     /// The shield clamp one absorbed hit triggers, when it arms reinforcement.
     /// `pre_shield` is the naturally recharged shield at the hit instant and
     /// `post_shield` the value after the whole absorbed hit; the hit clamps

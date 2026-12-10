@@ -7,7 +7,7 @@ use {infinity_storage::dao::items::{creation, inventory, loading, space_ships::F
 async fn rpc(c: &mut crate::client::Client, system: i64, root: i64, method: &str) -> Result<(), CallError> {
     let bind = Value::tuple([Value::Int(system), Value::Int(i64::from(GROUP_SOLAR_SYSTEM))]);
     let args = [Value::Int(root)];
-    super::super::dispatch(c, &infinity_service::call::Call { service: "ship", method, args: &args,
+    super::super::dispatch(c, &infinity_service::call::Call { request: None, service: "ship", method, args: &args,
         kwargs: &Value::None, bound: true, bind_params: Some(&bind) }).await.unwrap().map(|_| ())
 }
 
@@ -94,11 +94,24 @@ async fn public_corpse_rpc_cold_capacity_race_and_expiry() {
         cold.remove_ball(system, root).await;
         assert!(rpc(&mut first, system, root, "Scoop").await.is_err(), "absent actor source cannot scoop");
         cold.publish_persistent_debris(root).await.unwrap();
+        let (first_tx, mut first_notices) = tokio::sync::mpsc::unbounded_channel();
+        let (second_tx, mut second_notices) = tokio::sync::mpsc::unbounded_channel();
+        cold.register_pilot(collectors[0].character, first_tx);
+        cold.register_pilot(collectors[1].character, second_tx);
         let (a, b) = tokio::join!(rpc(&mut first, system, root, "Scoop"), rpc(&mut second, system, root, "Scoop"));
         assert_ne!(a.is_ok(), b.is_ok(), "exactly one collector takes the same item: a={a:?}, b={b:?}");
         let winner = usize::from(b.is_ok());
         let item = loading::load_items(&db, ItemQuery::Id(root)).await.unwrap().pop().unwrap();
         assert_eq!((item.owner_id, item.location_id, item.flag_id, item.type_id), (collectors[winner].character, ships[winner], FLAG_CARGO, TYPE_CORPSE));
+        let visible = infinity_service::items::enrich_item(&sde, item).unwrap();
+        let expected = vec![infinity_service::items::item_row(&visible),
+            infinity_service::items::item_change_dict([(infinity_core::consts::IX_LOCATION_ID, Value::Int(system)),
+                (infinity_core::consts::IX_FLAG, Value::Int(0)),
+                (infinity_core::consts::IX_OWNER_ID, Value::Int(victim.character))]), Value::None];
+        let (delivered, other) = if winner == 0 { (&mut first_notices, &mut second_notices) } else { (&mut second_notices, &mut first_notices) };
+        assert!(std::iter::from_fn(|| delivered.try_recv().ok()).any(|(event, args)| event == "OnItemChange" && args == expected),
+            "the collector must receive the original corpse movement and ownership payload");
+        assert!(!std::iter::from_fn(|| other.try_recv().ok()).any(|(event, args)| event == "OnItemChange" && args == expected));
         assert_eq!(infinity_storage::dao::characters::social::locations(&db, &[root]).await.unwrap().pop().unwrap().name.as_deref(), Some(name));
         assert!(persistent_debris::get(&db, root).await.unwrap().is_none());
         assert!(db.query_opt("SELECT job_id FROM game.jobs WHERE job_id=$1", &[&expiry.id]).await.unwrap().is_none());

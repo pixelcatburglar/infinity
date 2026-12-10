@@ -142,7 +142,7 @@ fn dogma_runtime_and_character_attributes_are_denied_for_all_actions() {
 async fn isk_command(client: &mut Client, command: &str, amount: &str) -> CallResult {
     let args = [Value::unicode(format!("/{command} {amount}"))];
     let kwargs = Value::Dict(vec![]);
-    let call = Call { service: "slash", method: "SlashCmd", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+    let call = Call { request: None, service: "slash", method: "SlashCmd", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
     execute(client, &call).await.unwrap()
 }
 

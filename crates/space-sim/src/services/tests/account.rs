@@ -29,7 +29,7 @@ async fn account_boundaries_dispatch_preserves_fixture_state() {
             ("userSvc", "InvalidateMultiCharacterTrainingCache", vec![Value::Int(owner.account)], Value::None),
             ("userSvc", "GetUpdatedMultiCharacterTraining", vec![Value::Bool(true)], Value::list([])),
         ] {
-            let call = Call { service, method, args: &args, kwargs: &empty, bound: false, bind_params: None };
+            let call = Call { request: None, service, method, args: &args, kwargs: &empty, bound: false, bind_params: None };
             assert!(fixed::root(&call).is_some());
             let value = dispatch(&mut client, &call).await.unwrap();
             assert_eq!(value, expected);
@@ -67,7 +67,7 @@ async fn account_boundaries_dispatch_preserves_fixture_state() {
             ("userSvc", "ActivateSoulboundMultiTraining", vec![Value::Int(owner.character), Value::list([Value::tuple([Value::Int(1), Value::Int(1)])])], &soulbound_kwargs, infinity_core::messages::skills::MULTI_CHARACTER_TRAINING_UNSUPPORTED),
             ("userSvc", "ActivateSoulboundMultiTraining", vec![other.clone(), Value::list([Value::tuple([Value::Int(1), Value::Int(1)])])], &soulbound_kwargs, infinity_core::messages::skills::MULTI_CHARACTER_TRAINING_UNSUPPORTED),
         ] {
-            let call = Call { service, method, args: &args, kwargs, bound: false, bind_params: None };
+            let call = Call { request: None, service, method, args: &args, kwargs, bound: false, bind_params: None };
             assert!(fixed::root(&call).is_some());
             let Err(CallError::User { msg, dict }) = dispatch(&mut client, &call).await else { panic!("expected refusal for {service}.{method}") };
             assert_eq!(msg, infinity_core::messages::MSG_CUSTOM_NOTIFY);
@@ -87,7 +87,7 @@ async fn account_boundaries_dispatch_preserves_fixture_state() {
             ("other", "ActivateRenameCard", vec![id.clone(), text.clone()]),
             ("userSvc", "Unknown", vec![]),
         ] {
-            let call = Call { service, method, args: &args, kwargs: &empty, bound: false, bind_params: None };
+            let call = Call { request: None, service, method, args: &args, kwargs: &empty, bound: false, bind_params: None };
             assert!(fixed::root(&call).is_none());
             assert_eq!(dispatch(&mut client, &call).await.unwrap(), Value::None);
         }

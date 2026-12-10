@@ -11,9 +11,13 @@
 //! Repackaging follows invItemFunctions.py:544-580 and itemCheckers.py:688-705,953-957:
 //! direct personal hangars at named SDE stations, including remote stations.
 //! Corporation, array and player-structure access is not modeled.
+//! `ship.FitShips` assembles and fits consecutive hulls in an NPC station,
+//! with authorized equipment acquisition and one atomic commit per hull.
 
 
 pub(super) mod ship;
+pub(in crate::services) mod multi_fit;
+pub(in crate::services) mod subsystems;
 pub(in crate::services) mod newbie;
 mod repackaging_svc;
 mod char_fitting_mgr;

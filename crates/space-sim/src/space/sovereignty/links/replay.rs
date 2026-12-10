@@ -3,17 +3,24 @@
 //! comes from actor-owned paid cycles. A completed cycle includes its endpoint, but
 //! a source change at that endpoint supersedes it before claimant selection.
 //! Offline progression is not supported.
-use super::{score, Segment, State};
+use super::{score, Segment, TargetState as State};
 use {infinity_storage::dao::sovereignty::{capture::CaptureRow, sources::SourceChange}, crate::{services::sovereignty::{CaptureContribution, CaptureContributor, CaptureObservation}, space::System}};
 
-fn teams(segments: &[Segment], at: i64) -> (Option<i64>, bool) {
+use infinity_core::consts::sovereignty::ATTACKING_TEAM;
+
+fn teams(segments: &[Segment], at: i64, defender: i64) -> (Option<i64>, bool) {
     let mut team = None;
     for segment in segments.iter().filter(|s| s.start <= at && at < s.end) {
-        let candidate = segment.contributor.alliance_id;
+        let candidate = side(segment.contributor.alliance_id, defender);
         if team.is_some_and(|t| t != candidate) { return (None, true); }
         team = Some(candidate);
     }
     (team, false)
+}
+
+fn side(alliance: i64, defender: i64) -> i64 {
+    if defender != infinity_core::consts::OWNER_UNOWNED && alliance != defender { ATTACKING_TEAM }
+    else { alliance }
 }
 
 fn eligible(state: &State, segment: &Segment) -> bool {
@@ -27,16 +34,19 @@ fn replay(state: &State, anchor: &CaptureRow, until: i64) -> (CaptureRow, Option
     let until = until.max(row.score_sim_time);
     let mut at = row.score_sim_time;
     loop {
-        let (team, blocked) = teams(segments, at);
+        let (team, blocked) = teams(segments, at, row.defender_team);
         score::select(&mut row, team, blocked);
+        if let Some(adm) = state.adm { row.rate /= adm; }
         let next = segments.iter().flat_map(|s| [s.start, s.end]).filter(|&t| t > at && t < until).min().unwrap_or(until);
         if row.score >= 1.0 && row.rate > 0.0 {
-            if let Some(segment) = segments.iter().find(|s| s.start <= at && at < s.end && Some(s.contributor.alliance_id) == team && eligible(state, s)) {
+            if state.adm.is_some() && team.is_none() && !blocked && row.controlling_team == Some(row.defender_team) { return (row, None); }
+            if let Some(segment) = segments.iter().find(|s| s.start <= at && at < s.end && Some(side(s.contributor.alliance_id, row.defender_team)) == team && eligible(state, s)) {
                 return (row, Some(segment.contributor.clone()));
             }
             row.score_sim_time = next;
         } else if let Some(endpoint) = score::advance(&mut row, next) {
-            if let Some(segment) = segments.iter().find(|s| s.start < endpoint && s.end >= endpoint && Some(s.contributor.alliance_id) == row.scoring_team && eligible(state, s)) {
+            if state.adm.is_some() && team.is_none() && !blocked && row.controlling_team == Some(row.defender_team) { return (row, None); }
+            if let Some(segment) = segments.iter().find(|s| s.start < endpoint && s.end >= endpoint && Some(side(s.contributor.alliance_id, row.defender_team)) == row.scoring_team && eligible(state, s)) {
                 return (row, Some(segment.contributor.clone()));
             }
             at = endpoint;
@@ -45,8 +55,9 @@ fn replay(state: &State, anchor: &CaptureRow, until: i64) -> (CaptureRow, Option
         if next == until && at == until { break; }
         at = next;
     }
-    let (team, blocked) = teams(segments, until);
+    let (team, blocked) = teams(segments, until, row.defender_team);
     score::select(&mut row, team, blocked);
+    if let Some(adm) = state.adm { row.rate /= adm; }
     (row, None)
 }
 
@@ -74,38 +85,47 @@ pub(super) fn publish(system: &mut System, row: &CaptureRow) {
     });
 }
 
-pub(super) fn boundary(system: &mut System, until: i64) {
-    let state = &mut system.sovereignty.links;
+pub(super) fn boundary(system: &mut System, target: i64, until: i64) {
+    if system.sovereignty.campaigns.iter().any(|campaign| campaign.source_item_id == target && matches!(campaign.state, 0 | 1)) { return; }
+    let Some(state) = system.sovereignty.links.targets.get_mut(&target) else { return };
     if state.frozen.is_some() { return; }
     let Some(anchor) = state.anchor.as_ref() else { return };
     let (row, claimant) = replay(state, anchor, until);
     let changed = state.current.as_ref().is_none_or(|old| old.controlling_team != row.controlling_team || old.scoring_team != row.scoring_team || old.rate != row.rate || old.blocked != row.blocked || row.score_sim_time < old.score_sim_time || (old.score - row.score).abs() > 1e-12 && until == old.score_sim_time);
-    let endpoint = claimant.is_some();
+    let defender_endpoint = state.adm.is_some_and(|adm| row.rate > 0.0 && row.rate == row.defensive_regen_rate / adm)
+        && row.controlling_team == Some(row.defender_team) && row.score >= 1.0;
+    let endpoint = !state.endpoint_refused && (defender_endpoint || claimant.is_some()
+        && (state.adm.is_some() || row.defender_team == infinity_core::consts::OWNER_UNOWNED || row.controlling_team != Some(row.defender_team)));
     if endpoint && state.frozen.is_none() {
-        if let Some((_, revision)) = system.sovereignty.version { state.frozen = Some(observation(state, row.clone(), revision, claimant)); }
+        state.frozen = Some(observation(state, row.clone(), state.source_revision, claimant));
     }
     state.dirty |= changed || endpoint || row.score_sim_time > anchor.score_sim_time && !state.segments.is_empty();
     state.current = Some(row.clone());
+    super::refresh_windows(system);
     if changed || endpoint { publish(system, &row); }
 }
 
 pub(super) fn invalidate(system: &mut System, changes: &[SourceChange]) {
-    let mut changed = system.sovereignty.links.frozen.as_ref().and_then(|observation| observation.claimant.as_ref())
-        .is_some_and(|claimant| changes.iter().any(|change| change.character_id == claimant.character_id && change.revision > claimant.source_revision));
-    for segment in &mut system.sovereignty.links.segments {
-        for change in changes {
-            if segment.contributor.character_id == change.character_id && segment.contributor.source_revision < change.revision && segment.end > change.effective_at {
-                segment.end = change.effective_at.max(segment.start);
-                changed = true;
+    let mut targets = Vec::new();
+    for (&target, state) in &mut system.sovereignty.links.targets {
+        let mut changed = state.frozen.as_ref().and_then(|observation| observation.claimant.as_ref())
+            .is_some_and(|claimant| changes.iter().any(|change| change.character_id == claimant.character_id && change.revision > claimant.source_revision));
+        for segment in &mut state.segments {
+            for change in changes {
+                if segment.contributor.character_id == change.character_id && segment.contributor.source_revision < change.revision && segment.end > change.effective_at {
+                    segment.end = change.effective_at.max(segment.start);
+                    changed = true;
+                }
             }
         }
+        if changed {
+            state.frozen = None;
+            state.dirty = true;
+            targets.push(target);
+        }
     }
-    if changed {
-        system.sovereignty.links.frozen = None;
-        let now = infinity_core::time::filetime_from_unix_ms(system.now_ms());
-        boundary(system, now);
-        system.sovereignty.links.dirty = true;
-    }
+    let now = infinity_core::time::filetime_from_unix_ms(system.now_ms());
+    for target in targets { boundary(system, target, now); }
 }
 
 #[cfg(all(test, feature = "tests-space"))] mod tests;

@@ -1,10 +1,13 @@
 //! Calendar event and response persistence for `eve/client/script/ui/services/eveCalendarsvc.py`.
-//! Uses `game.calendar_events` and `game.calendar_responses`; alliance events are not modelled.
+//! Uses `game.calendar_events` and `game.calendar_responses` with current organization membership.
 //! Client responses, policy, transactions and notifications remain with callers.
 
 use crate::Executor;
 use crate::Error;
 use tokio_postgres::Row;
+
+/// Client appConst.eventResponseDeleted.
+const RESPONSE_DELETED: i32 = 1;
 
 pub struct EventListRow {
     pub event_id: i64,
@@ -64,19 +67,51 @@ impl CharacterResponse {
     fn from_row(r: &Row) -> Self { Self { char_id: r.get("char_id"), status: r.get("status") } }
 }
 
+// Personal invitations grant access only to personal owners. Organization responses
+// record an answer, never a permanent membership grant.
+const VISIBLE: &str = "WITH visible AS (
+    SELECT e.*, ch.character_id AS viewer FROM game.calendar_events e
+    JOIN game.characters ch ON ($1::bigint IS NULL OR ch.character_id = $1) AND NOT ch.deleted
+    LEFT JOIN game.corporations c ON c.corporation_id = ch.corporation_id AND NOT c.deleted
+    LEFT JOIN game.alliances a ON a.alliance_id = c.alliance_id AND NOT a.deleted AND NOT a.closing
+    WHERE e.owner_id = ch.character_id OR e.owner_id = c.corporation_id OR e.owner_id = a.alliance_id
+       OR (e.owner_id = e.creator_id AND EXISTS (
+           SELECT 1 FROM game.calendar_responses r
+           WHERE r.event_id = e.event_id AND r.char_id = ch.character_id AND r.status <> $2))) ";
+
+pub async fn visible(ex: &impl Executor, event: i64, me: i64, deleted: i32) -> Result<bool, Error> {
+    static SQL: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| format!("{VISIBLE}SELECT event_id FROM visible WHERE event_id = $3"));
+    Ok(ex.query_opt(&SQL, &[&me, &deleted, &event]).await?.is_some())
+}
+
+pub async fn audience(ex: &impl Executor, event: i64, deleted: i32) -> Result<Vec<i64>, Error> {
+    static SQL: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| format!("{VISIBLE}SELECT viewer FROM visible WHERE event_id = $3 ORDER BY viewer"));
+    let rows = ex.query(&SQL, &[&Option::<i64>::None, &deleted, &event]).await?;
+    Ok(rows.iter().map(|r| r.get("viewer")).collect())
+}
+
+pub async fn lock_event(ex: &impl Executor, event: i64) -> Result<bool, Error> {
+    Ok(ex.query_opt("SELECT event_id FROM game.calendar_events WHERE event_id = $1 AND NOT deleted FOR UPDATE", &[&event]).await?.is_some())
+}
+
+pub async fn reset_responses(ex: &impl Executor, event: i64, undecided: i32, accepted: i32, maybe: i32) -> Result<(), Error> {
+    ex.execute("UPDATE game.calendar_responses r SET status = $2 FROM game.calendar_events e
+        WHERE r.event_id = $1 AND e.event_id = r.event_id AND r.char_id <> e.owner_id AND r.status IN ($3, $4)",
+        &[&event, &undecided, &accepted, &maybe]).await?;
+    Ok(())
+}
+
 pub async fn event_list(
     ex: &impl Executor, me: i64, corp: i64, month: i32, year: i32,
     deleted: i32, epoch: i64, second: i64,
 ) -> Result<Vec<EventListRow>, Error> {
-    let rows = ex.query(
-        "SELECT e.event_id, e.owner_id, e.event_date, e.modified, e.duration::bigint, e.importance::bigint, e.title, e.deleted
-             FROM game.calendar_events e
-             WHERE (e.owner_id IN ($1, $2) OR EXISTS (SELECT 1 FROM game.calendar_responses r WHERE r.event_id = e.event_id AND r.char_id = $1 AND r.status <> $5))
-               AND extract(month FROM to_timestamp((e.event_date - $6::bigint) / ($7::bigint)::numeric))::int = $3
-               AND extract(year FROM to_timestamp((e.event_date - $6::bigint) / ($7::bigint)::numeric))::int = $4
-             ORDER BY e.event_date",
-        &[&me, &corp, &month, &year, &deleted, &epoch, &second],
-    ).await?;
+    let _ = corp; // Current membership is authoritative, not the caller's session.
+    static SQL: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| format!("{VISIBLE}
+        SELECT event_id, owner_id, event_date, modified, duration::bigint, importance::bigint, title, deleted
+        FROM visible WHERE extract(month FROM to_timestamp((event_date - $5::bigint) / ($6::bigint)::numeric))::int = $3
+          AND extract(year FROM to_timestamp((event_date - $5::bigint) / ($6::bigint)::numeric))::int = $4
+        ORDER BY event_date, event_id"));
+    let rows = ex.query(&SQL, &[&me, &deleted, &month, &year, &epoch, &second]).await?;
     Ok(rows.iter().map(EventListRow::from_row).collect())
 }
 pub async fn invitees(ex: &impl Executor, event: i64, deleted: i32) -> Result<Vec<i64>, Error> {
@@ -145,12 +180,12 @@ pub struct EditEvent<'a> {
 }
 pub async fn edit(ex: &impl Executor, e: &EditEvent<'_>) -> Result<u64, Error> {
     ex.execute(
-        "UPDATE game.calendar_events SET event_date = $2, duration = $3, title = $4, description = $5, importance = $6, modified = $7 WHERE event_id = $1",
+        "UPDATE game.calendar_events SET event_date = $2, duration = $3, title = $4, description = $5, importance = $6, modified = $7 WHERE event_id = $1 AND NOT deleted",
         &[&e.event, &e.when, &e.duration, &e.title, &e.description, &e.importance, &e.modified],
     ).await
 }
 pub async fn delete_event(ex: &impl Executor, event: i64, modified: i64) -> Result<u64, Error> {
-    ex.execute("UPDATE game.calendar_events SET deleted = true, modified = $2 WHERE event_id = $1", &[&event, &modified]).await
+    ex.execute("UPDATE game.calendar_events SET deleted = true, modified = $2 WHERE event_id = $1 AND NOT deleted", &[&event, &modified]).await
 }
 pub async fn delete_response(ex: &impl Executor, event: i64, me: i64, status: i32) -> Result<u64, Error> {
     ex.execute("UPDATE game.calendar_responses SET status = $3 WHERE event_id = $1 AND char_id = $2", &[&event, &me, &status]).await
@@ -162,11 +197,13 @@ pub async fn set_response(ex: &impl Executor, event: i64, me: i64, status: i32) 
     ).await
 }
 pub async fn character_responses(ex: &impl Executor, me: i64) -> Result<Vec<EventResponse>, Error> {
-    let rows = ex.query("SELECT event_id, status::bigint FROM game.calendar_responses WHERE char_id = $1", &[&me]).await?;
+    static SQL: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| format!("{VISIBLE}SELECT r.event_id, r.status::bigint FROM game.calendar_responses r JOIN visible e ON e.event_id = r.event_id WHERE r.char_id = $1"));
+    let rows = ex.query(&SQL, &[&me, &RESPONSE_DELETED]).await?;
     Ok(rows.iter().map(EventResponse::from_row).collect())
 }
 pub async fn event_responses(ex: &impl Executor, event: i64) -> Result<Vec<CharacterResponse>, Error> {
-    let rows = ex.query("SELECT char_id, status::bigint FROM game.calendar_responses WHERE event_id = $1", &[&event]).await?;
+    static SQL: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| format!("{VISIBLE}SELECT r.char_id, r.status::bigint FROM game.calendar_responses r JOIN visible e ON e.event_id = r.event_id AND e.viewer = r.char_id WHERE r.event_id = $3 ORDER BY r.char_id"));
+    let rows = ex.query(&SQL, &[&Option::<i64>::None, &RESPONSE_DELETED, &event]).await?;
     Ok(rows.iter().map(CharacterResponse::from_row).collect())
 }
 pub async fn add_response(ex: &impl Executor, event: i64, char_id: i64, status: i32) -> Result<u64, Error> {

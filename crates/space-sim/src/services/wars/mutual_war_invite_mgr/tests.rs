@@ -6,7 +6,7 @@ use std::sync::Arc;
 async fn rpc(c: &mut Client, actor: i64, method: &str, args: &[Value]) -> CallResult {
     c.session.apply(vec![("charid", Value::Int(actor)), ("corpid", Value::Int(1))]);
     let kwargs = Value::Dict(vec![]);
-    dispatch(c, &Call { service: "mutualWarInviteMgr", method, args, kwargs: &kwargs, bound: false, bind_params: None }).await.unwrap()
+    dispatch(c, &Call { request: None, service: "mutualWarInviteMgr", method, args, kwargs: &kwargs, bound: false, bind_params: None }).await.unwrap()
 }
 
 fn drain(rx: &mut tokio::sync::mpsc::UnboundedReceiver<(String, Vec<Value>)>) -> Vec<(String, Vec<Value>)> {

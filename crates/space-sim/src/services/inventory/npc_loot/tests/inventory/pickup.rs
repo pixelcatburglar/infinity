@@ -40,7 +40,7 @@ async fn pickup_slices_loaded_settlement_and_notify_commit() {
         let module = infinity_storage::dao::items::transfers::insert(&f.db, module_type, owner, f.ship, infinity_core::consts::FLAG_FITTING_FIRST, 1).await.unwrap();
         f.db.execute("UPDATE game.items SET singleton=true WHERE item_id=$1", &[&module]).await.unwrap();
         infinity_storage::dao::items::dogma::set_override(&f.db, module, infinity_core::consts::dogma::ATTR_CAPACITY, f.sde.types.get(charge_type).unwrap().volume.unwrap() * 5.0).await.unwrap();
-        infinity_storage::dao::items::combat::apply_loads(&f.db, f.ship, &[(0, 27, charge_type, 5, 0)]).await.unwrap();
+        assert!(infinity_storage::dao::items::combat::apply_loads(&f.db, f.ship, &[(0, 27, charge_type, 5, 0, None)]).await.unwrap());
         crate::services::skills::gm::apply(&mut f.client, owner, infinity_social::skills::gm::Change::Set(required.into_iter().collect())).await.unwrap();
         for attr in rack_attr { infinity_storage::dao::items::dogma::set_override(&f.db, f.ship, attr, f64::from(crate::services::effects::fitting::RACK_WIDTH)).await.unwrap(); }
         infinity_storage::dao::items::dogma::set_override(&f.db, f.ship, infinity_core::consts::dogma::ATTR_CPU_OUTPUT, 1e9).await.unwrap();
@@ -52,7 +52,7 @@ async fn pickup_slices_loaded_settlement_and_notify_commit() {
         let membership = f.world.with(f.system, move |s| s.combat_membership_generation(ship)).await.unwrap().unwrap();
         f.world.with(f.system, move |s| {
             s.publish_loaded_absolute(ship, membership, vec![
-                crate::space::combat::loaded::LoadedSeed { module: module_id, flag: 27, type_id: Some(charge_type), quantity: 5, pending: false }]);
+                crate::space::combat::loaded::LoadedSeed { module: module_id, flag: 27, type_id: Some(charge_type), quantity: 5, pending: false, binding_owner: None }]);
             let permit = s.hold_loaded_use(ship, module_id).unwrap();
             assert_eq!(s.consume_loaded(permit), Some((charge_type, 4)));
         }).await.unwrap();

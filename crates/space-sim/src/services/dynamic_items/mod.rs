@@ -1,10 +1,15 @@
-//! Mutaplasmid RPC routing and atomic mutation mechanics for
-//! `eve/client/script/dogma/dynamicItemSvc.py`. Static ranges come from the SDE;
-//! provenance and absolute bases are persisted in game tables. Roguelike variants,
-//! renewal and erase are unsupported. Deployed sources require World removal and
-//! cannot be mutated by this inventory-only service.
+//! Dynamic-item RPC routing and shared atomic inventory mechanics for
+//! `eve/client/script/dogma/dynamicItemSvc.py`. Static rules come from startup SDE;
+//! provenance and raw factors are persisted with dynamic-owned bases. Fusion,
+//! disabled renewal and same-identity erasure share custody and notification policy.
+//! Fitted and deployed inputs requiring World removal are refused.
 mod dynamic_item_service;
 mod mutation;
+pub(super) mod effective;
+mod fusion;
+mod renewal;
+mod erasure;
+pub(in crate::services) mod shared;
 
 use crate::client::Client;
 use infinity_service::call::{Call, CallResult};

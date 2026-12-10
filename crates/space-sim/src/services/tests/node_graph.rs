@@ -36,7 +36,7 @@ async fn node_graph_boundary_dispatch_preserves_fixture_state() {
                 ("qa_stop_active_nodes", vec![Value::Int(instance)], None),
             ];
             for (method, args, expected) in cases {
-                let call = Call { service: "node_graph", method, args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+                let call = Call { request: None, service: "node_graph", method, args: &args, kwargs: &kwargs, bound: false, bind_params: None };
                 match (dispatch(&mut client, &call).await, expected) {
                     (Ok(value), Some(expected)) => {
                         assert_eq!(value, expected, "{method}");

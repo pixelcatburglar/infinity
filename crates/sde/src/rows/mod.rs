@@ -12,6 +12,7 @@ pub mod dynamic_items;
 pub mod expert_systems;
 pub mod graphic_locations;
 pub mod industry;
+pub mod legacy_achievements;
 pub mod lp_offers;
 pub mod map;
 pub mod repairable_ship;

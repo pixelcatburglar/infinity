@@ -147,11 +147,12 @@ pub(in crate::services) async fn set_stance(
                 let ready_at = deadline(now, ms)
                     .ok_or_else(|| CallError::Internal(anyhow!("stance switch time {ms} ms cannot become a deadline")))?;
                 let mut boundary = fitting::capture_from_fit(tx, &sde, &fences, char_id, ship, before).await?;
+                let binding_owner = infinity_service::soul_bound::inheritance(tx, &[hull.item_id, snapshot.item.item_id], char_id).await?;
                 if !destroy_upgrade(tx, &snapshot.item).await.map_err(db_err)? {
                     return Err(notify_error(messages::ship_stance::INVALID_REQUEST));
                 }
                 notify_owner_item_removed(outbox, snapshot.item, char_id);
-                let new_item = state::create_mode_item(tx, &sde, outbox, &hull, new_type).await?;
+                let new_item = state::create_mode_item(tx, &sde, outbox, &hull, new_type, binding_owner).await?;
                 let expected = Timing { previous_stance_id: snapshot.previous_stance_id, switched_at: snapshot.switched_at, ready_at: snapshot.ready_at };
                 let next = Timing { previous_stance_id: Some(snapshot.current), switched_at: now, ready_at };
                 if !replace_timing(tx, ship, &expected, &next).await.map_err(db_err)? {

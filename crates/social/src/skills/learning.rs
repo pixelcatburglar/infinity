@@ -15,10 +15,11 @@ pub async fn begin_tx(tx: &(impl SkillExecutor + ?Sized), outbox: &mut impl Skil
     Ok(progress)
 }
 
-pub async fn learn_tx(tx: &(impl Executor + ?Sized), char_id: i64, types: &BTreeSet<i32>, now: i64) -> Result<(), CallError> {
+pub async fn learn_tx(tx: &(impl Executor + ?Sized), outbox: &mut impl super::runtime::SkillEvents, char_id: i64, types: &BTreeSet<i32>, now: i64) -> Result<(), CallError> {
     for &type_id in types {
         if !trading::learn(tx, char_id, type_id).await.map_err(db_err)? { return Err(refusal()); }
-        history::append(tx, char_id, type_id, super::history::INJECTED, 0, now).await.map_err(db_err)?;
+        let history_id = history::append(tx, char_id, type_id, super::history::INJECTED, 0, now).await.map_err(db_err)?;
+        outbox.skill_injected(history_id, char_id, type_id, now);
     }
     Ok(())
 }

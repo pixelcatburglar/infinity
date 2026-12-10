@@ -1,5 +1,5 @@
-//! Actor-resident loaded charge state: exact i64 quantities with dirty/held/
-//! pending/unknown flags and finite-use permits. No await, SQL or World calls
+//! Actor-resident loaded charge state: exact i64 quantities and optional binding
+//! owners with dirty/held/pending/unknown flags and finite-use permits. No await, SQL or World calls
 //! run here; persistence rides the snapshot gate and business transactions
 //! through the shared adapters in `services::combat::loaded`.
 use super::ActorCombatRecord;
@@ -17,6 +17,7 @@ pub(crate) struct LoadedSeed {
     pub flag: i32,
     pub type_id: Option<i32>,
     pub quantity: i64,
+    pub binding_owner: Option<i64>,
     pub pending: bool,
 }
 /// One admitted finite use: at most one charge payment, returned by every
@@ -37,6 +38,7 @@ pub(crate) struct LoadedSlot {
     pub type_id: Option<i32>,
     pub incarnation: u64,
     pub quantity: i64,
+    pub binding_owner: Option<i64>,
     pub dirty: bool,
     pub held: bool,
     pub unknown: bool,
@@ -49,13 +51,13 @@ impl LoadedSlot {
     pub(super) fn write(&self, ship: i64) -> LoadedWrite {
         LoadedWrite { ship, module: self.module, flag: self.flag,
             type_id: self.type_id.unwrap_or(0),
-            incarnation: self.incarnation, quantity: self.quantity }
+            incarnation: self.incarnation, quantity: self.quantity, binding_owner: self.binding_owner }
     }
     /// Work that install, removal or retirement must not overwrite: an unsaved or held value, an unknown value, or admitted finite use.
     fn outstanding(&self) -> bool { self.dirty || self.held || self.unknown || self.finite > 0 }
     fn fresh(seed: LoadedSeed, finite: u32) -> Self {
         Self { flag: seed.flag, module: seed.module, type_id: seed.type_id,
-            incarnation: crate::space::targeting::next_generation(), quantity: seed.quantity,
+            incarnation: crate::space::targeting::next_generation(), quantity: seed.quantity, binding_owner: seed.binding_owner,
             dirty: false, held: false, unknown: false, pending: seed.pending, finite }
     }
 }
@@ -160,7 +162,7 @@ impl System {
         for write in saved {
             if let Some(slot) = self.actor_combat.get_mut(&write.ship).and_then(|r| r.loaded.get_mut(&write.module)) {
                 if slot.incarnation == write.incarnation && slot.type_id == Some(write.type_id)
-                    && slot.quantity == write.quantity { slot.dirty = false; }
+                    && slot.binding_owner == write.binding_owner && slot.quantity == write.quantity { slot.dirty = false; }
             }
         }
         self.refresh_loaded_counter();
@@ -220,7 +222,7 @@ impl System {
         Some(self.actor_combat.get(&ship)?.loaded.values()
             .filter(|slot| slot.type_id.is_some() && (slot.quantity > 0 || slot.unknown))
             .map(|slot| charges::Charge { flag_id: slot.flag, type_id: slot.type_id.unwrap_or(0),
-                quantity: if slot.unknown { 0 } else { slot.quantity } }).collect())
+                quantity: if slot.unknown { 0 } else { slot.quantity }, binding_owner: slot.binding_owner }).collect())
     }
 
     /// Refuse every new loaded use ahead of the shutdown drain.

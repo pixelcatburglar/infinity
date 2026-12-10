@@ -48,7 +48,7 @@ async fn broker_returns_catalogue_key_for_trash_business_refusal() {
         marshal::Value::List(vec![marshal::Value::Int(9_000_000_000)]),
         marshal::Value::Int(station_id),
     ];
-    let call = infinity_service::call::Call {
+    let call = infinity_service::call::Call { request: None,
         service: "invbroker",
         method: "TrashItems",
         args: &args,
@@ -164,7 +164,7 @@ fn committed_trash_queues_old_location_removal_notification() {
         singleton: true,
         group_id: 1,
         category_id: 6,
-        custom_info: None,
+        custom_info: None, binding_owner: None,
     };
     let mut outbox: Outbox<MoveEffect> = Outbox::default();
     notify_item_removed(&mut outbox, item);
@@ -193,7 +193,7 @@ fn session(c: &mut crate::client::Client, station: Option<i64>, system: i64) { c
 /// Real `invbroker` `TrashItems` dispatch: returns the wire result value.
 async fn broker_trash(c: &mut crate::client::Client, ids: &[i64], outer: i64) -> marshal::Value {
     let args = [marshal::Value::List(ids.iter().map(|id| marshal::Value::Int(*id)).collect()), marshal::Value::Int(outer)];
-    crate::services::inventory::inv_broker::broker(c, &infinity_service::call::Call { service: "invbroker", method: "TrashItems", args: &args, kwargs: &marshal::Value::None, bound: true, bind_params: None }).await.unwrap().unwrap()
+    crate::services::inventory::inv_broker::broker(c, &infinity_service::call::Call { request: None, service: "invbroker", method: "TrashItems", args: &args, kwargs: &marshal::Value::None, bound: true, bind_params: None }).await.unwrap().unwrap()
 }
 fn cannot_trash(value: &marshal::Value) -> bool { matches!(value, marshal::Value::List(v) if v.len() == 1 && v[0].as_text().is_some_and(|key| key == infinity_core::messages::MSG_CANNOT_TRASH_ITEM)) }
 /// Exact one-key refusal plus unchanged five-category state and silent channels.

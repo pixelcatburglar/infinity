@@ -6,7 +6,9 @@
 //! stored in the game database; site simulation is separate.
 //! Basic mission rewards and placement are operator policy, not a client-provided generator;
 //! complete live-server mission layouts and mechanics are not reproduced.
-//! Committed mission completions and reward wallet changes queue Lua events.
+//! Committed mission offers, completions and reward wallet changes queue authoritative events.
+//! Completion snapshots the issuing agent; only a final epic step emits an arc
+//! completion, retaining the arc's own optional faction from the startup projection.
 //! Every mission ending (completion, decline or quit) journals its standing
 //! change inside the same transaction as the mission row and arc state through the
 //! shared `crate::standings::mutation` writer, so standing value, history row,
@@ -20,6 +22,9 @@
 //! Social/booster standing-gain multiplier from one Fit before the market lock,
 //! then only scales the positive configured gain rates inside the settlement
 //! transaction.
+//! Authored ISK bonus quantities and minute windows are frozen on new offers;
+//! acceptance starts the clock. Completion posts primary and unexpired bonus
+//! rewards independently with corporation taxes in the same wallet-journal transaction.
 use infinity_core::time::{filetime_now};
 use super::*;
 use crate::standings;
@@ -29,13 +34,21 @@ use infinity_service::{identity::Identity, outbox::{Notifications, OperationSink
 use infinity_economy::{wallets::WalletEvents, bounty::reward_tax::LoyaltyRewards};
 use infinity_service::call::{db_err, CallError, CallResult};
 use infinity_service::values::keyval;
-use infinity_core::{consts::{FLAG_CARGO, FLAG_HANGAR}, messages};
+use infinity_core::{consts::{FLAG_CARGO, FLAG_HANGAR, TYPE_CREDITS}, messages};
 use infinity_sde::Sde;
 use marshal::Value;
 use std::{collections::HashSet, future::Future, sync::Arc};
+/// Client appConst.refAgentMissionReward and refCorporationTaxAgentRewards.
+const REF_MISSION_REWARD: i32 = 33;
+const REF_MISSION_TAX: i32 = 93;
+/// Client appConst.refAgentMissionTimeBonusReward and refCorporationTaxAgentBonusRewards.
+const REF_MISSION_BONUS: i32 = 34;
+const REF_MISSION_BONUS_TAX: i32 = 94;
 pub trait MissionEvents: Notifications {
+    fn mission_requested(&mut self, char_id: i64, agent_id: i64, mission_id: i64, occurred_at: i64);
     fn mission_accepted(&mut self, char_id: i64, agent_id: i64, mission_id: i32);
-    fn mission_completed(&mut self, char_id: i64, agent_id: i64, mission_id: i32);
+    fn mission_completed(&mut self, char_id: i64, agent_id: i64, mission_id: i32, details: infinity_service::facts::MissionCompletionDetails);
+    fn epic_arc_completed(&mut self, char_id: i64, arc_id: i64, faction_id: Option<i64>, occurred_at: i64);
 }
 
 /// Basic-agent admission uses the canonical skill-adjusted standing triple.
@@ -150,6 +163,8 @@ fn mission_from(r: infinity_storage::dao::missions::MissionRow, data: &infinity_
         pos: [r.x, r.y, r.z],
         reward_isk: r.reward_isk,
         reward_lp: r.reward_lp,
+        bonus_isk: r.bonus_isk,
+        bonus_minutes: r.bonus_minutes,
         accepted_at: r.accepted_at,
         kind: Kind::of_code(&r.kind),
         arc_id: r.arc_id,
@@ -183,7 +198,7 @@ fn eligible_kill(m: &infinity_sde::missions::Mission, dungeon: &infinity_sde::du
 /// Offer one of the build's kill missions at the agent's level, sited in the agent's system.
 /// The caller projects its already-loaded character fit; the quote is frozen
 /// on the row and never recomputed on view, acceptance or completion.
-pub async fn offer(db: &(impl Executor + ?Sized), sde: &Sde, me: i64, user: i64, agent: &Agent, quote: impl FnOnce() -> Result<(i64, i64), CallError> + Send, at: i64, position: impl FnOnce() -> infinity_core::vector::V3 + Send, roll: impl FnOnce() -> f64 + Send) -> Result<(), CallError> {
+pub async fn offer(db: &(impl Executor + ?Sized), outbox: &mut impl MissionEvents, sde: &Sde, me: i64, user: i64, agent: &Agent, quote: impl FnOnce() -> Result<(i64, i64), CallError> + Send, at: i64, position: impl FnOnce() -> infinity_core::vector::V3 + Send, roll: impl FnOnce() -> f64 + Send) -> Result<(), CallError> {
     let level = agent.level.clamp(1, 5) as i32;
     let candidates: Vec<_> = sde.missions.iter().filter_map(|m| {
         let dungeon = sde.dungeons.get(i64::from(m.dungeon_id?))?;
@@ -195,11 +210,15 @@ pub async fn offer(db: &(impl Executor + ?Sized), sde: &Sde, me: i64, user: i64,
     let faction_id = dungeon.faction_id.unwrap_or(0);
     let pos = position();
     let (isk, lp) = quote()?;
-    infinity_storage::dao::missions::offer(db, &infinity_storage::dao::missions::Offer {
+    let inserted = infinity_storage::dao::missions::offer(db, &infinity_storage::dao::missions::Offer {
         character_id: me, agent_id: agent.id, mission_id: pick.mission_id, dungeon_id,
         faction_id, state: STATE_OFFERED, system_id: agent.system_id, pos,
         reward_isk: isk, reward_lp: lp, offered_at: at,
     }).await.map_err(db_err)?;
+    if inserted > 0 {
+        infinity_storage::dao::missions::freeze_bonus(db, me, agent.id, pick.bonus_isk, pick.bonus_minutes).await.map_err(db_err)?;
+        outbox.mission_requested(me, agent.id, i64::from(pick.mission_id), at);
+    }
     tracing::info!(user, "agent {}: offered mission {} (dungeon {})", agent.id, pick.mission_id, dungeon_id);
     Ok(())
 }
@@ -221,16 +240,22 @@ pub async fn next_arc_step(db: &(impl Executor + ?Sized), sde: &Sde, me: i64, ag
 }
 
 
+/// Freeze the canonical arc reward quote before opening the offer transaction.
+pub fn arc_reward_quote(sde: &Sde, fit: &infinity_dogma::Evaluator, division_id: i64, mission_id: i32) -> Result<Option<(i64, i64)>, CallError> {
+    if sde.missions.step(mission_id).is_none() { return Ok(None); }
+    let mission = sde.missions.get(mission_id).ok_or_else(|| CallError::Internal(anyhow::anyhow!("missing mission {mission_id}")))?;
+    let base_isk = if mission.reward_type == Some(TYPE_CREDITS as i32) { mission.reward_quantity.expect("credit reward quantity is NULL") } else { 0 };
+    reward_quote(fit, division_id, (base_isk, mission.reward_lp.unwrap_or(0))).map(Some)
+}
+
 /// Offer an epic arc step: its content (kill site, courier cargo, trade goods...) and
 /// rewards come from the mission's own data, quoted and frozen like a basic offer.
-pub async fn offer_arc(db: &(impl Executor + ?Sized), sde: &Sde, me: i64, user: i64, agent: &Agent, mission_id: i32, fit: &infinity_dogma::Evaluator, at: i64, position: impl FnOnce() -> infinity_core::vector::V3 + Send) -> Result<(), CallError> {
+pub async fn offer_arc(db: &(impl Executor + ?Sized), outbox: &mut impl MissionEvents, sde: &Sde, me: i64, user: i64, agent: &Agent, mission_id: i32, quote: (i64, i64), at: i64, position: impl FnOnce() -> infinity_core::vector::V3 + Send) -> Result<(), CallError> {
     let Some(step) = sde.missions.step(mission_id) else { return Ok(()) };
     let r = sde.missions.get(mission_id).ok_or_else(|| CallError::Internal(anyhow::anyhow!("missing mission {mission_id}")))?;
     let dungeon_id = r.dungeon_id.unwrap_or(0);
     let faction_id = r.dungeon_id.and_then(|id| sde.dungeons.get(i64::from(id))).and_then(|d| d.faction_id).or(r.faction_id).unwrap_or(0);
-    let base_isk = if r.reward_type == Some(TYPE_CREDITS as i32) { r.reward_quantity.expect("credit reward quantity is NULL") } else { 0 };
-    let base_lp = r.reward_lp.unwrap_or(0);
-    let (reward_isk, reward_lp) = reward_quote(fit, agent.division_id, (base_isk, base_lp))?;
+    let (reward_isk, reward_lp) = quote;
     let kind = Kind::of_template(r.template.as_deref().unwrap_or_default());
     // Talk-to-agent and courier steps end at the agent of the step that follows.
     let dest = match kind {
@@ -240,7 +265,7 @@ pub async fn offer_arc(db: &(impl Executor + ?Sized), sde: &Sde, me: i64, user: 
     let cargo_type = r.cargo_type;
     let cargo_qty: Option<i32> = cargo_type.map(|_| r.cargo_qty.unwrap_or(1).max(1));
     let pos = position();
-    infinity_storage::dao::missions::offer_arc(db, &infinity_storage::dao::missions::ArcOffer {
+    let inserted = infinity_storage::dao::missions::offer_arc(db, &infinity_storage::dao::missions::ArcOffer {
         offer: infinity_storage::dao::missions::Offer {
             character_id: me, agent_id: agent.id, mission_id, dungeon_id,
             faction_id, state: STATE_OFFERED, system_id: agent.system_id, pos,
@@ -248,6 +273,10 @@ pub async fn offer_arc(db: &(impl Executor + ?Sized), sde: &Sde, me: i64, user: 
         },
         kind: kind.code(), arc_id: step.arc, dest_agent: dest, cargo_type, cargo_qty,
     }).await.map_err(db_err)?;
+    if inserted > 0 {
+        infinity_storage::dao::missions::freeze_bonus(db, me, agent.id, r.bonus_isk, r.bonus_minutes).await.map_err(db_err)?;
+        outbox.mission_requested(me, agent.id, i64::from(mission_id), at);
+    }
     tracing::info!(user, "agent {}: offered epic arc {} step {mission_id} ({kind:?})", agent.id, step.arc);
     Ok(())
 }
@@ -292,7 +321,7 @@ pub async fn has_goods(db: &(impl Executor + ?Sized), sde: &Sde, identity: Ident
 /// Close a mission: take delivered goods, pay its rewards (ISK, LP-less items into the
 /// hangar at `agent`'s station) and, for an arc step, unlock what follows (`choice`: the
 /// branch an agent interaction picked).
-pub async fn finish<O, G, GFut, D, DFut>(db: &impl TransactionContext<O>, sde: &Arc<Sde>, identity: Identity, m: &Mission, agent: &Agent, choice: Option<usize>, gain: G, dispatch: D) -> Result<(), CallError>
+pub async fn finish<O, G, GFut, D, DFut>(db: &impl TransactionContext<O>, sde: &Arc<Sde>, identity: Identity, m: &Mission, agent: &Agent, issuer: &Agent, choice: Option<usize>, gain: G, dispatch: D) -> Result<(), CallError>
 where O: Default + MissionEvents + MissionInventory + WalletEvents + LoyaltyRewards<Mutation = standings::LoyaltyMutation> + OperationSink<()>,
     G: FnOnce(i64) -> GFut + Send, GFut: Future<Output = Result<f64, CallError>> + Send,
     D: FnOnce((), O) -> DFut + Send, DFut: Future<Output = Result<(), CallError>> + Send {
@@ -319,12 +348,22 @@ where O: Default + MissionEvents + MissionInventory + WalletEvents + LoyaltyRewa
     let mission_id = m.mission_id;
     let mission_agent = m.agent_id;
     let arc = m.arc_id;
+    let completed_arc = sde.missions.step(m.mission_id)
+        .filter(|step| Some(step.arc) == arc && step.next.is_empty())
+        .map(|step| (step.arc, step.faction_id));
     let offered_interaction = m.state == STATE_OFFERED && m.kind == Kind::Interaction;
     let reward_isk = m.reward_isk;
     let reward_lp = m.reward_lp;
     let name_id = (m.name_id != 0).then_some(m.name_id);
     let (agent_id, corp, faction, level, station) = (agent.id, agent.corp_id, agent.faction_id, agent.level, agent.station_id);
     let stamp = filetime_now();
+    let (bonus_isk, bonus_accepted_at, bonus_minutes) = (m.bonus_isk, m.accepted_at, m.bonus_minutes);
+    let completion_details = infinity_service::facts::MissionCompletionDetails {
+        agent_division: issuer.division_id,
+        agent_level: i32::try_from(issuer.level).map_err(|error| CallError::Internal(error.into()))?,
+        agent_faction: issuer.faction_id,
+        occurred_at: stamp,
+    };
     // The positive standing gain is quoted once from the pilot's current skills and
     // boosters, before the market lock; only the scalar crosses into the transaction.
     let gain_multiplier = gain(stamp).await?;
@@ -392,7 +431,23 @@ where O: Default + MissionEvents + MissionInventory + WalletEvents + LoyaltyRewa
                         occurred_at: filetime_now(),
                         context: infinity_service::facts::FactContext { corporation_id: None, alliance_id: None, faction_id: None, ship_id: fact_ship, ship_type_id: None, system_id: fact_system, station_id: fact_station, origin: infinity_service::facts::FactOrigin::Natural },
                     },
-                })).await?;
+                }), &infinity_storage::dao::wallets::journal::Entry {
+                    actor_id: me, entry_type_id: REF_MISSION_REWARD,
+                    owner_id1: agent_id, owner_id2: me, reference_id: i64::from(mission_id),
+                    created_at: stamp, description: "Agent mission reward",
+                    market_transaction_id: None, order_id: None, side: 1,
+                }, REF_MISSION_TAX).await?;
+                // Admission is checked after the existing locks and primary settlement,
+                // not against the pre-lock standing-gain quote's timestamp.
+                if bonus_isk > 0 && super::bonus_remaining(bonus_accepted_at, bonus_minutes, filetime_now()) > 0 {
+                    let bonus = infinity_core::isk::IskAmount::from_whole_isk(i128::from(bonus_isk)).ok_or(infinity_core::isk::AmountError)?;
+                    infinity_economy::bounty::reward_tax::settle_reward(tx, outbox, me, bonus, None, &infinity_storage::dao::wallets::journal::Entry {
+                        actor_id: me, entry_type_id: REF_MISSION_BONUS,
+                        owner_id1: agent_id, owner_id2: me, reference_id: i64::from(mission_id),
+                        created_at: stamp, description: "Agent mission time bonus",
+                        market_transaction_id: None, order_id: None, side: 1,
+                    }, REF_MISSION_BONUS_TAX).await?;
+                }
                 if let Some(arc) = arc {
                     if let Some((preparation, qty)) = &mut reward_plan {
                         outbox.deposit_prepared(tx, &sde, preparation, *qty, locks.as_ref()).await?;
@@ -404,7 +459,10 @@ where O: Default + MissionEvents + MissionInventory + WalletEvents + LoyaltyRewa
                         infinity_storage::dao::missions::set_arc_state(tx, me, arc, id, state, state_stamp).await.map_err(db_err)?;
                     }
                 }
-                outbox.mission_completed(me, mission_agent, mission_id);
+                outbox.mission_completed(me, mission_agent, mission_id, completion_details);
+                if let Some((arc_id, faction_id)) = completed_arc {
+                    outbox.epic_arc_completed(me, arc_id, faction_id, stamp);
+                }
                 outbox.notify_client("OnAgentMissionChange", vec![Value::str("completed"), Value::Int(mission_agent)]);
                 Ok(())
             })

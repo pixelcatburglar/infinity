@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 async fn call(space: &mut InSpace, service: &str, method: &str, args: &[Value]) -> CallResult {
     let kwargs = Value::Dict(vec![]);
-    let call = Call { service, method, args, kwargs: &kwargs, bound: false, bind_params: None };
+    let call = Call { request: None, service, method, args, kwargs: &kwargs, bound: false, bind_params: None };
     match service {
         "superWeaponMgr" => crate::services::super_weapon::dispatch(&mut space.client, &call).await.unwrap(),
         "beyonce" => crate::services::ship::dispatch(&mut space.client, &call).await.unwrap(),

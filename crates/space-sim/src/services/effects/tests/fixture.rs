@@ -1,4 +1,7 @@
 //! Isolated database rows and actor balls for effect regressions.
+//! Refit scenarios start the real Lua host with required authored policies,
+//! rather than unrelated gameplay scripts from the deployment configuration.
+#[cfg(any(feature = "tests-effects", feature = "tests-combat", feature = "tests-content", feature = "tests-ships", feature = "tests-slash"))]
 use crate::{db::Db, space::{Ball, WarpState, MODE_STOP}};
 #[cfg(feature = "tests-effects")] use infinity_storage::Error;
 
@@ -35,7 +38,7 @@ pub(in crate::services) async fn publish_fit(db: &Db, world: &std::sync::Arc<cra
     assert!(crate::services::tests::fixture::publish_fitting(world, system, owner, ship, fit).await);
 }
 
-#[cfg(any(feature = "tests-effects", feature = "tests-combat"))]
+#[cfg(any(feature = "tests-effects", feature = "tests-combat", feature = "tests-social"))]
 pub(in crate::services::effects) async fn capture_cycle(
     mut cycle: crate::services::effects::lifecycle::Cycle,
 ) -> crate::services::effects::lifecycle::Cycle {
@@ -49,6 +52,35 @@ pub(in crate::services::effects) async fn capture_cycle(
             .expect("current resident cycle"));
         cycle
     }).await.expect("system actor stopped")
+}
+#[cfg(any(feature = "tests-effects", feature = "tests-social"))]
+pub(in crate::services::effects) fn cycle(
+    cx:&crate::services::combat::Ctx,module:i64,kind:i32,target:i64,
+    effect:crate::services::effects::registry::Effect,
+    generation:std::sync::Arc<std::sync::atomic::AtomicBool>,
+) -> crate::services::effects::lifecycle::Cycle {
+    use crate::services::effects::lifecycle::{ActivationOwner,Cycle,Module};
+    Cycle{cx:cx.clone(),modules:vec![Module{id:module,type_id:kind,flag:infinity_core::consts::FLAG_HI_SLOT_FIRST}],presented_effect:effect.id,effect,
+        target:Some(target),repeat:1,stop:generation.clone(),owner:ActivationOwner{master:module,generation,armed:true,combat_generations:Vec::new(),pending_combat:None,world:std::sync::Weak::new(),system:0},
+        started:0,charge_type:None,cycles:0,duration_ms:1000.0,nominal_start:0,other:None,repair_amount:0.0,illegal:false,
+        source_membership:None,target_type:None,inputs:Default::default()}
+}
+#[cfg(feature = "tests-social")]
+pub(in crate::services) struct SalvageCycle {
+    cycle:crate::services::effects::lifecycle::Cycle,
+}
+#[cfg(feature = "tests-social")]
+impl SalvageCycle {
+    pub(in crate::services) async fn capture(
+        cx:&crate::services::combat::Ctx,module:i64,kind:i32,target:i64,
+        effect:crate::services::effects::registry::Effect,
+        generation:std::sync::Arc<std::sync::atomic::AtomicBool>,
+    )->Self{
+        Self{cycle:capture_cycle(cycle(cx,module,kind,target,effect,generation)).await}
+    }
+    pub(in crate::services) async fn finish(&mut self,cx:&crate::services::combat::Ctx)->Result<(),infinity_service::call::CallError>{
+        super::super::salvage::end(cx,&mut self.cycle).await.map(|_|())
+    }
 }
 
 #[cfg(any(feature = "tests-effects", feature = "tests-combat"))]
@@ -124,7 +156,7 @@ pub(in crate::services) async fn gm_value(
     client.login.role = infinity_core::consts::GM_ROLES;
     let args = [marshal::Value::str(format!("/dogma {item} {attribute} {value}"))];
     let kwargs = marshal::Value::Dict(vec![]);
-    let call = infinity_service::call::Call { service: "slash", method: "SlashCmd",
+    let call = infinity_service::call::Call { request: None, service: "slash", method: "SlashCmd",
         args: &args, kwargs: &kwargs, bound: false, bind_params: None };
     crate::services::slash::dispatch(client, &call).await.expect("slash dispatch")
         .expect("committed dogma change");
@@ -217,7 +249,7 @@ pub(in crate::services) fn ball(id: i64, type_id: i32, owner: i64, pilot: Option
 /// One dogmaIM dispatch on the test client (Activate, Deactivate, ShipGetInfo).
 pub(in crate::services) async fn dogma_call(client: &mut crate::client::Client, method: &str, args: &[marshal::Value]) -> infinity_service::call::CallResult {
     let kwargs = marshal::Value::Dict(vec![]);
-    crate::services::dogma::dispatch(client, &infinity_service::call::Call { service: "dogmaIM", method, args, kwargs: &kwargs, bound: false, bind_params: None }).await
+    crate::services::dogma::dispatch(client, &infinity_service::call::Call { request: None, service: "dogmaIM", method, args, kwargs: &kwargs, bound: false, bind_params: None }).await
 }
 
 #[cfg(feature = "tests-effects")]
@@ -323,14 +355,26 @@ pub(in crate::services) async fn in_space(db: &crate::db::Db, sde: &std::sync::A
 }
 
 /// Establish a genuine owner-operated in-space refit facility through Drop
-/// and its native deployment timer, without altering its readiness deadline.
+/// and its native deployment timer. Required authored policies and configured
+/// exploration roots use the real host; unrelated optional dataset bundles
+/// are excluded while authenticated retained content remains configured.
 #[cfg(feature = "tests-effects")]
 pub(in crate::services::effects) async fn refit_depot(space: &mut InSpace, sde: &std::sync::Arc<infinity_sde::Sde>, db: &crate::db::Db) {
-    use crate::services::tests::fixture::{native_drop_item, park_clear_for_depot, start_content_host};
+    use crate::services::tests::fixture::{install_required_killmark_content, native_drop_item, park_clear_for_depot, start_content_host};
     static HOST: tokio::sync::OnceCell<()> = tokio::sync::OnceCell::const_new();
     HOST.get_or_init(|| async {
-        let config = infinity_config::Config::load(std::mem::size_of::<crate::dao::mining_ledger::progress::ProgressLog>()).expect("refit content configuration");
+        let root = std::env::temp_dir().join(format!("refit-content-{}", crate::handshake::random_u64()));
+        let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("lua");
+        install_required_killmark_content(&root);
+        std::fs::create_dir_all(root.join("content/fields_deployables/data")).expect("depot policy directory");
+        for path in ["fields_deployables.lua", "content/fields_deployables/policy.lua", "content/fields_deployables/data/policy.json"] {
+            std::fs::copy(source.join(path), root.join(path)).expect("authored depot content");
+        }
+        let mut config = infinity_config::Config::load(std::mem::size_of::<crate::dao::mining_ledger::progress::ProgressLog>()).expect("refit content configuration");
+        config.lua.scripts_dir = root.to_string_lossy().into_owned();
+        config.lua.content_data_dir = None;
         start_content_host(&config, db, sde, &space.client.world).await;
+        std::fs::remove_dir_all(root).expect("remove refit script root");
     }).await;
     let (system, ship, owner) = (space.system, space.fixture.ship, space.fixture.character);
     let type_id = sde.types.iter().find(|ty| sde.space_components.depot(ty.type_id).is_some()).expect("published depot").type_id;

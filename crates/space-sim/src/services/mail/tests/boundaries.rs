@@ -17,13 +17,13 @@ async fn create_and_welcome_boundaries_through_dispatch() {
         for name in [format!("{exact}x"), " \u{00a0}\u{001c}".to_string()] {
             assert!(list(&mut a, "Create", &args(&name, Value::Int(1), Value::Int(1), Value::Int(0))).await.is_err());
         }
-        for (access, role, cost) in [(Value::Bool(true), Value::Int(1), Value::Int(0)), (Value::Int(2), Value::Int(1), Value::Int(0)), (Value::Int(1), Value::Int(2), Value::Int(0)), (Value::Int(1), Value::Int(1), Value::Int(1))] {
+        for (access, role, cost) in [(Value::Bool(true), Value::Int(1), Value::Int(0)), (Value::Int(2), Value::Int(1), Value::Int(0)), (Value::Int(1), Value::Int(2), Value::Int(0)), (Value::Int(1), Value::Int(1), Value::Int(-1))] {
             assert!(list(&mut a, "Create", &args("invalid", access, role, cost)).await.is_err());
         }
         assert!(list(&mut a, "SaveWelcomeMail", &[Value::Int(id), Value::unicode(""), Value::unicode("body")]).await.is_err());
         assert!(list(&mut a, "SaveWelcomeMail", &[Value::Int(id), Value::unicode("title"), Value::unicode("")]).await.is_ok());
         assert!(list(&mut a, "SetMembersMuted", &[Value::Int(id), batch(&vec![owner.character; MAX_MEMBER_BATCH + 1])]).await.is_err());
-        assert!(list(&mut a, "SetDefaultAccess", &[Value::Int(id), Value::Int(1), Value::Int(1), Value::Int(1)]).await.is_err());
+        assert!(list(&mut a, "SetDefaultAccess", &[Value::Int(id), Value::Int(1), Value::Int(1), Value::Int(-1)]).await.is_err());
         for method in ["MarkAsReadByList", "MarkAsUnreadByList", "MoveToTrashByList"] {
             assert!(rpc(&mut a, "mailMgr", method, &[Value::Bool(true)]).await.is_err());
         }
@@ -55,11 +55,11 @@ async fn create_and_welcome_boundaries_through_dispatch() {
         let mut bad = send.clone(); bad[5] = Value::Bool(false);
         assert!(matches!(rpc(&mut a, "mailMgr", "SendMail", &bad).await, Err(CallError::User { .. })));
         let kwargs = Value::Dict(vec![(Value::str("unexpected"), Value::Int(1))]);
-        let call = Call { service: "mailMgr", method: "SendMail", args: &send, kwargs: &kwargs, bound: false, bind_params: None };
+        let call = Call { request: None, service: "mailMgr", method: "SendMail", args: &send, kwargs: &kwargs, bound: false, bind_params: None };
         assert!(matches!(crate::services::dispatch(&mut a, &call).await, Err(CallError::User { .. })));
         for method in ["MarkAsReadByList", "MarkAsUnreadByList", "MoveToTrashByList"] {
             let args = [Value::Int(id)];
-            let call = Call { service: "mailMgr", method, args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+            let call = Call { request: None, service: "mailMgr", method, args: &args, kwargs: &kwargs, bound: false, bind_params: None };
             assert!(matches!(crate::services::dispatch(&mut a, &call).await, Err(CallError::User { .. })));
             assert!(matches!(rpc(&mut a, "mailMgr", method, &[Value::Int(id), Value::None]).await, Err(CallError::User { .. })));
         }

@@ -54,6 +54,11 @@ pub mod founding;
 pub mod applications;
 pub mod profile;
 pub mod leadership;
+pub mod medals;
+pub mod recruitment;
+pub mod corp_rec_proxy;
+pub mod aggression;
+pub mod corp_station_mgr;
 pub async fn ceo_of(db: &(impl Executor + ?Sized), corp: i64) -> Result<Option<i64>, CallError> {
     registry::ceo_of(db, corp).await.map_err(db_err)
 }
@@ -76,6 +81,9 @@ pub async fn set_corp(db: &(impl Executor + ?Sized), sde: &Sde, outbox: &mut imp
     };
     if !registry::set_corp(db, char_id, corp, roles, now).await.map_err(db_err)? {
         return Ok(false);
+    }
+    if is_player_corp(old) {
+        recruitment::remove_departed_recruiter(db, outbox, old, char_id).await?;
     }
     outbox.invalidate_sources(db, &[char_id]).await?;
     if is_player_corp(old) && registry::corporation(db, old).await.map_err(db_err)?.is_some_and(|corporation| !corporation.deleted) && issuer == char_id {
@@ -174,6 +182,8 @@ pub async fn corporation_line(db: &(impl Executor + ?Sized), sde: &Sde, corp: i6
     let Some(r) = registry::corporation(db, corp).await.map_err(db_err)? else {
         return Ok(None);
     };
+    let aggression = infinity_storage::dao::corporations::aggression::get(db, corp).await.map_err(db_err)?
+        .ok_or_else(|| notify_error(messages::aggression::INVALID_CORPORATION))?;
     let member_limit = match r.member_limit {
         Some(limit) => limit,
         None => abilities::capacity(db, sde, r.ceo_id.ok_or_else(|| CallError::Internal(anyhow::anyhow!("legacy corporation has no CEO for capacity snapshot")))?, filetime_now()).await?,
@@ -210,6 +220,6 @@ pub async fn corporation_line(db: &(impl Executor + ?Sized), sde: &Sde, corp: i6
     let divisions = r.division_names.unwrap_or_default();
     line.extend((0..CORP_DIVISION_NAME_COUNT).map(|i| divisions.get(i).cloned().flatten().filter(|n| !n.is_empty()).map(Value::unicode).unwrap_or(Value::None)));
     // allowWar represents aggressive-war eligibility; mutual wars need no permit.
-    line.extend([Value::Bool(r.deleted), Value::Bool(r.is_recruiting), Value::Bool(r.friendly_fire), Value::None, Value::Int(r.created), opt(r.chosen_executor_id), Value::Bool(false)]);
+    line.extend([Value::Bool(r.deleted), Value::Bool(r.is_recruiting), Value::Bool(aggression.effective(filetime_now())), crate::corps::aggression::wire(aggression), Value::Int(r.created), opt(r.chosen_executor_id), Value::Bool(false)]);
     Ok(Some(line))
 }

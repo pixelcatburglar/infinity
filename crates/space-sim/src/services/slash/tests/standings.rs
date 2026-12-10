@@ -6,7 +6,7 @@ use crate::services::tests::fixture;
 async fn history(client: &mut Client, from: i64, to: i64) -> CallResult {
     let args = [Value::Int(from), Value::Int(to)];
     let kwargs = Value::Dict(vec![]);
-    let call = Call {
+    let call = Call { request: None,
         service: "standingMgr", method: "GetStandingTransactions",
         args: &args, kwargs: &kwargs, bound: false, bind_params: None,
     };

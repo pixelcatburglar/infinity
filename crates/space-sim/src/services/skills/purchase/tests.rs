@@ -201,7 +201,7 @@ async fn bound_route_empty_and_purchase_roundtrip() {
     let jobs_before: i64 = db.query_one("SELECT count(*) AS n FROM game.jobs WHERE job_id=$1", &[&job]).await.unwrap().get("n");
     let kwargs = Value::None;
     let empty = [Value::list([])];
-    let call = infinity_service::call::Call { service: super::super::SKILL_HANDLER, method: "PurchaseSkills", args: &empty, kwargs: &kwargs, bound: true, bind_params: None };
+    let call = infinity_service::call::Call { request: None, service: super::super::SKILL_HANDLER, method: "PurchaseSkills", args: &empty, kwargs: &kwargs, bound: true, bind_params: None };
     let result = super::super::dispatch(&mut c, &call).await.unwrap().unwrap();
     assert_eq!(result, Value::list([]));
     assert_eq!(marshal::loads(&marshal::dumps(&result)).unwrap(), result);

@@ -13,7 +13,7 @@ async fn insure_refuses_when_the_locked_hull_changes_owner() {
     let candidates = sde.types.iter().filter(|ty| ty.category_id == Some(infinity_core::consts::CATEGORY_SHIP) && ty.published == Some(true)).map(|ty| Value::Int(i64::from(ty.type_id))).collect::<Vec<_>>();
     let (mut quote_client, _quote_peer) = crate::services::tests::client_with_sde(db.clone(), 0, std::sync::Arc::new(sde)).await;
     let args = [Value::List(candidates)];
-    let call = infinity_service::call::Call { service: "insuranceSvc", method: "GetInsurancePrices", args: &args, kwargs: &Value::None, bound: true, bind_params: None };
+    let call = infinity_service::call::Call { request: None, service: "insuranceSvc", method: "GetInsurancePrices", args: &args, kwargs: &Value::None, bound: true, bind_params: None };
     let Value::Dict(prices) = super::dispatch(&mut quote_client, &call).await.unwrap().unwrap() else { panic!("insurance price dictionary") };
     let (kind, full) = prices.into_iter().filter_map(|(kind, price)| Some((i32::try_from(kind.as_int()?).ok()?, price.as_float()?))).filter(|(_, price)| *price > 0.0).min_by_key(|(kind, _)| *kind).expect("insurable ship");
     let amount = full * (0.5 - 0.4) * 0.5;
@@ -35,7 +35,7 @@ async fn insure_refuses_when_the_locked_hull_changes_owner() {
             let (mut client, _peer) = rpc_client;
             client.session.apply(vec![("userid", marshal::Value::Int(account)), ("charid", marshal::Value::Int(owner))]);
             let args = [marshal::Value::Int(ship), marshal::Value::Float(amount)];
-            let call = infinity_service::call::Call { service: "insuranceSvc", method: "InsureShip", args: &args, kwargs: &marshal::Value::None, bound: true, bind_params: None };
+            let call = infinity_service::call::Call { request: None, service: "insuranceSvc", method: "InsureShip", args: &args, kwargs: &marshal::Value::None, bound: true, bind_params: None };
             let result = super::dispatch(&mut client, &call).await;
             (result, client.outbox.len())
         });
@@ -59,7 +59,7 @@ async fn insure_refuses_when_the_locked_hull_changes_owner() {
         assert_eq!(after_notifications, before_notifications, "a refusal must publish no notification");
         infinity_storage::dao::insurance::insure(&db, ship, other, kind, 0.5, 1, i64::MAX).await.unwrap();
         let args = [marshal::Value::Int(ship)];
-        let uninsure = infinity_service::call::Call { service: "insuranceSvc", method: "UnInsureShip", args: &args, kwargs: &marshal::Value::None, bound: true, bind_params: None };
+        let uninsure = infinity_service::call::Call { request: None, service: "insuranceSvc", method: "UnInsureShip", args: &args, kwargs: &marshal::Value::None, bound: true, bind_params: None };
         let (mut client, _peer) = crate::services::tests::client(db.clone(), owner).await;
         client.session.apply(vec![("userid", marshal::Value::Int(account)), ("charid", marshal::Value::Int(owner))]);
         assert!(matches!(super::dispatch(&mut client, &uninsure).await.unwrap(), Ok(marshal::Value::None)));

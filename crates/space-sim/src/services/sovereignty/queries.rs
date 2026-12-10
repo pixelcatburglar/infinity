@@ -1,10 +1,11 @@
 //! Scoped committed sovereignty reads for `sovMgr`, alliance, station, map and
 //! `devIndexManager`. The trusted adapter supplies authenticated selectors and
-//! authorizes alliance scope. Campaigns are not supported here.
+//! authorizes alliance scope. Campaign state comes from the durable source Hub epoch.
 use marshal::Value;
 use {infinity_storage::dao::sovereignty::{history, policy, structures, systems}, crate::{db::Db}}; use infinity_service::call::{db_err, CallError};
 use infinity_sde::Sde;
 use super::{indices::{self, model::DevelopmentView}, wire};
+use infinity_storage::dao::sovereignty::campaigns;
 
 /// `appConst.locationUniverse`, the root of the client map hierarchy.
 const LOCATION_UNIVERSE: i64 = 9;
@@ -16,6 +17,7 @@ pub(crate) enum Query {
     Structures { system_id: i64 },
     AllianceStructures { alliance_id: i64 },
     CapitalSystemInfo { alliance_id: i64 },
+    AlliancePolicy { alliance_id: i64, action: super::policy::council::Action },
     AllianceSystems,
     SystemsForAlliance { alliance_id: i64 },
     CurrentSovData { location_id: i64 },
@@ -72,16 +74,29 @@ pub(crate) async fn read(db: &Db, sde: &Sde, query: Query) -> Result<Value, Call
                 Some(alliance) => policy::read(db, alliance).await.map_err(db_err)?, None => None,
             };
             let development = development_views(db, sde, std::slice::from_ref(&system_id), infinity_core::time::filetime_now()).await?;
-            Ok(Value::List(wire::structures(&hubs, policy.as_slice(), development.as_deref())?))
+            let windows = match hubs.first() {
+                Some(hub) => infinity_storage::dao::sovereignty::windows::read(db, system_id, hub.system.ownership_epoch, infinity_core::time::filetime_now()).await.map_err(db_err)?,
+                None => Vec::new(),
+            };
+            let mut campaigns = Vec::new();
+            for hub in &hubs { if let Some(campaign) = campaigns::for_hub(db, hub.structure.item_id).await.map_err(db_err)? { campaigns.push(campaign); } }
+            Ok(Value::List(wire::structures(&hubs, policy.as_slice(), development.as_deref(), &windows, &campaigns)?))
         }
         Query::AllianceStructures { alliance_id } => {
             let hubs = structures::snapshots(db, None, Some(positive(alliance_id)?)).await.map_err(db_err)?;
-            Ok(wire::alliance_structures(&hubs))
+            let mut windows = Vec::new();
+            let mut campaigns = Vec::new();
+            for hub in &hubs {
+                windows.extend(infinity_storage::dao::sovereignty::windows::read(db, hub.system.system_id, hub.system.ownership_epoch, infinity_core::time::filetime_now()).await.map_err(db_err)?);
+                if let Some(campaign) = campaigns::for_hub(db, hub.structure.item_id).await.map_err(db_err)? { campaigns.push(campaign); }
+            }
+            Ok(wire::alliance_structures(&hubs, &windows, &campaigns))
         }
         Query::CapitalSystemInfo { alliance_id } => {
             let row = policy::read(db, positive(alliance_id)?).await.map_err(db_err)?;
             Ok(wire::capital(row.as_ref()))
         }
+        Query::AlliancePolicy { .. } => Err(db_err(anyhow::anyhow!("alliance policy requires its authenticated runtime adapter"))),
         Query::AllianceSystems => Ok(wire::alliance_systems(&systems::list(db).await.map_err(db_err)?)),
         Query::SystemsForAlliance { alliance_id } => Ok(wire::alliance_systems(&systems::for_alliance(db, positive(alliance_id)?).await.map_err(db_err)?)),
         Query::CurrentSovData { location_id } => {

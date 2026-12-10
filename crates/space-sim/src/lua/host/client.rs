@@ -28,11 +28,17 @@ pub(crate) struct AdaptionInvocation<'a> {
 }
 
 pub(crate) mod fighters;
+pub(crate) mod skyhooks;
+pub(crate) mod sov_upgrades;
+pub(crate) mod abyssal;
 
 /// One typed domain payload bound to the same registry snapshot as the call.
 pub(crate) enum ContentInvocation<'a> {
     Adaption(AdaptionInvocation<'a>),
     Fighter(fighters::FighterInvocation),
+    Skyhooks(skyhooks::Invocation<'a>),
+    SovUpgrades(sov_upgrades::Invocation),
+    Abyssal(abyssal::Invocation),
 }
 
 enum Request {
@@ -47,7 +53,7 @@ enum Request {
 }
 
 #[derive(Clone, Copy)]
-enum ContentKind { Sovereignty, ShipAdaption, Fighters }
+enum ContentKind { Sovereignty, ShipAdaption, Fighters, Skyhooks, SovUpgrades, Abyssal }
 enum ContentSnapshot { Wire(Value), Revision(i64) }
 impl ContentKind {
     fn parse(namespace: &str) -> mlua::Result<Self> {
@@ -55,6 +61,9 @@ impl ContentKind {
             "sovereignty" => Ok(Self::Sovereignty),
             "ship_adaption" => Ok(Self::ShipAdaption),
             "fighters" => Ok(Self::Fighters),
+            "skyhooks" => Ok(Self::Skyhooks),
+            "sov_upgrades" => Ok(Self::SovUpgrades),
+            "abyssal" => Ok(Self::Abyssal),
             _ => Err(mlua::Error::runtime("unknown content namespace")),
         }
     }
@@ -225,7 +234,7 @@ async fn apply_mutation(c: &mut Client, operation: Mutation) -> Result<Option<i6
             db.transaction(
                 |tx, outbox: &mut Outbox| {
                     let sde = sde.clone();
-                    Box::pin(async move { items::deposit(tx, &sde, outbox, &crate::services::inventory::destination::Destination::owned(owner, location, flag), type_id, quantity, 0).await.map(|_| ()) })
+                    Box::pin(async move { items::deposit(tx, &sde, outbox, &crate::services::inventory::destination::Destination::owned(owner, location, flag), type_id, quantity, 0, None).await.map(|_| ()) })
                 },
                 |value, outbox| std::future::ready(dispatch_client(value, outbox, c)),
             ).await?;
@@ -361,12 +370,26 @@ pub(crate) async fn invoke(c: &mut Client, lua: &Lua, invocation: super::super::
                             };
                             if let Some(alliance) = alliance {
                                 match infinity_storage::dao::characters::members::organization(&c.db, character).await.map_err(infinity_service::call::db_err) {
-                                    Ok(Some(org)) if org.alliance_id == Some(alliance) => crate::services::sovereignty::queries::read(&c.db, &c.sde, query).await,
+                                    Ok(Some(org)) if org.alliance_id == Some(alliance) => {
+                                        if matches!(query, Query::CapitalSystemInfo { .. }) {
+                                            let resources = crate::services::sovereignty::Resources { db: c.db.clone(), sde: c.sde.clone(), world: c.world.clone() };
+                                            match crate::services::sovereignty::policy::council::advance_if_due(&resources, alliance).await {
+                                                Ok(()) => crate::services::sovereignty::queries::read(&c.db, &c.sde, query).await,
+                                                Err(error) => Err(error),
+                                            }
+                                        } else { crate::services::sovereignty::queries::read(&c.db, &c.sde, query).await }
+                                    }
                                     Ok(_) => Err(CallError::Internal(anyhow::anyhow!("sovereignty alliance membership required"))),
                                     Err(error) => Err(error),
                                 }
                             } else {
-                                crate::services::sovereignty::queries::read(&c.db, &c.sde, query).await
+                                match query {
+                                    Query::AlliancePolicy { alliance_id, action: crate::services::sovereignty::policy::council::Action::PrimeInfo } => {
+                                        let resources = crate::services::sovereignty::Resources { db: c.db.clone(), sde: c.sde.clone(), world: c.world.clone() };
+                                        crate::services::sovereignty::policy::council::run(&resources, Some(infinity_service::identity::Identity { char_id: character, ..infinity_service::identity::Identity::from_session(&c.session) }), alliance_id, crate::services::sovereignty::policy::council::Action::PrimeInfo, infinity_core::time::filetime_now()).await
+                                    }
+                                    _ => crate::services::sovereignty::queries::read(&c.db, &c.sde, query).await,
+                                }
                             }
                         }
                         None => Err(CallError::Internal(anyhow::anyhow!("sovereignty snapshot unavailable for this invocation"))),
@@ -407,6 +430,9 @@ pub(crate) async fn invoke(c: &mut Client, lua: &Lua, invocation: super::super::
                         },
                         Some((ContentInvocation::Adaption(invocation), _)) => Err(crate::services::ship_adaption::operations::refusal(invocation.pin.adaption().expect("validated adaptation package"), crate::lua::content::adaption::CONFLICT)),
                         Some((ContentInvocation::Fighter(_), _)) => Err(CallError::Internal(anyhow::anyhow!("fighter content has no commit operation"))),
+                        Some((ContentInvocation::Skyhooks(_), _)) => Err(CallError::Internal(anyhow::anyhow!("skyhook content has no prepared adaptation"))),
+                        Some((ContentInvocation::SovUpgrades(_), _)) => Err(CallError::Internal(anyhow::anyhow!("upgrade content has no prepared adaptation"))),
+                        Some((ContentInvocation::Abyssal(_), _)) => Err(CallError::Internal(anyhow::anyhow!("Abyss content has no prepared adaptation"))),
                         None => Err(CallError::Internal(anyhow::anyhow!("adaptation request unavailable for this invocation"))),
                     };
                     let _ = tx.send(result);
@@ -414,8 +440,45 @@ pub(crate) async fn invoke(c: &mut Client, lua: &Lua, invocation: super::super::
                 Some(Request::ContentCommit(ContentKind::Fighters, _, tx)) => {
                     let _ = tx.send(Err(CallError::Internal(anyhow::anyhow!("fighter content has no commit operation"))));
                 }
+                Some(Request::ContentSnapshot(ContentKind::Skyhooks, tx)) => {
+                    let _ = tx.send(Err(CallError::Internal(anyhow::anyhow!("skyhook request uses content_commit"))));
+                }
+                Some(Request::ContentCommit(ContentKind::Skyhooks, _, tx)) => {
+                    let result = match content.take() {
+                        Some(ContentInvocation::Skyhooks(invocation)) => invocation.run(c).await,
+                        _ => Err(CallError::Internal(anyhow::anyhow!("skyhook operation unavailable for this invocation"))),
+                    };
+                    let _ = tx.send(result);
+                }
+                Some(Request::ContentSnapshot(ContentKind::SovUpgrades, tx)) => {
+                    let _ = tx.send(Err(CallError::Internal(anyhow::anyhow!("upgrade ACL request uses content_commit"))));
+                }
+                Some(Request::ContentCommit(ContentKind::SovUpgrades, _, tx)) => {
+                    let result = match content.take() {
+                        Some(ContentInvocation::SovUpgrades(invocation)) => invocation.run(c).await,
+                        _ => Err(CallError::Internal(anyhow::anyhow!("upgrade ACL operation unavailable for this invocation"))),
+                    };
+                    let _ = tx.send(result);
+                }
+                Some(Request::ContentSnapshot(ContentKind::Abyssal, tx)) => {
+                    let _ = tx.send(Err(CallError::Internal(anyhow::anyhow!("Abyss request uses content_commit"))));
+                }
+                Some(Request::ContentCommit(ContentKind::Abyssal, _, tx)) => {
+                    let result = match content.take() {
+                        Some(ContentInvocation::Abyssal(invocation)) => invocation.run(c).await,
+                        _ => Err(CallError::Internal(anyhow::anyhow!("Abyss operation unavailable for this invocation"))),
+                    };
+                    let _ = tx.send(result);
+                }
                 Some(Request::ContentCommit(ContentKind::Sovereignty, _, tx)) => {
-                    let _ = tx.send(Err(CallError::Internal(anyhow::anyhow!("sovereignty content has no commit operation"))));
+                    let result = match query {
+                        Some((character, crate::services::sovereignty::queries::Query::AlliancePolicy { alliance_id, action })) if c.session.int("charid") == Some(character) => {
+                            let resources = crate::services::sovereignty::Resources { db: c.db.clone(), sde: c.sde.clone(), world: c.world.clone() };
+                            crate::services::sovereignty::policy::council::run(&resources, Some(infinity_service::identity::Identity::from_session(&c.session)), alliance_id, action, infinity_core::time::filetime_now()).await
+                        }
+                        _ => Err(CallError::Internal(anyhow::anyhow!("sovereignty commit unavailable for this invocation"))),
+                    };
+                    let _ = tx.send(result);
                 }
                 Some(Request::Fighter { method, args, kwargs, tx }) => {
                     let result = match content.take() {

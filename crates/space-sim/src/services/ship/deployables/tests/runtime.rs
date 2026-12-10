@@ -53,17 +53,15 @@ pub(super) async fn finish_owned(
     let mobile = mobile_rx.into_iter().last();
     let cleanup = crate::tests::catch_scenario(async {
         let db = crate::db::Db::connect(&crate::tests::database::test_database()).await.unwrap();
-        let last = fixtures.last().copied();
-        for (account, character, ship) in fixtures {
+        for (account, character, _) in fixtures {
             let scalar = crate::services::tests::fixture::Fixture { account, character };
-            let selected = if Some((account, character, ship)) == last { mobile } else { None };
             let result = crate::tests::catch_scenario(async {
                 db.transaction(|tx, _: &mut ()| Box::pin(async move {
                     crate::services::ship::deployables::terminal::read_committed(tx).await?;
                     crate::services::drones::tests::fixture::allocation_fence(tx, account).await.map_err(infinity_service::call::db_err)?;
                     Ok::<(), CallError>(())
                 }), |(), ()| async move { Ok(()) }).await.unwrap();
-                cleanup_cold(&db, scalar, selected, Ok(())).await;
+                cleanup_cold(&db, scalar, mobile, Ok(())).await;
             }).await;
             if let Err(error) = result {
                 if outcome.is_ok() { outcome = Err(error); }

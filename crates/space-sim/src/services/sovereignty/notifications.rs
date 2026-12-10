@@ -20,6 +20,12 @@ const DESTRUCT_REQUESTED: i32 = 167;
 const DESTRUCT_CANCELLED: i32 = 168;
 /// notificationconst.notificationTypeSovStructureSelfDestructFinished.
 const DESTRUCT_FINISHED: i32 = 169;
+/// notificationconst.notificationTypeSovStructureReinforced.
+const REINFORCED: i32 = 160;
+/// notificationconst.notificationTypeSovCommandNodeEventStarted.
+const COMMAND_NODE_STARTED: i32 = 161;
+/// notificationconst.notificationTypeSovStructureDestroyed.
+const STRUCTURE_DESTROYED: i32 = 162;
 
 pub(crate) struct HubTransition {
     pub history: HistoryRow,
@@ -40,6 +46,7 @@ pub(crate) async fn transition<X: Send>(ex: &(impl Executor + ?Sized), outbox: &
             value if value == TransitionKind::DestructRequested.as_str() => Some(DESTRUCT_REQUESTED),
             value if value == TransitionKind::DestructCancelled.as_str() || value == TransitionKind::RecoveryCancelled.as_str() => Some(DESTRUCT_CANCELLED),
             value if value == TransitionKind::DestructFinished.as_str() => Some(DESTRUCT_FINISHED),
+            value if value == TransitionKind::CampaignDestroyed.as_str() => Some(STRUCTURE_DESTROYED),
             _ if ownership_cancel => Some(DESTRUCT_CANCELLED),
             _ => None,
         };
@@ -76,13 +83,37 @@ pub(crate) async fn transition<X: Send>(ex: &(impl Executor + ?Sized), outbox: &
         }
     }
     if let Some((before, after)) = &change.capital {
-        if before.current_capital_system != after.current_capital_system {
-            if let Some(system) = after.current_capital_system {
-                let data = serde_json::json!({"solarSystemID":system,"allianceID":after.alliance_id}).to_string();
+        capital(ex, outbox, before, after, sender).await?;
+    }
+    Ok(())
+}
+
+/// The guarded policy update is the unique appointment receipt.
+pub(crate) async fn capital<X: Send>(ex: &(impl Executor + ?Sized), outbox: &mut Outbox<X>, before: &PolicyRow, after: &PolicyRow, sender: i64) -> Result<(), CallError> {
+    if before.current_capital_system != after.current_capital_system {
+        if let Some(system) = after.current_capital_system {
+            let data = serde_json::json!({"solarSystemID":system,"allianceID":after.alliance_id}).to_string();
             let receivers: BTreeSet<_> = alliances::pilots(ex, Some(after.alliance_id), None).await.map_err(db_err)?.into_iter().collect();
             for receiver in receivers { infinity_service::notifications::post(ex, outbox, receiver, CAPITAL_CHANGED, GROUP_SOV, sender, &data).await?; }
-            }
         }
     }
+    Ok(())
+}
+
+/// Called after the unique reinforced campaign insert in its transaction.
+pub(crate) async fn reinforced<X: Send>(ex: &(impl Executor + ?Sized), outbox: &mut Outbox<X>, campaign: &infinity_storage::dao::sovereignty::campaigns::CampaignRow) -> Result<(), CallError> {
+    let data = serde_json::json!({"campaignEventType":campaign.event_type,"solarSystemID":campaign.source_system_id,"decloakTime":campaign.starts_at}).to_string();
+    campaign_notice(ex, outbox, campaign, REINFORCED, &data).await
+}
+
+/// Called after the guarded reinforced-to-active transition, never on recovery reads.
+pub(crate) async fn started<X: Send>(ex: &(impl Executor + ?Sized), outbox: &mut Outbox<X>, campaign: &infinity_storage::dao::sovereignty::campaigns::CampaignRow) -> Result<(), CallError> {
+    let data = serde_json::json!({"campaignEventType":campaign.event_type,"solarSystemID":campaign.source_system_id,"constellationID":campaign.constellation_id}).to_string();
+    campaign_notice(ex, outbox, campaign, COMMAND_NODE_STARTED, &data).await
+}
+
+async fn campaign_notice<X: Send>(ex: &(impl Executor + ?Sized), outbox: &mut Outbox<X>, campaign: &infinity_storage::dao::sovereignty::campaigns::CampaignRow, kind: i32, data: &str) -> Result<(), CallError> {
+    let receivers: BTreeSet<_> = alliances::pilots(ex, Some(campaign.defender_id), None).await.map_err(db_err)?.into_iter().collect();
+    for receiver in receivers { infinity_service::notifications::post(ex, outbox, receiver, kind, GROUP_SOV, campaign.corporation_id, data).await?; }
     Ok(())
 }

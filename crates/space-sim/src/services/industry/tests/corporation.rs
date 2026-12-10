@@ -140,7 +140,7 @@ async fn install_delivery_and_refusals_use_real_custody_and_wallets() {
         ]);
         let args = [preview(personal.value())];
         let kwargs = Value::None;
-        let call = Call { service: "industryMonitor", method: "ConnectJob", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+        let call = Call { request: None, service: "industryMonitor", method: "ConnectJob", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
         let result = industry_monitor::dispatch(&mut client, &call).await.unwrap().ok().unwrap();
         let values = result.items().unwrap();
         let Value::Dict(materials) = &values[1] else { panic!("monitor materials must be a dictionary") };
@@ -298,7 +298,7 @@ async fn install_delivery_and_refusals_use_real_custody_and_wallets() {
                         let counts = job_counts(&db, f.actor).await.ok().unwrap();
                         assert!(!counts.iter().any(|(activity, count)| *activity == MANUFACTURING && *count != 0));
                         let args = [Value::Int(id), Value::Int(f.system)];
-                        let call = Call { service: "industryManager", method: "CancelJob", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+                        let call = Call { request: None, service: "industryManager", method: "CancelJob", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
                         client.outbox.clear();
                         let state = fingerprint(&db, f).await;
                         assert!(industry_manager::dispatch(&mut client, &call).await.unwrap().is_err());
@@ -327,13 +327,13 @@ async fn install_delivery_and_refusals_use_real_custody_and_wallets() {
                         ("stationID", Value::Int(f.station)), ("typeID", Value::Int(i64::from(f.bp))),
                         ("itemID", Value::Int(blueprint)), ("price", Value::Float(1.0)), ("quantity", Value::Int(1)),
                     ])]), Value::Bool(false), Value::Int(0), Value::Float(0.0)];
-                    let call = Call { service: "marketProxy", method: "PlaceMultiSellOrder", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+                    let call = Call { request: None, service: "marketProxy", method: "PlaceMultiSellOrder", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
                     assert_active(crate::services::market::dispatch(&mut client, &call).await.unwrap());
                     assert_eq!(fingerprint(&db, f).await, state);
                     assert!(client.outbox.is_empty());
 
                     let args = [Value::Int(blueprint), Value::Int(f.station)];
-                    let call = Call { service: "trademgr", method: "Add", args: &args, kwargs: &kwargs, bound: true, bind_params: Some(&bind) };
+                    let call = Call { request: None, service: "trademgr", method: "Add", args: &args, kwargs: &kwargs, bound: true, bind_params: Some(&bind) };
                     assert_active(crate::services::trade::route(&mut client, &call).await);
                     assert_eq!(fingerprint(&db, f).await, state);
                     assert!(client.outbox.is_empty());
@@ -368,12 +368,12 @@ async fn install_delivery_and_refusals_use_real_custody_and_wallets() {
                     ("itemID", Value::Int(blueprint)), ("price", Value::Float(1.0)), ("quantity", Value::Int(1)),
                 ])]), Value::Bool(false), Value::Int(0), Value::Float(0.0)];
                 let kwargs = Value::None;
-                let call = Call { service: "marketProxy", method: "PlaceMultiSellOrder", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+                let call = Call { request: None, service: "marketProxy", method: "PlaceMultiSellOrder", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
                 assert!(crate::services::market::dispatch(&mut client, &call).await.unwrap().is_err());
                 let trade: i64 = db.query_one("SELECT trade_id FROM game.trades WHERE char_a=$1 OR char_b=$1", &[&f.actor]).await.unwrap().get("trade_id");
                 let bind = Value::Int(trade);
                 let args = [Value::Int(blueprint), Value::Int(f.station)];
-                let call = Call { service: "trademgr", method: "Add", args: &args, kwargs: &kwargs, bound: true, bind_params: Some(&bind) };
+                let call = Call { request: None, service: "trademgr", method: "Add", args: &args, kwargs: &kwargs, bound: true, bind_params: Some(&bind) };
                 assert!(crate::services::trade::route(&mut client, &call).await.is_err());
                 assert_eq!(fingerprint(&db, f).await, state);
                 assert!(client.outbox.is_empty());
@@ -487,6 +487,16 @@ async fn install_delivery_and_refusals_use_real_custody_and_wallets() {
             } else {
                 assert!(matching.is_empty());
             }
+            let completed = crate::db::outbox::tests::events(&db, "IndustryJobCompleted", f.actor).await;
+            let matching: Vec<_> = completed.iter().filter(|event| matches!(event, crate::lua::events::GameEvent::IndustryJobCompleted { job_id, .. } if *job_id == id)).collect();
+            assert!(matches!(matching.as_slice(), [crate::lua::events::GameEvent::IndustryJobCompleted {
+                char_id, delivered_by, owner_id, activity_id, successful_runs, outputs, occurred_at, context, ..
+            }] if *char_id == f.actor && *delivered_by == deliverer && *owner_id == owner
+                && *activity_id == activity && *successful_runs == 1 && *occurred_at > 0
+                && context.corporation_id == Some(f.corp)
+                && outputs == &vec![infinity_service::facts::IndustryOutput {
+                    type_id: product, quantity: if activity == MANUFACTURING { output_after - output_before } else { 1 },
+                }]));
             assert_eq!(crate::db::outbox::tests::events(&db, "ManufacturingInstalled", f.actor).await.len(), installed.len());
             if activity == MANUFACTURING { assert_eq!(output_after - output_before, act.products[0].1); }
             else {
@@ -500,6 +510,7 @@ async fn install_delivery_and_refusals_use_real_custody_and_wallets() {
             assert!(mechanics::complete(&mut client, id).await.is_err());
             assert_eq!(fingerprint(&db, f).await, state);
             assert_eq!(crate::db::outbox::tests::events(&db, "ManufacturingDelivered", deliverer).await.len(), delivered.len());
+            assert_eq!(crate::db::outbox::tests::events(&db, "IndustryJobCompleted", f.actor).await.len(), completed.len());
         }
         let act = sde.industry.activity(f.bp, MANUFACTURING).unwrap();
         let product = act.products[0].0;
@@ -611,7 +622,7 @@ async fn install_delivery_and_refusals_use_real_custody_and_wallets() {
             assert_eq!(industry_dao::job(&db, id).await.unwrap().unwrap().status, INDUSTRY_JOB_STATUS_INSTALLED);
             let args = [Value::Int(id), Value::Int(f.system)];
             let kwargs = Value::None;
-            let call = Call { service: "industryManager", method: "CancelJob", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+            let call = Call { request: None, service: "industryManager", method: "CancelJob", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
             assert!(industry_manager::dispatch(&mut client, &call).await.unwrap().is_ok());
             assert!(db.query_opt("SELECT job_id FROM game.jobs WHERE job_id=$1", &[&deadline]).await.unwrap().is_none());
             let cancelled = fingerprint(&db, f).await;
@@ -637,7 +648,7 @@ async fn install_delivery_and_refusals_use_real_custody_and_wallets() {
         assert!(!crate::db::outbox::tests::events(&db, "ManufacturingDelivered", f.actor).await.iter().any(|event| matches!(event, crate::lua::events::GameEvent::ManufacturingDelivered { job_id, .. } if *job_id == id)));
         let args = [Value::Int(id), Value::Int(f.system)];
         let kwargs = Value::None;
-        let call = Call { service: "industryManager", method: "CancelJob", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+        let call = Call { request: None, service: "industryManager", method: "CancelJob", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
         assert!(industry_manager::dispatch(&mut client, &call).await.unwrap().is_err());
         assert_eq!(fingerprint(&db, f).await, state);
         assert!(client.outbox.is_empty());

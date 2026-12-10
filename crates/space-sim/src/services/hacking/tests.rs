@@ -1,5 +1,9 @@
 use super::*;
 use crate::services::effects::tests::fixture as actors;
+#[cfg(all(feature="tests-content",feature="tests-gateway",feature="tests-combat",feature="tests-ships",feature="tests-services"))]
+pub(in crate::services) mod board;
+#[cfg(all(feature = "tests-combat", feature = "tests-ships", feature = "tests-services"))]
+pub(in crate::services) mod failures;
 #[test]
 fn boards_connect_entry_to_core() {
     for tier in 1..=4 {
@@ -12,7 +16,8 @@ fn boards_connect_entry_to_core() {
         assert_eq!(core, 1);
         assert!(!tiles[&start].hidden);
         let g = Game {
-            container: 0,
+            target: super::target::Target::Site { container: 0, attempt_token: 0 },
+            terminal: None,
             system: 0,
             tier,
             tiles,
@@ -112,7 +117,7 @@ async fn developer_board_request_does_not_create_hack_or_event() {
     let result = tokio::spawn(async move {
         let (mut client, _peer) = crate::services::tests::client(scenario_db.clone(), character).await;
         let kwargs = Value::Dict(vec![]);
-        let call = Call { service: "hackingMgr", method: "StartNewGameInstance", args: &[], kwargs: &kwargs, bound: false, bind_params: None };
+        let call = Call { request: None, service: "hackingMgr", method: "StartNewGameInstance", args: &[], kwargs: &kwargs, bound: false, bind_params: None };
         assert_eq!(dispatch(&mut client, &call).await.unwrap().unwrap(), Value::None);
         assert!(!games().contains_key(&character));
         let rows = scenario_db.query("SELECT event_id FROM game.progress_events WHERE kind='ContainerHacked' AND subject_character_id=$1", &[&character]).await.unwrap();
@@ -138,10 +143,10 @@ async fn winning_hacking_turn_journals_natural_origin() {
         let (mut client, _peer) = crate::services::tests::client(scenario_db.clone(), character).await;
         client.session.apply(vec![("solarsystemid", Value::Int(system))]);
         let core = Tile { id: 2, kind: TYPE_CORE, sub: CORE_LOW, coord: (0, 0), hidden: false, blocked: false, strength: 1, coherence: 1, max_coherence: 1 };
-        games().insert(character, Game { container, system, tier: 1, tiles: HashMap::from([((0, 0), core)]), coherence: 100, max_coherence: 100, strength: 10, inventory: vec![], next_id: 2, skip_click: None });
+        games().insert(character, Game { target: super::target::Target::Site { container, attempt_token: 0 }, terminal: None, system, tier: 1, tiles: HashMap::from([((0, 0), core)]), coherence: 100, max_coherence: 100, strength: 10, inventory: vec![], next_id: 2, skip_click: None });
         let kwargs = Value::Dict(vec![]);
         let args = [Value::tuple([Value::Int(0), Value::Int(0)])];
-        let call = Call { service: "hackingMgr", method: "ClickedOnTile", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+        let call = Call { request: None, service: "hackingMgr", method: "ClickedOnTile", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
         assert_eq!(dispatch(&mut client, &call).await.unwrap().unwrap(), Value::None);
         assert!(!games().contains_key(&character));
         let rows = scenario_db.query("SELECT origin, payload::text AS payload FROM game.progress_events WHERE kind='ContainerHacked' AND subject_character_id=$1", &[&character]).await.unwrap();

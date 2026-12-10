@@ -3,6 +3,7 @@ use crate::space::drone::DroneSpec;
 
 fn drone_spec() -> DroneSpec {
     DroneSpec { type_id: 1, bandwidth: 1.0, scan_resolution: 1.0, control_range: 100.0,
+        cruise_speed: 0.0, chase_distance: 0.0,
         max_target_range: 0.0, optimal_range: 50.0, orbit_range: 20.0, duration_ms: 1000.0, effect_id: None }
 }
 

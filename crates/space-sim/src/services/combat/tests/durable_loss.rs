@@ -393,7 +393,7 @@ async fn serialization_failure_inside_loss_retries_real_damage_once() {
     let payout = f.insured().await;
     let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
     f.world.register_pilot(f.owner, sender);
-    f.world.set_online_session(f.owner, Some(infinity_core::session::OnlineSession { character_id: f.owner, user_id: None, session_id: 1, ship_id: Some(f.ship), station_id: None, system_id: Some(f.system), corporation_id: Some(1), alliance_id: None, faction_id: None, fleet_id: None, role: 0, corporation_role: 0 }));
+    f.world.set_online_session(f.owner, Some(infinity_core::session::OnlineSession { corp_account_key: None, character_id: f.owner, user_id: None, session_id: 1, ship_id: Some(f.ship), station_id: None, system_id: Some(f.system), corporation_id: Some(1), alliance_id: None, faction_id: None, fleet_id: None, role: 0, corporation_role: 0 }));
     f.db.execute(&format!("CREATE SEQUENCE {sequence}"), &[]).await.unwrap();
     sequence_created = true;
     f.db.execute(&format!("CREATE FUNCTION {function}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN IF NEW.victim_item_id = {} THEN IF NOT EXISTS (SELECT 1 FROM game.repairable_recovery_groups g JOIN game.repairable_recovery_items m ON m.group_id=g.group_id JOIN game.item_service_life l ON l.item_id=m.item_id WHERE g.source_item_id=NEW.victim_item_id AND m.item_id=NEW.victim_item_id) THEN RAISE EXCEPTION 'capture missing'; END IF; IF nextval('{sequence}') = 1 THEN RAISE EXCEPTION 'fixture serialization failure' USING ERRCODE = '40001'; END IF; END IF; RETURN NEW; END $$", f.ship), &[]).await.unwrap();
@@ -633,7 +633,7 @@ async fn loss_fault_leaves_captured_slot_unknown_until_fresh_reseed() {
     let (name, function) = (format!("durable_loss_loaded_{}", f.ship), format!("game.durable_loss_loaded_fn_{}", f.ship));
     let charge_type = f.world.sde().types.iter().find(|t| t.category_id == Some(infinity_core::consts::CATEGORY_CHARGE)).unwrap().type_id;
     let module = items::creation::rookie_ship(&f.db, f.weapon_type, f.owner, f.ship, FLAG_HI_SLOT_FIRST).await.unwrap();
-    infinity_storage::dao::items::combat::apply_loads(&f.db, f.ship, &[(module, FLAG_HI_SLOT_FIRST, charge_type, 8, 0)]).await.unwrap();
+    assert!(infinity_storage::dao::items::combat::apply_loads(&f.db, f.ship, &[(module, FLAG_HI_SLOT_FIRST, charge_type, 8, 0, None)]).await.unwrap());
     let key = items::charges::LoadedSlotKey { ship: f.ship, module, flag: FLAG_HI_SLOT_FIRST };
     let result = catch_scenario(async { tokio::time::timeout(std::time::Duration::from_secs(30), async {
         let fit = Fit::load_in_space(&f.db, &f.world, f.system, f.owner, f.ship).await.ok().unwrap();

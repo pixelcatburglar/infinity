@@ -112,6 +112,7 @@ impl Fit {
             }
         }
         let character = char_id.map(|_| character::CharacterInputs {
+            clone_state: character_snapshot.as_ref().map(infinity_service::skills::CloneState::from_character).unwrap_or_default(),
             at, attributes: character, trained, installations, brain: brain_inputs });
         let ship_id = (ship > 0 && sde.types.get(ship_type).and_then(|data| data.category_id) == Some(CATEGORY_SHIP)).then_some(ship);
         let charged: HashMap<i32, &infinity_storage::dao::items::charges::Charge> = charges.iter().map(|r| (r.flag_id, r)).collect();
@@ -120,14 +121,20 @@ impl Fit {
             let charge = charged.get(&m.flag_id);
             (charge.is_some() || pendings.contains(&m.flag_id)).then_some(crate::space::combat::loaded::LoadedSeed {
                 module: m.item_id, flag: m.flag_id, type_id: charge.map(|c| c.type_id),
+                binding_owner: charge.and_then(|c| c.binding_owner),
                 quantity: charge.map_or(0, |c| c.quantity), pending: pendings.contains(&m.flag_id) })
         }).collect();
         let module_flags = modules.iter().map(|module| (module.item_id, module.flag_id)).collect();
         let bank_masters = snapshot.banks;
         let cycle_cargo = Default::default();
-        let mut fit = Fit { dogma: infinity_dogma::Evaluator::new(sde, nodes, ship_id), projection_revision: None, drone_projection_revision: None, character, character_at: at, charge_incarnations, loaded_seeds, cycle_cargo, module_flags, bank_masters };
+        let dynamic_candidates: Vec<_> = std::iter::once((Key::Ship, ship))
+            .chain(modules.iter().map(|item| (Key::Module(item.item_id), item.item_id)))
+            .chain(drones.iter().map(|item| (Key::Drone(item.item_id), item.item_id)))
+            .filter(|(key, _)| nodes.contains_key(key)).collect();
+        let mut fit = Fit { dogma: infinity_dogma::Evaluator::new(sde, nodes, ship_id), projection_revision: None, drone_projection_revision: None, character, character_at: at, charge_incarnations, loaded_seeds, cycle_cargo, module_flags, bank_masters, dynamic_items: HashMap::new() };
         Self::insert_projections(&mut fit.dogma, Key::Ship, projections);
         fit.rebuild_character_domain(at);
+        fit.load_dynamic_items(db, &dynamic_candidates).await?;
         fit.dogma.set_runtime_sources_sorted(runtime_sources);
         Ok(fit)
     }

@@ -150,9 +150,9 @@ async fn recovery_proves_complete_state_or_returns_unknown() {
     let locks = infinity_storage::dao::items::parent_locks::lock(&save, &[stored], &[infinity_storage::dao::items::parent_locks::LockRequest {
         item_id: stored, strength: infinity_storage::dao::items::parent_locks::LockStrength::Update,
     }]).await.unwrap();
-    infinity_storage::dao::items::transfers::hand_over(&save, &[infinity_storage::dao::items::transfers::Transfer {
+    assert!(infinity_storage::dao::items::transfers::hand_over(&save, &[infinity_storage::dao::items::transfers::Transfer {
         item_id: stored, owner: f.character, location: 1, flag: 0,
-    }], &[stored], &locks, &[]).await.unwrap();
+    }], &[stored], &locks, &[]).await.unwrap());
     assert!(position_moved(&save, stored, f.character, 1, [3.0; 3]).await.unwrap());
     assert!(select_moved(&save, f.character, f.account, f.old, stored, 1).await.unwrap());
     let Recovery::Committed { target, old: Some(old) } = recovery(&save, &plan(f.spare, f.other)).await.unwrap() else { panic!("expected committed stored boarding") };
@@ -162,9 +162,9 @@ async fn recovery_proves_complete_state_or_returns_unknown() {
     let locks = infinity_storage::dao::items::parent_locks::lock(&save, &[f.old], &[infinity_storage::dao::items::parent_locks::LockRequest {
         item_id: f.old, strength: infinity_storage::dao::items::parent_locks::LockStrength::Update,
     }]).await.unwrap();
-    infinity_storage::dao::items::transfers::hand_over(&save, &[infinity_storage::dao::items::transfers::Transfer {
+    assert!(infinity_storage::dao::items::transfers::hand_over(&save, &[infinity_storage::dao::items::transfers::Transfer {
         item_id: f.old, owner: f.character, location: f.spare, flag: infinity_core::consts::FLAG_SHIP_HANGAR,
-    }], &[f.old], &locks, &[]).await.unwrap();
+    }], &[f.old], &locks, &[]).await.unwrap());
     let capsule = infinity_storage::dao::items::creation::positioned(&save, infinity_core::consts::TYPE_CAPSULE, f.character, 1, [4.0; 3]).await.unwrap();
     assert!(select_moved(&save, f.character, f.account, f.old, capsule, 1).await.unwrap());
     let Recovery::Committed { target, old: None } = recovery(&save, &store).await.unwrap() else { panic!("expected committed store") };

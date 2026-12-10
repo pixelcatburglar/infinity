@@ -6,7 +6,7 @@ use infinity_service::call::{Call, CallError};
 
 async fn rpc(client: &mut Client, host: &Arc<reload::Host>, method: &str, args: &[Value]) -> Result<Value, CallError> {
     let kwargs = Value::None;
-    let call = Call { service: "shipAdaptionMgr", method, args, kwargs: &kwargs, bound: false, bind_params: None };
+    let call = Call { request: None, service: "shipAdaptionMgr", method, args, kwargs: &kwargs, bound: false, bind_params: None };
     dispatch_host(client, &call, host).await.expect("claimed adaptation method")
 }
 fn chip(type_id: i32, quantity: u32) -> Value {
@@ -336,7 +336,7 @@ async fn repository_script_inject_exchange_and_retained_read() {
         crate::lua::retained_adaption(&subject.content_namespace, &subject.content_version).unwrap();
     }
     let kwargs = Value::None;
-    let call = Call { service: "shipAdaptionMgr", method: "fetch_user_data", args: &[], kwargs: &kwargs, bound: false, bind_params: None };
+    let call = Call { request: None, service: "shipAdaptionMgr", method: "fetch_user_data", args: &[], kwargs: &kwargs, bound: false, bind_params: None };
     assert_eq!(crate::services::dispatch(&mut client, &call).await.unwrap(), Value::None);
     assert_eq!(client.outbox.len(), 1);
     let packet = client.outbox.pop().unwrap();
@@ -488,7 +488,7 @@ async fn opposite_order_exchanges_are_normalized_and_stale_request_rolls_back() 
     let prepare = |rows| {
         let args = [Value::Int(fixture.issuer), Value::List(rows)];
         let kwargs = Value::None;
-        let call = Call { service: "shipAdaptionMgr", method: "call_chip_exchange", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+        let call = Call { request: None, service: "shipAdaptionMgr", method: "call_chip_exchange", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
         let model::Request::Exchange { issuer, chips } = model::decode(&call, character.account, character.character, 2).unwrap() else { panic!("exchange") };
         assert_eq!(chips, vec![(fixture.chip, 1), (fixture.chip2, 1)]);
         let input = Input { definitions: pin.adaption().unwrap().clone(), item_type: None, quantity: 0, credit: None, issuer, chips: Arc::new(chips) };

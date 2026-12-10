@@ -77,6 +77,8 @@
 //! performance-testing mode; unloading does not run automatically.
 //! `/jetcan` moves a positive quantity from the caller's current cargo hold
 //! into a new two-hour container through ordinary launch, without player cooldown.
+//! `/dailygoals` bypasses general GM admission and uses persisted QA authority,
+//! the isolated-account allowlist and the caller's real selected online character.
 
 use infinity_service::call::{Call, CallError, CallResult, db_err, notify_error};
 use infinity_service::sql_pattern::matches_pattern;
@@ -110,6 +112,8 @@ mod npc_control;
 mod world;
 mod crimewatch;
 mod shutdown;
+mod daily_goals;
+mod character_profile;
 
 
 /// `game_schema.sql`: character balance is numeric(36, 2).
@@ -135,6 +139,9 @@ const QUANTITY_TRILLION: i64 = 1_000_000_000_000;
 
 const COMMANDS: &[(&str, &str)] = &[
     ("announce", messages::gm::GM_HELP_ANNOUNCE),
+    ("dailygoals", messages::gm::GM_HELP_DAILY_GOALS),
+    ("grantrename", messages::gm::character_profile::GM_HELP_GRANTRENAME),
+    ("grantrecustomize", messages::gm::character_profile::GM_HELP_GRANTRECUSTOMIZE),
     ("tr", messages::gm::GM_HELP_TELEPORT),
     ("dock", messages::gm::GM_HELP_DOCK),
     ("solar", messages::gm::GM_HELP_SOLAR),
@@ -342,7 +349,7 @@ async fn create(c: &mut Client, args: &[String]) -> Result<String, CallError> {
                 settlement.lock_roots_in(tx).await?;
                 settlement.settle_in(tx, outbox).await?;
                 if flag == FLAG_CARGO { settlement.refresh_cargo_on_commit(outbox); }
-                super::items::deposit(tx, &sde, outbox, &super::inventory::destination::Destination::owned(char_id, location, flag), type_id, qty, 0).await.map(|_| ())
+                super::items::deposit(tx, &sde, outbox, &super::inventory::destination::Destination::owned(char_id, location, flag), type_id, qty, 0, None).await.map(|_| ())
             })
         },
         |value, outbox| async move { crate::db::outbox::dispatch_client(value, outbox, c) },
@@ -500,6 +507,9 @@ async fn execute(c: &mut Client, call: &Call<'_>) -> Option<CallResult> {
     };
     let command = words.first().map(|s| s.to_lowercase()).unwrap_or_default();
     let args = words.get(1..).unwrap_or_default();
+    if command == "dailygoals" {
+        return Some(daily_goals::command(c, args).await.map(Value::unicode));
+    }
     if crate::lua::enabled() {
         if let Some(result) = crate::lua::command(c, &command, args).await {
             return Some(result.map(Value::unicode));
@@ -515,6 +525,8 @@ async fn execute(c: &mut Client, call: &Call<'_>) -> Option<CallResult> {
     }
     info!(target: "infinity_server::services::slash", user = c.login.user_id, "slash: /{line}");
     let result = match command.as_str() {
+        "grantrename" => character_profile::grant_rename(c, args).await,
+        "grantrecustomize" => character_profile::grant_recustomize(c, args).await,
         "announce" => announce::command(c, args),
         "tr" => transport::command(c, args).await,
         "dock" => transport::dock(c, args).await,

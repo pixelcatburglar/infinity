@@ -103,7 +103,8 @@ pub(super) async fn hit_bids(db: &(impl Executor + ?Sized), outbox: &mut (impl N
     let mut consumed = Vec::new();
     for (bid, q) in plan {
         let gross = bid.price.checked_mul(q).ok_or(infinity_core::isk::AmountError)?;
-        let net = gross.checked_sub(fees::apply_rate(gross, tax)?).ok_or(infinity_core::isk::AmountError)?;
+        let sales_tax = fees::apply_rate(gross, tax)?;
+        let net = gross.checked_sub(sales_tax).ok_or(infinity_core::isk::AmountError)?;
         let buyer = bid.char_id.unwrap_or(bid.at.owner);
         let buyer_party = TradeParty::from_order(&bid);
         let buyer_owner = buyer_party.map_or(bid.at.owner, |other| other.financial.id);
@@ -117,7 +118,12 @@ pub(super) async fn hit_bids(db: &(impl Executor + ?Sized), outbox: &mut (impl N
         if let Some(buyer_party) = buyer_party {
             assets::deliver(db, sde, outbox, buyer_party, incoming.at.id, incoming.type_id, q, bid.vault_user_id, bid.id, fill).await?;
         }
-        outbox.market_order_filled(fill, bid.id, buyer, seller, incoming.type_id, q, bid.price);
+        outbox.market_order_filled(bid.id, buyer, seller, incoming.type_id, q, bid.price, infinity_service::facts::MarketFillDetails {
+            fill_id: fill, buyer_issuer_id: bid.char_id, seller_issuer_id: incoming.char_id,
+            buyer_owner_id: buyer_owner, buyer_wallet_key: bid.wallet_key,
+            seller_owner_id: seller_owner.id, seller_wallet_key: seller_owner.wallet_key,
+            regional: incoming.scope == orders::MarketScope::Regional, gross, sales_tax, occurred_at: now,
+        });
         outbox.operation(MarketEffect::Sold { seller, quantity: q, type_id: incoming.type_id, station: incoming.at.id, value: gross.wire_isk(), order: bid.id });
         consumed.push((bid, q));
     }
@@ -172,6 +178,7 @@ pub(super) async fn lift_asks(db: &(impl Executor + ?Sized), outbox: &mut (impl 
         if from_wallet {
             infinity_storage::dao::wallets::journal::append(db, buyer_account, gross.checked_neg().ok_or(infinity_core::isk::AmountError)?, &journal_entry(buyer, REF_MARKET_TRANSACTION, buyer_owner.id, seller_owner, Some(ask.id), Some(fill), now, 0)).await.map_err(db_err)?;
         }
+        let mut sales_tax = infinity_core::isk::IskAmount::ZERO;
         if let Some(seller_party) = seller_party {
             let seller_account = seller_account.ok_or_else(|| CallError::Internal(anyhow::anyhow!("missing seller wallet account")))?;
             let tax = match seller_taxes.get(&seller) {
@@ -182,11 +189,17 @@ pub(super) async fn lift_asks(db: &(impl Executor + ?Sized), outbox: &mut (impl 
                     tax
                 }
             };
-            let net = gross.checked_sub(fees::apply_rate(gross, tax)?).ok_or(infinity_core::isk::AmountError)?;
+            sales_tax = fees::apply_rate(gross, tax)?;
+            let net = gross.checked_sub(sales_tax).ok_or(infinity_core::isk::AmountError)?;
             journal::credit_sale(db, outbox, seller_party.financial, seller_account, gross, net, &journal_entry(seller, REF_MARKET_TRANSACTION, buyer_owner.id, seller_owner, Some(ask.id), Some(fill), now, 1)).await?;
         }
         assets::deliver(db, sde, outbox, party, ask.at.id, incoming.type_id, q, incoming.vault_user_id, incoming.id, fill).await?;
-        outbox.market_order_filled(fill, ask.id, buyer, seller, incoming.type_id, q, ask.price);
+        outbox.market_order_filled(ask.id, buyer, seller, incoming.type_id, q, ask.price, infinity_service::facts::MarketFillDetails {
+            fill_id: fill, buyer_issuer_id: incoming.char_id, seller_issuer_id: ask.char_id,
+            buyer_owner_id: buyer_owner.id, buyer_wallet_key: buyer_owner.wallet_key,
+            seller_owner_id: seller_owner, seller_wallet_key: ask.wallet_key,
+            regional: incoming.scope == orders::MarketScope::Regional, gross, sales_tax, occurred_at: now,
+        });
         outbox.operation(MarketEffect::Bought { buyer, quantity: q, type_id: incoming.type_id, station: ask.at.id, value: gross.wire_isk(), order: ask.id });
         left -= q;
         spent = spent.checked_add(gross).ok_or(infinity_core::isk::AmountError)?;

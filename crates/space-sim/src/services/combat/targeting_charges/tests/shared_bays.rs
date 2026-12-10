@@ -36,7 +36,7 @@ async fn settings(f: &Fixture, host: i64, guest: i64, fleet_hangar: bool, mainte
 async fn reload(f: &mut Fixture, module: i64, source: i64, location: i64) -> CallResult {
     let args = [Value::Int(f.ship), Value::Int(module), Value::list([Value::Int(source)]), Value::Int(location)];
     let kwargs = Value::None;
-    let call = Call { service: "dogmaIM", method: "LoadAmmo", args: &args, kwargs: &kwargs, bound: true, bind_params: None };
+    let call = Call { request: None, service: "dogmaIM", method: "LoadAmmo", args: &args, kwargs: &kwargs, bound: true, bind_params: None };
     crate::services::dispatch(&mut f.client, &call).await
 }
 
@@ -144,18 +144,18 @@ async fn unload_into_foreign_box_rechecks_outer_hangar_and_ignores_claimed_owner
     let module_type = load_items(&f.db, &f.sde, ItemQuery::Id(module)).await.unwrap()[0].type_id;
     let second_flag = infinity_core::consts::FLAG_FITTING_FIRST + 1;
     let second = creation::rookie_ship(&f.db, module_type, f.owner, f.ship, second_flag).await.unwrap();
-    infinity_storage::dao::items::combat::apply_loads(&f.db, f.ship, &[
-        (module, infinity_core::consts::FLAG_FITTING_FIRST, charge_type, 2, 0),
-        (second, second_flag, charge_type, 2, 0),
-    ]).await.unwrap();
+    assert!(infinity_storage::dao::items::combat::apply_loads(&f.db, f.ship, &[
+        (module, infinity_core::consts::FLAG_FITTING_FIRST, charge_type, 2, 0, None),
+        (second, second_flag, charge_type, 2, 0, None),
+    ]).await.unwrap());
     let args = [Value::Int(f.ship), Value::list([Value::Int(module), Value::Int(second)]), Value::tuple([Value::Int(box_id), Value::Int(f.owner), Value::Int(i64::from(FLAG_HANGAR))])];
     let kwargs = Value::None;
-    let call = Call { service: "dogmaIM", method: "UnloadAmmo", args: &args, kwargs: &kwargs, bound: true, bind_params: None };
+    let call = Call { request: None, service: "dogmaIM", method: "UnloadAmmo", args: &args, kwargs: &kwargs, bound: true, bind_params: None };
     settings(&f, host, guest, false, true).await;
     let before = f.client.outbox.len();
     assert!(crate::services::dispatch(&mut f.client, &call).await.is_err());
-    assert_eq!(loaded(&f.db, f.ship, infinity_core::consts::FLAG_FITTING_FIRST).await.unwrap(), Some((charge_type, 2)));
-    assert_eq!(loaded(&f.db, f.ship, second_flag).await.unwrap(), Some((charge_type, 2)));
+    assert_eq!(loaded(&f.db, f.ship, infinity_core::consts::FLAG_FITTING_FIRST).await.unwrap(), Some((charge_type, 2, None)));
+    assert_eq!(loaded(&f.db, f.ship, second_flag).await.unwrap(), Some((charge_type, 2, None)));
     assert_eq!(f.client.outbox.len(), before);
     assert!(load_items(&f.db, &f.sde, ItemQuery::LocationFlagTypeOwnerStack(box_id, FLAG_HANGAR, charge_type, f.owner)).await.unwrap().is_empty());
     settings(&f, host, guest, true, false).await;
@@ -241,10 +241,10 @@ async fn stale_parent_case(variant: u8) {
     let module_type = load_items(&f.db, &f.sde, ItemQuery::Id(module)).await.unwrap()[0].type_id;
     let second_flag = infinity_core::consts::FLAG_FITTING_FIRST + 1;
     let second = creation::rookie_ship(&f.db, module_type, f.owner, f.ship, second_flag).await.unwrap();
-    infinity_storage::dao::items::combat::apply_loads(&f.db, f.ship, &[
-        (module, infinity_core::consts::FLAG_FITTING_FIRST, charge_type, 2, 0),
-        (second, second_flag, charge_type, 2, 0),
-    ]).await.unwrap();
+    assert!(infinity_storage::dao::items::combat::apply_loads(&f.db, f.ship, &[
+        (module, infinity_core::consts::FLAG_FITTING_FIRST, charge_type, 2, 0, None),
+        (second, second_flag, charge_type, 2, 0, None),
+    ]).await.unwrap());
     let old = load_items(&f.db, &f.sde, ItemQuery::Id(box_id)).await.unwrap().pop().unwrap();
     let config = crate::tests::database::test_database().to_pg_config().unwrap();
     let (mut connection, task) = config.connect(tokio_postgres::NoTls).await.unwrap();
@@ -257,7 +257,7 @@ async fn stale_parent_case(variant: u8) {
     let pid = crate::dao::items::parent_locks::tests::backend_pid(&tx).await;
     let args = [Value::Int(f.ship), Value::list([Value::Int(module), Value::Int(second)]), Value::tuple([Value::Int(box_id), Value::Int(guest), Value::Int(i64::from(FLAG_HANGAR))])];
     let kwargs = Value::None;
-    let call = Call { service: "dogmaIM", method: "UnloadAmmo", args: &args, kwargs: &kwargs, bound: true, bind_params: None };
+    let call = Call { request: None, service: "dogmaIM", method: "UnloadAmmo", args: &args, kwargs: &kwargs, bound: true, bind_params: None };
     let db = f.db.clone();
     let ship = f.ship;
     let owner = f.owner;
@@ -277,8 +277,8 @@ async fn stale_parent_case(variant: u8) {
     );
     assert!(result.is_err());
     assert_eq!(f.client.outbox.len(), before);
-    assert_eq!(loaded(&f.db, f.ship, infinity_core::consts::FLAG_FITTING_FIRST).await.unwrap(), Some((charge_type, 2)));
-    assert_eq!(loaded(&f.db, f.ship, second_flag).await.unwrap(), Some((charge_type, 2)));
+    assert_eq!(loaded(&f.db, f.ship, infinity_core::consts::FLAG_FITTING_FIRST).await.unwrap(), Some((charge_type, 2, None)));
+    assert_eq!(loaded(&f.db, f.ship, second_flag).await.unwrap(), Some((charge_type, 2, None)));
     assert!(load_items(&f.db, &f.sde, ItemQuery::LocationFlagTypeOwnerStack(box_id, FLAG_HANGAR, charge_type, f.owner)).await.unwrap().is_empty());
     f.cleanup().await;
 }
@@ -295,19 +295,19 @@ async fn unload_wrong_hold_type_preserves_magazine_and_pending() {
     let (mut f, _, module, charge_type, source) = shared_reload_fixture().await;
     let pending_id = infinity_storage::dao::items::pending_reloads::insert(
         &f.db, f.owner, f.ship, module, infinity_core::consts::FLAG_FITTING_FIRST,
-        charge_type, 1, FLAG_FLEET_HANGAR, f.ship,
+        charge_type, 1, FLAG_FLEET_HANGAR, f.ship, None,
     ).await.unwrap();
-    infinity_storage::dao::items::combat::apply_loads(&f.db, f.ship, &[(module, infinity_core::consts::FLAG_FITTING_FIRST, charge_type, 2, 0)]).await.unwrap();
+    assert!(infinity_storage::dao::items::combat::apply_loads(&f.db, f.ship, &[(module, infinity_core::consts::FLAG_FITTING_FIRST, charge_type, 2, 0, None)]).await.unwrap());
     f.set(f.ship, infinity_core::consts::dogma::ATTR_SPECIAL_FUEL_BAY_CAPACITY, 1_000_000.0).await;
     let args = [Value::Int(f.ship), Value::Int(module), Value::tuple([
         Value::Int(f.ship), Value::Int(f.owner), Value::Int(i64::from(infinity_core::consts::FLAG_SPECIALIZED_FUEL_BAY)),
     ])];
     let kwargs = Value::None;
-    let call = Call { service: "dogmaIM", method: "UnloadAmmo", args: &args, kwargs: &kwargs, bound: true, bind_params: None };
+    let call = Call { request: None, service: "dogmaIM", method: "UnloadAmmo", args: &args, kwargs: &kwargs, bound: true, bind_params: None };
     let before = f.client.outbox.len();
     assert!(crate::services::dispatch(&mut f.client, &call).await.is_err());
     assert_eq!(f.client.outbox.len(), before);
-    assert_eq!(loaded(&f.db, f.ship, infinity_core::consts::FLAG_FITTING_FIRST).await.unwrap(), Some((charge_type, 2)));
+    assert_eq!(loaded(&f.db, f.ship, infinity_core::consts::FLAG_FITTING_FIRST).await.unwrap(), Some((charge_type, 2, None)));
     let pending = infinity_storage::dao::items::pending_reloads::for_ship(&f.db, f.ship).await.unwrap();
     assert_eq!(pending.len(), 1);
     assert_eq!(pending[0].reload_id, pending_id);
@@ -337,7 +337,7 @@ async fn foreign_fleet_hangar_rechecks_live_fleet_membership() {
     let params = Value::Int(fleet);
     let kwargs = Value::None;
     let args = [Value::Int(guest)];
-    let kick = Call { service: "fleetObjectHandler", method: "KickMember", args: &args, kwargs: &kwargs, bound: true, bind_params: Some(&params) };
+    let kick = Call { request: None, service: "fleetObjectHandler", method: "KickMember", args: &args, kwargs: &kwargs, bound: true, bind_params: Some(&params) };
     crate::services::dispatch(&mut f.client, &kick).await.unwrap();
     assert!(!crate::services::fleets::same_fleet(f.owner, guest));
     let before = f.client.outbox.len();
@@ -374,7 +374,7 @@ async fn taking_source_box_settles_actor_reservation_before_custody_transfer() {
     let bind = Value::tuple([Value::Int(f.ship)]);
     let args = [Value::Int(box_id), Value::Int(host)];
     let kwargs = Value::Dict(vec![(Value::str("flag"), Value::Int(i64::from(FLAG_CARGO)))]);
-    let call = Call { service: "invInventory", method: "Add", args: &args, kwargs: &kwargs, bound: true, bind_params: Some(&bind) };
+    let call = Call { request: None, service: "invInventory", method: "Add", args: &args, kwargs: &kwargs, bound: true, bind_params: Some(&bind) };
     crate::services::dispatch(&mut f.client, &call).await.unwrap();
     assert!(infinity_storage::dao::items::pending_reloads::for_ship(&f.db, f.ship).await.unwrap().is_empty());
     let after = load_items(&f.db, &f.sde, ItemQuery::Id(source)).await.unwrap().pop().unwrap();
@@ -407,12 +407,12 @@ async fn unload_shared_bay_notifies_actual_atomic_stack_receipt() {
             let id = infinity_storage::dao::items::transfers::insert(&f.db, charge_type, f.owner, host, FLAG_FLEET_HANGAR, quantity).await.unwrap();
             before.insert(id, quantity);
         }
-        infinity_storage::dao::items::combat::apply_loads(&f.db, f.ship, &[(module, flag, charge_type, 2, 0)]).await.unwrap();
+        assert!(infinity_storage::dao::items::combat::apply_loads(&f.db, f.ship, &[(module, flag, charge_type, 2, 0, None)]).await.unwrap());
         let args = [Value::Int(f.ship), Value::Int(module), Value::tuple([
             Value::Int(host), Value::Int(guest), Value::Int(i64::from(FLAG_FLEET_HANGAR)),
         ])];
         let kwargs = Value::None;
-        let call = Call { service: "dogmaIM", method: "UnloadAmmo", args: &args, kwargs: &kwargs, bound: true, bind_params: None };
+        let call = Call { request: None, service: "dogmaIM", method: "UnloadAmmo", args: &args, kwargs: &kwargs, bound: true, bind_params: None };
         crate::services::dispatch(&mut f.client, &call).await.unwrap();
         assert_eq!(loaded(&f.db, f.ship, flag).await.unwrap(), None);
         let rows: Vec<_> = load_items(&f.db, &f.sde, ItemQuery::Location(host)).await.unwrap().into_iter()
@@ -462,24 +462,24 @@ async fn selected_box_unload_refuses_without_room_then_deposits() {
     let capacity = crate::services::inventory::hold_storage::static_capacity(&f.sde, kind).unwrap();
     let box_id = creation::rookie_ship(&f.db, kind, guest, host, FLAG_FLEET_HANGAR).await.unwrap();
     let flag = infinity_core::consts::FLAG_FITTING_FIRST;
-    infinity_storage::dao::items::combat::apply_loads(&f.db, f.ship, &[(module, flag, charge_type, 2, 0)]).await.unwrap();
+    assert!(infinity_storage::dao::items::combat::apply_loads(&f.db, f.ship, &[(module, flag, charge_type, 2, 0, None)]).await.unwrap());
     let quantity = (capacity / unit).floor() as i64;
     let filler = infinity_storage::dao::items::transfers::insert(&f.db, charge_type, f.owner, box_id, FLAG_HANGAR, quantity).await.unwrap();
     let args = [Value::Int(f.ship), Value::Int(module), Value::tuple([
         Value::Int(box_id), Value::Int(guest), Value::Int(i64::from(FLAG_HANGAR)),
     ])];
     let kwargs = Value::None;
-    let call = Call { service: "dogmaIM", method: "UnloadAmmo", args: &args, kwargs: &kwargs, bound: true, bind_params: None };
+    let call = Call { request: None, service: "dogmaIM", method: "UnloadAmmo", args: &args, kwargs: &kwargs, bound: true, bind_params: None };
     let before = f.client.outbox.len();
     assert!(crate::services::dispatch(&mut f.client, &call).await.is_err());
-    assert_eq!(loaded(&f.db, f.ship, flag).await.unwrap(), Some((charge_type, 2)));
+    assert_eq!(loaded(&f.db, f.ship, flag).await.unwrap(), Some((charge_type, 2, None)));
     assert_eq!(f.client.outbox.len(), before);
     let unchanged = load_items(&f.db, &f.sde, ItemQuery::Id(filler)).await.unwrap().pop().unwrap();
     assert_eq!(unchanged.quantity, quantity);
     if quantity > 1 {
         f.db.execute("UPDATE game.items SET quantity=$2 WHERE item_id=$1", &[&filler, &(quantity - 1)]).await.unwrap();
         assert!(crate::services::dispatch(&mut f.client, &call).await.is_err());
-        assert_eq!(loaded(&f.db, f.ship, flag).await.unwrap(), Some((charge_type, 2)));
+        assert_eq!(loaded(&f.db, f.ship, flag).await.unwrap(), Some((charge_type, 2, None)));
         assert_eq!(f.client.outbox.len(), before);
         assert_eq!(load_items(&f.db, &f.sde, ItemQuery::Id(filler)).await.unwrap()[0].quantity, quantity - 1);
     }
@@ -508,7 +508,7 @@ async fn selected_unload_locks_box_before_module() {
     let flag = infinity_core::consts::FLAG_FITTING_FIRST + 1;
     let module_type = load_items(&f.db, &f.sde, ItemQuery::Id(original_module)).await.unwrap()[0].type_id;
     let module = creation::rookie_ship(&f.db, module_type, f.owner, f.ship, flag).await.unwrap();
-    infinity_storage::dao::items::combat::apply_loads(&f.db, f.ship, &[(module, flag, charge_type, 2, 0)]).await.unwrap();
+    assert!(infinity_storage::dao::items::combat::apply_loads(&f.db, f.ship, &[(module, flag, charge_type, 2, 0, None)]).await.unwrap());
     let fit = crate::services::fit::Fit::load(&f.db, f.sde.clone(), f.owner, f.ship).await.unwrap();
     let condition = crate::services::combat::prepare_condition_with_fit(&f.db, f.ship, &fit.dogma).await.unwrap();
     let ship = f.ship;
@@ -526,7 +526,7 @@ async fn selected_unload_locks_box_before_module() {
             Value::Int(box_id), Value::Int(guest), Value::Int(i64::from(FLAG_HANGAR)),
         ])];
         let kwargs = Value::None;
-        let call = Call { service: "dogmaIM", method: "UnloadAmmo", args: &args, kwargs: &kwargs, bound: true, bind_params: None };
+        let call = Call { request: None, service: "dogmaIM", method: "UnloadAmmo", args: &args, kwargs: &kwargs, bound: true, bind_params: None };
         let result = crate::services::dispatch(&mut f.client, &call).await;
         (f, result)
     });

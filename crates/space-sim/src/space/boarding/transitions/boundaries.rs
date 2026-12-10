@@ -1,6 +1,8 @@
 //! Dock and transfer checkpoint settlements owned by `World`. Each entry
 //! defers its committed transition onto the source system actor, then runs the
 //! database transaction, publication and reconciliation from that boundary.
+//! Only an accepted stargate departure carries its gate ID through settlement;
+//! other shared transfers cannot publish a stargate fact.
 
 use super::*;
 
@@ -9,6 +11,9 @@ impl World {
         destination: station::Destination,
         transition: CombatTransition, market: infinity_economy::market::economy_lock::Guard,
         gate: tokio::sync::OwnedMutexGuard<()>, admission: crate::space::containment::ActorAdmission) -> Result<Item, CallError> {
+        if crate::services::abyssal::access::reserved(self.sde(), source_system) {
+            return Err(crate::services::abyssal::refusal(crate::services::abyssal::INVALID));
+        }
         let world = transition.world().ok_or_else(|| CallError::Internal(anyhow::anyhow!("system world stopped")))?;
         let (tx, rx) = tokio::sync::oneshot::channel();
         let identity = infinity_service::identity::Identity { char_id: character,
@@ -111,9 +116,15 @@ impl World {
     }
     pub(crate) async fn checkpoint_transfer(&self, db: Db, character: i64, ship: i64, source: i64, dest: i64,
         position: infinity_core::vector::V3, ancestry: (i64, i64), prepared: PreparedShip, cloak_until: Option<i64>,
-        transition: CombatTransition, market: infinity_economy::market::economy_lock::Guard,
+        transition: CombatTransition, market: Option<infinity_economy::market::economy_lock::Guard>,
         gates: Vec<tokio::sync::OwnedMutexGuard<()>>, admission: (crate::space::containment::ActorAdmission, Option<crate::space::containment::ActorAdmission>),
-        jump_cost: Option<crate::services::ship::jump_drive::Cost>) -> Result<(), CallError> {
+        jump_cost: Option<crate::services::ship::jump_drive::Cost>,
+        wormhole: Option<crate::services::exploration::sites::WormholeTransit>, source_gate: Option<i64>,
+        abyssal: Option<crate::services::abyssal::transfer::Intent>) -> Result<(), CallError> {
+        if abyssal.is_none() && (crate::services::abyssal::access::reserved(self.sde(), source)
+            || crate::services::abyssal::access::reserved(self.sde(), dest)) {
+            return Err(crate::services::abyssal::refusal(crate::services::abyssal::INVALID));
+        }
         let world = transition.world().ok_or_else(|| CallError::Internal(anyhow::anyhow!("system world stopped")))?;
         let (tx, rx) = tokio::sync::oneshot::channel();
         // Under the already-held source gate: resolve older bounty receipts,
@@ -137,7 +148,8 @@ impl World {
             expected: self.online_session(character),
             facts: transition.facts.clone(), bounties,
             scope: transition.scopes.iter().find(|(owner, _)| *owner == character).map(|(_, scope)| *scope),
-            direct_jump: jump_cost.is_some(),
+            direct_jump: jump_cost.is_some() || wormhole.is_some() || abyssal.is_some(),
+            abyssal: abyssal.clone(),
             cloak_until, receipt: Mutex::new(Some(tx)), admission,
         });
         let submitted = self.with(source, move |s| s.defer_condition_transition(transition, move |mut transition| async move {
@@ -207,6 +219,8 @@ impl World {
                     let facts = plan.facts.clone();
                     let plan = plan.clone();
                     let jump_cost = jump_cost.clone();
+                    let wormhole = wormhole.clone();
+                    let abyssal = abyssal.clone();
                     let sde = world.sde().clone();
                     Box::pin(async move {
                         infinity_storage::dao::characters::selection::lock_character(tx, character).await.map_err(infinity_service::call::db_err)?;
@@ -221,6 +235,11 @@ impl World {
                         let cargo = if let Some(cost) = &jump_cost {
                             Some(cost.spend(tx, outbox, &sde, character, ship).await?)
                         } else { None };
+                        let wormhole_id = wormhole.as_ref().map(|transit| transit.site_id());
+                        let wormhole = match &wormhole {
+                            Some(transit) => Some(transit.write(tx).await?),
+                            None => None,
+                        };
                         infinity_storage::dao::characters::clones::end_recloner_arrival(tx, character, ship).await.map_err(infinity_service::call::db_err)?;
                         infinity_storage::dao::items::ship::position(tx, ship, dest, position).await.map_err(infinity_service::call::db_err)?;
                         if let Some(bounties) = &plan.bounties {
@@ -229,22 +248,42 @@ impl World {
                         if source != dest {
                             infinity_storage::dao::characters::ship::location(tx, character, dest, ancestry.0, ancestry.1).await.map_err(infinity_service::call::db_err)?;
                         }
+                        if let Some(intent) = &abyssal { intent.write_in(tx, outbox).await?; }
                         if let Some((occurrence, now)) = occurrence {
                             if infinity_storage::dao::map_telemetry::append(tx, infinity_storage::dao::map_telemetry::EventSource::JumpOccurrence, occurrence, dest, now, infinity_storage::dao::map_telemetry::EventKind::Jump).await.map_err(infinity_service::call::db_err)? {
                                 infinity_storage::dao::map_telemetry::record_visit(tx, character, dest, now).await.map_err(infinity_service::call::db_err)?;
                             }
                             outbox.event_from(crate::db::outbox::SourceKey::new("Jumped", occurrence),
                                 crate::lua::events::GameEvent::Jumped { char_id: character, ship_id: ship, from_system_id: source, to_system_id: dest });
+                            // Jumped also serves non-gate transfers. Preserve that
+                            // contract while publishing exact legacy travel sources.
+                            if let Some(wormhole_id) = wormhole_id {
+                                outbox.event_from(crate::db::outbox::SourceKey::new("WormholeEntered", occurrence),
+                                    crate::lua::events::GameEvent::WormholeEntered {
+                                        char_id: character, ship_id: ship, wormhole_id,
+                                        from_system_id: source, to_system_id: dest, occurred_at: now,
+                                    });
+                            } else if let Some(gate_id) = source_gate {
+                                outbox.event_from(crate::db::outbox::SourceKey::new("StargateJumped", occurrence),
+                                    crate::lua::events::GameEvent::StargateJumped {
+                                        char_id: character, ship_id: ship, gate_id: Some(gate_id),
+                                        from_system_id: source, to_system_id: dest, occurred_at: now,
+                                    });
+                            }
                         }
-                        Ok((written, cargo))
+                        Ok((written, cargo, wormhole))
                     })
-                }, |(written, cargo), outbox| {
+                }, |(written, cargo, committed_wormhole), outbox| {
                     let plan = &plan;
                     let world = &world;
                     let settled_loaded = settled_loaded.clone();
                     let sender = sender.as_ref();
+                    let wormhole = wormhole.as_ref();
                     async move {
                     if let Some(bounties) = &plan.bounties { let _ = bounties.acknowledge(world).await; }
+                    if let (Some(transit), Some(committed)) = (wormhole, committed_wormhole) {
+                        transit.publish(world, committed).await;
+                    }
                     acknowledge_facts(world, source, plan.facts.clone(), written.clone()).await;
                     let mut snapshot = plan.snapshot.clone();
                     if written.saved(ship) { snapshot.saved_revision = snapshot.revision; }
@@ -310,6 +349,10 @@ impl World {
         gates: Vec<tokio::sync::OwnedMutexGuard<()>>,
         admission: (crate::space::containment::ActorAdmission, Option<crate::space::containment::ActorAdmission>),
         cost: crate::services::ship::bridges::Cost) -> Result<(), CallError> {
+        if crate::services::abyssal::access::reserved(self.sde(), source)
+            || crate::services::abyssal::access::reserved(self.sde(), dest) {
+            return Err(crate::services::abyssal::refusal(crate::services::abyssal::INVALID));
+        }
         if !prepared.valid_transfer(&transition.entries[0].1) {
             return Err(infinity_service::call::notify_error(infinity_core::messages::ship::JUMP_SOURCE_UNAVAILABLE));
         }
@@ -331,6 +374,7 @@ impl World {
             expected: self.online_session(character), facts: transition.facts.clone(), bounties,
             scope: transition.scopes.iter().find(|(owner, _)| *owner == character).map(|(_, scope)| *scope),
             direct_jump: true, cloak_until: Some(cloak_until), receipt: Mutex::new(Some(tx)), admission,
+            abyssal: None,
         });
         let submitted = self.with(source, move |s| s.defer_condition_transition(transition, move |mut transition| async move {
             let mut loaded = transition.held_loaded.take();

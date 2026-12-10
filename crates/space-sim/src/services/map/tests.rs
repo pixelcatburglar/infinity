@@ -3,7 +3,7 @@ use {infinity_storage::dao::map_telemetry::{History, Visit}}; use infinity_servi
 use marshal::Value;
 
 fn call<'a>(method: &'a str, args: &'a [Value], kwargs: &'a Value) -> Call<'a> {
-    Call { service: "map", method, args, kwargs, bound: false, bind_params: None }
+    Call { request: None, service: "map", method, args, kwargs, bound: false, bind_params: None }
 }
 fn wire(value: Value) -> Value { marshal::loads(&marshal::dumps(&value)).unwrap() }
 

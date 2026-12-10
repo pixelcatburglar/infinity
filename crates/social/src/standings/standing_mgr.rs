@@ -1,5 +1,5 @@
-//! standingMgr answers standingsvc using game.standings and game.standing_history;
-//! corporation standings are not modelled.
+//! standingMgr answers standingsvc using game.standings and game.standing_history.
+//! Corporation totals and compositions share the authored current-member policy.
 //!
 //! `GetStandingTransactions(fromID, toID)` returns the character's journal rows
 //! for one owner pair, newest first, as the keyval records
@@ -45,15 +45,15 @@ async fn transactions(db: &(impl Executor + ?Sized), me: i64, call: &Call<'_>) -
     })))
 }
 
-pub async fn dispatch(db: &(impl Executor + ?Sized), me: i64, call: &Call<'_>) -> Option<CallResult> {
+pub async fn dispatch(db: &(impl Executor + ?Sized), sde: &infinity_sde::Sde, me: i64, policy: &super::policy::Policy, now: i64, call: &Call<'_>) -> Option<CallResult> {
     Some(match call.method {
         "GetCharStandings" => match infinity_storage::dao::characters::standings::list(db, me).await {
             Ok(rows) => Ok(rowset(&["fromID", "standing"], rows.iter().map(|r| vec![Value::Int(r.from_id), Value::Float(r.standing)]).collect())),
             Err(e) => Err(db_err(e)),
         },
-        "GetCorpStandings" => Ok(rowset(&["fromID", "standing"], vec![])),
+        "GetCorpStandings" => super::corporation::standings(db, sde, me, policy, now).await,
         "GetStandingTransactions" => transactions(db, me, call).await,
-        "GetStandingCompositions" => Ok(Value::list([])),
+        "GetStandingCompositions" => super::corporation::compositions(db, sde, call.args, policy, now).await,
         _ => return None,
     })
 }

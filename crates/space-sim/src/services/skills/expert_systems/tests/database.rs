@@ -387,35 +387,40 @@ async fn manual_install_and_remove_preserve_training_deadline_and_banked_sp() {
  
 #[tokio::test]
 #[ignore = "requires INFINITY_TEST_DATABASE_URL pointing to a dedicated initialized database with SDE"]
-async fn alpha_authority_installation_projects_virtual_skill_without_mutating_training() {
+async fn alpha_authority_item_installation_renewal_and_expiry_refresh_live_skills() {
     use std::sync::Arc;
-    use infinity_core::consts::GM_ROLES;
-    use {infinity_storage::dao::{accounts::subscriptions, skills::{history, training}}, crate::{services::{subscriptions::{management}}, space::World}}; use infinity_service::subscriptions as rules; use infinity_service::identity::Identity; use infinity_service::skills as effective;
+    use infinity_core::consts::{FILETIME_DAY, FLAG_HANGAR, GM_ROLES};
+    use {infinity_storage::dao::{accounts::subscriptions, items::{loading::ItemQuery, transfers}, skills::{history, training}}, crate::{services::subscriptions::management, space::World}};
+    use infinity_service::{identity::Identity, skills as effective, subscriptions as rules};
 
     let db = connected().await;
     let sde = Arc::new(crate::sde::load(&db).await.unwrap());
     let definition = sde.expert_systems.iter()
-        .find(|definition| !definition.hidden && !definition.retired && definition.skills.iter().any(|(_, level)| *level > 0))
+        .find(|definition| !definition.hidden && !definition.retired && definition.duration_filetime <= FILETIME_DAY * 30 && definition.skills.iter().any(|(_, level)| *level > 0))
         .expect("installable expert system with a skill grant");
     let expert_type_id = definition.type_id;
     let &(skill, grant_level) = definition.skills.iter().find(|(_, level)| *level > 0).unwrap();
+    let duration = definition.duration_filetime;
+    let station = sde.map.stations().next().expect("SDE station").station_id;
     let fixture = crate::services::tests::fixture::create(&db).await.unwrap();
     let test_db = db.clone();
     let mut recipient = None;
     let result = crate::tests::catch_scenario(async {
         let now = infinity_core::time::filetime_now();
-        training::starting_skill(&test_db, fixture.character, skill, 0, 123).await.unwrap();
+        // The fixture has no trained skills: all qualification must come from the item.
         let before_skills = training::current(&test_db, fixture.character).await.unwrap();
+        assert!(before_skills.is_empty());
         let before_history: Vec<_> = history::list(&test_db, fixture.character, 50).await.unwrap().into_iter()
             .map(|row| (row.skill_type_id, row.event_type_id, row.absolute_points, row.log_date))
             .collect();
         let world = World::new(test_db.clone(), sde.clone(), 1);
-        let identity = Identity { char_id: fixture.character, ship_id: None, corp_id: 0, station_id: None, system_id: None };
+        let identity = Identity { char_id: fixture.character, ship_id: None, corp_id: 0, station_id: Some(station), system_id: None };
 
         management::set(&test_db, &world, fixture.account, GM_ROLES, fixture.account, rules::ALPHA, None, 0).await.unwrap();
         let authority = subscriptions::by_user(&test_db, fixture.account).await.unwrap();
         assert_eq!(rules::current(&test_db, fixture.account, now).await.unwrap(), rules::ALPHA);
         assert_eq!(authority.grade, rules::ALPHA);
+        let item = transfers::insert(&test_db, expert_type_id, fixture.character, station, FLAG_HANGAR, 2).await.unwrap();
         let owner_ship = infinity_storage::dao::items::creation::rookie_ship(&test_db, infinity_core::consts::TYPE_CAPSULE, fixture.character, sde.map.stations().next().unwrap().station_id, infinity_core::consts::FLAG_HANGAR).await.unwrap();
         infinity_storage::dao::characters::selection::set_ship(&test_db, fixture.character, owner_ship).await.unwrap();
         recipient = Some({
@@ -427,12 +432,21 @@ async fn alpha_authority_installation_projects_virtual_skill_without_mutating_tr
         let before = effective::snapshot_at(&test_db, &sde, fixture.character, now).await.unwrap();
         assert_eq!(before.level(skill), 0);
         assert_eq!(live.read(move |fit| fit.dogma.value(Key::Skill(skill), ATTR_SKILL_LEVEL)).await, 0.0);
-        super::super::gm(&identity, &test_db, &world, &sde, true, expert_type_id, |_| Ok(())).await.unwrap();
+        let mut events = Vec::new();
+        super::super::consume(&identity, &test_db, &world, &sde, item, |event| { events.push(event); Ok(()) }).await.unwrap();
+        let first = expert::all(&test_db, fixture.character).await.unwrap();
+        assert_eq!(first.len(), 1);
+        assert_eq!(first[0].expires_at - first[0].installed_at, duration);
+        let remaining = infinity_service::items::load_items(&test_db, &sde, ItemQuery::Id(item)).await.unwrap();
+        assert_eq!(remaining[0].quantity, 1);
+        assert!(events.iter().any(|event| matches!(event,
+            crate::db::outbox::Notification::Pilot { event, args, .. }
+                if event == "OnExpertSystemsUpdated" && args[1] == marshal::Value::Bool(true))));
         let installed = effective::snapshot_at(&test_db, &sde, fixture.character, infinity_core::time::filetime_now()).await.unwrap();
         assert!(installed.level(skill) >= grant_level);
         assert!(installed.level(skill) > before.level(skill));
         assert_eq!(installed.get(skill).unwrap().virtual_level, Some(grant_level));
-        assert!(installed.get(skill).unwrap().trained.as_ref() == before.get(skill).unwrap().trained.as_ref());
+        assert!(installed.get(skill).unwrap().trained.is_none());
         assert!(training::current(&test_db, fixture.character).await.unwrap() == before_skills);
         assert!(history::list(&test_db, fixture.character, 50).await.unwrap().into_iter()
             .map(|row| (row.skill_type_id, row.event_type_id, row.absolute_points, row.log_date))
@@ -444,8 +458,25 @@ async fn alpha_authority_installation_projects_virtual_skill_without_mutating_tr
             infinity_service::skills::project(&raw.trained, &raw.installations, fit.dogma.sde(), raw.at).get(skill).unwrap().virtual_level
         }).await, Some(grant_level));
 
-        super::super::remove(&identity, &test_db, &world, &sde, expert_type_id, |_| Ok(())).await.unwrap();
-        let reverted = effective::snapshot_at(&test_db, &sde, fixture.character, infinity_core::time::filetime_now()).await.unwrap();
+        events.clear();
+        super::super::consume(&identity, &test_db, &world, &sde, item, |event| { events.push(event); Ok(()) }).await.unwrap();
+        let renewed = expert::all(&test_db, fixture.character).await.unwrap();
+        assert_eq!(renewed.len(), 1);
+        assert_eq!(renewed[0].installed_at, first[0].installed_at);
+        assert_eq!(renewed[0].expires_at, first[0].expires_at + duration);
+        assert!(infinity_service::items::load_items(&test_db, &sde, ItemQuery::Id(item)).await.unwrap().is_empty());
+        assert!(events.iter().any(|event| matches!(event,
+            crate::db::outbox::Notification::Pilot { event, args, .. }
+                if event == "OnExpertSystemsUpdated" && args[1] == marshal::Value::Bool(false))));
+        let expires_at = renewed[0].expires_at;
+        assert_eq!(live.read(move |fit| fit.character_inputs().installations.into_iter()
+            .find(|row| row.type_id == expert_type_id).map(|row| row.expires_at)).await, Some(expires_at));
+        super::super::advance_expired(&test_db, &world, &sde, fixture.character, first[0].expires_at, |_| Ok(())).await.unwrap();
+        assert_eq!(live.read(move |fit| fit.dogma.value(Key::Skill(skill), ATTR_SKILL_LEVEL)).await, f64::from(grant_level));
+        assert_eq!(effective::snapshot_at(&test_db, &sde, fixture.character, expires_at - 1).await.unwrap().level(skill), grant_level);
+        events.clear();
+        super::super::advance_expired(&test_db, &world, &sde, fixture.character, expires_at, |event| { events.push(event); Ok(()) }).await.unwrap();
+        let reverted = effective::snapshot_at(&test_db, &sde, fixture.character, expires_at).await.unwrap();
         assert_eq!(reverted.level(skill), 0);
         assert!(training::current(&test_db, fixture.character).await.unwrap() == before_skills);
         assert!(history::list(&test_db, fixture.character, 50).await.unwrap().into_iter()
@@ -454,6 +485,10 @@ async fn alpha_authority_installation_projects_virtual_skill_without_mutating_tr
         assert!(infinity_storage::dao::skills::expert_systems::all(&test_db, fixture.character).await.unwrap().is_empty());
         assert_eq!(live.read(move |fit| fit.dogma.value(Key::Skill(skill), ATTR_SKILL_LEVEL)).await, 0.0);
         assert!(live.read(|fit| fit.character_inputs().installations.is_empty()).await);
+        assert!(events.iter().any(|event| matches!(event,
+            crate::db::outbox::Notification::Pilot { event, args, .. }
+                if event == "OnExpertSystemsUpdated" && args[1] == marshal::Value::Bool(false))));
+        assert_eq!(rules::current(&test_db, fixture.account, infinity_core::time::filetime_now()).await.unwrap(), rules::ALPHA);
     }).await;
     if let Some(live) = recipient {
         live.close().await;

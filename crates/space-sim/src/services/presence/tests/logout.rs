@@ -39,7 +39,7 @@ use {infinity_storage::dao::{characters, items}, crate::{db::Db, services::{comb
         test_world.with(system, move |s| {
             let membership = s.combat_membership_generation(ship_id).unwrap();
             assert!(s.publish_loaded_absolute(ship_id, membership, vec![crate::space::combat::loaded::LoadedSeed {
-                module: ship_id + 1, flag: 27, type_id: Some(TYPE_CAPSULE), quantity: 5, pending: false }]));
+                module: ship_id + 1, flag: 27, type_id: Some(TYPE_CAPSULE), quantity: 5, pending: false, binding_owner: None }]));
             let permit = s.hold_loaded_use(ship_id, ship_id + 1).unwrap();
             assert!(s.consume_loaded(permit).is_some());
         }).await.unwrap();
@@ -49,7 +49,7 @@ use {infinity_storage::dao::{characters, items}, crate::{db::Db, services::{comb
         });
         let identity = Identity { char_id: character, ship_id: Some(ship_id), corp_id: 1, station_id: None, system_id: Some(system) };
         let (notify_tx, _notify_rx) = tokio::sync::mpsc::unbounded_channel();
-        super::online(&identity, &test_world, &chat, notify_tx, None, OnlineSession {
+        super::online(&identity, &test_world, &chat, notify_tx, None, OnlineSession { corp_account_key: None,
             character_id: character, user_id: None, session_id: 0, ship_id: None, station_id: None, system_id: Some(system), corporation_id: Some(1),
             alliance_id: None, faction_id: None, fleet_id: None, role: 0, corporation_role: 0,
         });
@@ -86,7 +86,7 @@ use {infinity_storage::dao::{characters, items}, crate::{db::Db, services::{comb
             item_id: ship_id, type_id: TYPE_CAPSULE, owner_id: character, corporation_id: 1, alliance_id: 0, pos: position,
         }, character, 0.0).await.ok().unwrap();
         test_world.with(system, move |s| prepared.install(s, |s, ball| s.add_ship(ball))).await.unwrap();
-        let old_session = OnlineSession { character_id: character, user_id: None, session_id: 10, ship_id: Some(ship_id), station_id: None, system_id: Some(system), corporation_id: Some(1), alliance_id: None, faction_id: None, fleet_id: None, role: 0, corporation_role: 0 };
+        let old_session = OnlineSession { corp_account_key: None, character_id: character, user_id: None, session_id: 10, ship_id: Some(ship_id), station_id: None, system_id: Some(system), corporation_id: Some(1), alliance_id: None, faction_id: None, fleet_id: None, role: 0, corporation_role: 0 };
         let (old_tx, _old_rx) = tokio::sync::mpsc::unbounded_channel();
         super::online(&identity, &test_world, &chat, old_tx, None, old_session.clone());
         let (ctx_tx, _ctx_rx) = tokio::sync::mpsc::unbounded_channel();

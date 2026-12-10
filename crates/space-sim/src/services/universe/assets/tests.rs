@@ -67,7 +67,7 @@ async fn roots_counts_search_and_wire_rows_share_the_same_visibility() {
     assert_eq!(snapshot.locations(AssetRootKind::Office, None).len(), 2);
     let kwargs = Value::None;
     let args = [Value::Int(corp), Value::Int(station_id), Value::str("offices")];
-    let call = Call { service: "corpmgr", method: "GetAssetInventoryForLocation", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+    let call = Call { request: None, service: "corpmgr", method: "GetAssetInventoryForLocation", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
     let result = services::dispatch(&mut client, &call).await.unwrap();
     let decoded = marshal::loads(&marshal::dumps(&result)).unwrap();
     let Value::Reduce { data, .. } = decoded else { panic!("expected CRowset") };
@@ -81,7 +81,7 @@ async fn roots_counts_search_and_wire_rows_share_the_same_visibility() {
     assert_eq!(rows.len(), 2);
     assert!(rows.iter().any(|row| descriptor.get(row, "itemID") == Some(Value::Int(public))));
     let search = [Value::str("offices"), Value::None, Value::None, Value::Int(i64::from(ty)), Value::Int(4)];
-    let call = Call { service: "corpmgr", method: "SearchAssets", args: &search, kwargs: &kwargs, bound: false, bind_params: None };
+    let call = Call { request: None, service: "corpmgr", method: "SearchAssets", args: &search, kwargs: &kwargs, bound: false, bind_params: None };
     let locations = services::dispatch(&mut client, &call).await.unwrap();
     assert_eq!(locations.items().unwrap().len(), 1);
     db.execute("UPDATE game.items SET quantity=$2 WHERE item_id=$1", &[&public, &(infinity_core::consts::CLIENT_MAX_SHORT_AMOUNT + 1)]).await.unwrap();

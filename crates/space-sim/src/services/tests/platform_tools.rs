@@ -32,7 +32,7 @@ async fn platform_tools_dispatch_preserves_identity_and_state() {
                 ("faceverifyMgr", "FaceVerifySucceed", vec![Value::str("fixture-aeid"), Value::str("fixture-reference"), Value::str("fixture-ticket")]),
                 ("webviewAuthService", "GetWebviewForwardToken", vec![Value::str("ceve-mahjong-server")]),
             ] {
-                let call = Call { service, method, args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+                let call = Call { request: None, service, method, args: &args, kwargs: &kwargs, bound: false, bind_params: None };
                 let Err(CallError::User { msg, dict }) = dispatch(&mut client, &call).await else { panic!("expected refusal for {service}.{method}") };
                 assert_eq!(msg, infinity_core::messages::MSG_CUSTOM_NOTIFY);
                 assert_eq!(dict, vec![("notify".into(), Value::unicode(infinity_core::messages::platform::AUTH_UNAVAILABLE))]);
@@ -57,7 +57,7 @@ async fn platform_tools_dispatch_preserves_identity_and_state() {
                 ("faceverifyMgr", "Unknown"), ("webviewAuthService", "Unknown"),
                 ("faceverifyMgr", "FaceVerifySuccess"), ("webviewAuthService", "GetWebviewForwardTokens"),
             ] {
-                let call = Call { service, method, args: &[], kwargs: &kwargs, bound: false, bind_params: None };
+                let call = Call { request: None, service, method, args: &[], kwargs: &kwargs, bound: false, bind_params: None };
                 assert_eq!(dispatch(&mut client, &call).await.unwrap(), Value::None, "{service}.{method}");
             }
             assert_eq!((client.login.user_id, client.login.user_name.clone(), client.login.role, client.login.client_id, client.login.session_id, client.login.language_id.clone()), login);

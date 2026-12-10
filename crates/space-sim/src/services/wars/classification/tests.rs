@@ -8,7 +8,7 @@ fn minimum_projection_handles_multiple_wars_and_missing_kills() {
         projections::Projection { kill_id: 1, war_id: 7, attacker_side: 2, defender_side: 3 },
         projections::Projection { kill_id: 2, war_id: 8, attacker_side: 3, defender_side: 2 },
     ];
-    let result = crate::services::crimewatch::killmails::minimum_wars(&projections);
+    let result = infinity_service::killmails::minimum_wars(&projections);
     assert_eq!(result.get(&1), Some(&7));
     assert_eq!(result.get(&2), Some(&8));
     assert_eq!(result.get(&3), None);
@@ -45,7 +45,7 @@ async fn boundaries_multiple_wars_and_affiliation_history() {
     let attackers: Vec<_> = [1, 2, 3, 1].into_iter().map(|i| Affiliation { character: characters[i], corporation: corps[i], alliance: None }).collect();
     index(&tx, kill, corps[0], Some(alliance), &attackers, 4).await.unwrap();
     let indexed = projections::by_kills(&tx, &[kill]).await.unwrap();
-    let minimum = crate::services::crimewatch::killmails::minimum_wars(&indexed);
+    let minimum = infinity_service::killmails::minimum_wars(&indexed);
     assert_eq!(minimum.get(&kill), Some(&first.war_id.min(second.war_id)));
     assert_eq!(minimum.get(&-kill), None);
     assert_eq!(indexed.len(), 2);

@@ -34,6 +34,8 @@ const BOUNTY_GROUP: i32 = 10;
 const PLACED_CHARACTER: i32 = 112;
 const PLACED_CORPORATION: i32 = 113;
 const PLACED_ALLIANCE: i32 = 114;
+/// Client appConst.refBounty.
+const REF_BOUNTY: i32 = 16;
 
 pub fn row(b: &dao::Bounty) -> Value {
     keyval([("targetID", Value::Int(b.target_id)), ("bounty", Value::Float(b.amount)),
@@ -61,7 +63,11 @@ pub async fn add_in(
     let owner = infinity_storage::dao::characters::social::owners(db, &[target], CHARACTER as i64, CORPORATION as i64, ALLIANCE as i64).await.map_err(db_err)?.pop().ok_or_else(|| notify_error(messages::bounty::UNKNOWN_OWNER))?;
     let kind = owner.type_id as i16;
     if !valid_amount(kind, amount) { return Err(notify_error(messages::bounty::INVALID_BOUNTY_AMOUNT)); }
-    wallets::debit(db, outbox, me, infinity_core::isk::IskAmount::from_isk(amount)?).await?;
+    wallets::journal::debit(db, outbox, wallets::ownership::FinancialOwner::cash(me), infinity_core::isk::IskAmount::from_isk(amount)?, &infinity_storage::dao::wallets::journal::Entry {
+        actor_id: me, entry_type_id: REF_BOUNTY, owner_id1: me, owner_id2: infinity_core::consts::OWNER_DED,
+        reference_id: target, created_at: now, description: "Player bounty placement",
+        market_transaction_id: None, order_id: None, side: 0,
+    }).await?;
     if !dao::add(db, target, kind, amount, MAX_BOUNTY).await.map_err(db_err)? { return Err(notify_error(messages::bounty::INVALID_BOUNTY_AMOUNT)); }
     dao::contribute(db, target, me, amount, now).await.map_err(db_err)?;
     let type_id = match kind { CHARACTER => PLACED_CHARACTER, CORPORATION => PLACED_CORPORATION, _ => PLACED_ALLIANCE };

@@ -4,6 +4,8 @@
 //! Custody and payer fields are persisted; policy, transactions and notifications remain with callers.
 //! Installed jobs transition to ready only when due; cancellation is installed-only.
 
+pub mod map;
+
 use std::collections::HashMap;
 use infinity_core::consts::{BLUEPRINT_COPY_QUANTITY, BLUEPRINT_INFINITE_RUNS, INDUSTRY_JOB_STATUS_INSTALLED, INDUSTRY_JOB_STATUS_READY, MAX_STACK_QUANTITY};
 use crate::Executor;
@@ -20,17 +22,18 @@ const SET_BLUEPRINT_SQL: &str = "INSERT INTO game.blueprints (item_id, material_
 const JOB_SELECT: &str = "SELECT job_id, installer_id, owner_id, activity_id, blueprint_id, blueprint_type_id, blueprint_copy, facility_id,
         solar_system_id, runs, licensed_runs, successful_runs, product_type_id, optional_type_id, cost, probability, time_seconds,
         start_date, end_date, completed_date, completed_by, status, input_location_id, input_flag_id, output_location_id, output_flag_id,
-        wallet_owner_id, wallet_account_key, blueprint_location_id, blueprint_flag_id
+        wallet_owner_id, wallet_account_key, blueprint_location_id, blueprint_flag_id, soul_bound_owner_id
     FROM game.industry_jobs";
 const COUNTS_SQL: &str = "SELECT activity_id, count(*) AS count FROM game.industry_jobs WHERE installer_id = $1 AND status = $2 GROUP BY 1";
 const AVAILABLE_SQL: &str = "SELECT type_id, LEAST(sum(quantity), $4::bigint)::bigint AS quantity FROM game.items
-             WHERE owner_id = $1 AND location_id = $2 AND flag_id = $3 AND NOT singleton GROUP BY type_id";
+             WHERE owner_id = $1 AND location_id = $2 AND flag_id = $3 AND NOT singleton
+             AND NOT EXISTS (SELECT 1 FROM game.item_soul_bindings b WHERE b.item_id = game.items.item_id AND ($5::bigint IS NULL OR b.bound_owner_id <> $5)) GROUP BY type_id";
 const BUSY_SQL: &str = "SELECT EXISTS (SELECT 1 FROM game.industry_jobs WHERE blueprint_id = ANY($1) AND status = ANY($2)) AS exists";
 const INSERT_JOB_SQL: &str = "INSERT INTO game.industry_jobs (installer_id, owner_id, activity_id, blueprint_id, blueprint_type_id, blueprint_copy, facility_id,
                                                          solar_system_id, runs, licensed_runs, product_type_id, optional_type_id, cost, probability,
                                                          time_seconds, start_date, end_date, status, input_location_id, input_flag_id, output_location_id, output_flag_id,
-                                                         wallet_owner_id, wallet_account_key, blueprint_location_id, blueprint_flag_id)
-                         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26) RETURNING job_id";
+                                                         wallet_owner_id, wallet_account_key, blueprint_location_id, blueprint_flag_id, soul_bound_owner_id)
+                         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27) RETURNING job_id";
 const DELETE_BLUEPRINT_SQL: &str = "DELETE FROM game.blueprints WHERE item_id = ANY($1)";
 const INSERT_COPY_SQL: &str = "INSERT INTO game.items (type_id, owner_id, location_id, flag_id, quantity, singleton) VALUES ($1, $2, $3, $4, $5, true) RETURNING item_id";
 const DELIVER_SQL: &str = "UPDATE game.industry_jobs SET status = $2, successful_runs = $3, completed_date = $4, completed_by = $5 WHERE job_id = $1 AND status = $6";
@@ -62,6 +65,7 @@ pub struct Job {
     pub completed: Option<i64>, pub completed_by: Option<i64>, pub status: i32,
     pub input_location: i64, pub input_flag: i32, pub output_location: i64, pub output_flag: i32,
     pub wallet_owner: i64, pub wallet_account_key: i32, pub blueprint_location: i64, pub blueprint_flag: i32,
+    pub soul_bound_owner: Option<i64>,
 }
 impl Job {
     fn from_row(r: &Row) -> Self {
@@ -74,7 +78,8 @@ impl Job {
             input_location: r.get("input_location_id"), input_flag: r.get("input_flag_id"),
             output_location: r.get("output_location_id"), output_flag: r.get("output_flag_id"),
             wallet_owner: r.get("wallet_owner_id"), wallet_account_key: r.get("wallet_account_key"),
-            blueprint_location: r.get("blueprint_location_id"), blueprint_flag: r.get("blueprint_flag_id") }
+            blueprint_location: r.get("blueprint_location_id"), blueprint_flag: r.get("blueprint_flag_id"),
+            soul_bound_owner: r.get("soul_bound_owner_id") }
     }
 }
 struct CountRow { activity_id: i32, count: i64 }
@@ -118,15 +123,15 @@ pub async fn jobs_by_owner(ex: &(impl Executor + ?Sized), owner: i64, completed:
 pub async fn job_counts(ex: &(impl Executor + ?Sized), installer: i64, installed_status: i32) -> Result<HashMap<i32, i64>, crate::Error> {
     Ok(ex.query(COUNTS_SQL, &[&installer, &installed_status]).await?.iter().map(|r| { let r = CountRow::from_row(r); (r.activity_id, r.count) }).collect())
 }
-pub async fn available(ex: &(impl Executor + ?Sized), owner: i64, station: i64, flag: i32) -> Result<HashMap<i32, i64>, crate::Error> {
-    Ok(ex.query(AVAILABLE_SQL, &[&owner, &station, &flag, &MAX_STACK_QUANTITY]).await?.iter().map(|r| { let r = AvailableRow::from_row(r); (r.type_id, r.quantity) }).collect())
+pub async fn available(ex: &(impl Executor + ?Sized), owner: i64, station: i64, flag: i32, allowed_binding_owner: Option<i64>) -> Result<HashMap<i32, i64>, crate::Error> {
+    Ok(ex.query(AVAILABLE_SQL, &[&owner, &station, &flag, &MAX_STACK_QUANTITY, &allowed_binding_owner]).await?.iter().map(|r| { let r = AvailableRow::from_row(r); (r.type_id, r.quantity) }).collect())
 }
 pub async fn has_active_blueprint_job(ex: &(impl Executor + ?Sized), ids: &[i64]) -> Result<bool, crate::Error> {
     let statuses = [INDUSTRY_JOB_STATUS_INSTALLED, INDUSTRY_JOB_STATUS_READY];
     Ok(BusyRow::from_row(&ex.query_one(BUSY_SQL, &[&ids, &statuses.as_slice()]).await?).exists)
 }
 pub async fn insert_job(ex: &(impl Executor + ?Sized), job: &Job) -> Result<i64, crate::Error> {
-    Ok(JobIdRow::from_row(&ex.query_one(INSERT_JOB_SQL, &[&job.installer, &job.owner, &job.activity, &job.blueprint_id, &job.blueprint_type, &job.blueprint_copy, &job.facility, &job.system, &job.runs, &job.licensed_runs, &job.product_type, &job.optional_type, &job.cost, &job.probability, &job.time, &job.start, &job.end, &job.status, &job.input_location, &job.input_flag, &job.output_location, &job.output_flag, &job.wallet_owner, &job.wallet_account_key, &job.blueprint_location, &job.blueprint_flag]).await?).job_id)
+    Ok(JobIdRow::from_row(&ex.query_one(INSERT_JOB_SQL, &[&job.installer, &job.owner, &job.activity, &job.blueprint_id, &job.blueprint_type, &job.blueprint_copy, &job.facility, &job.system, &job.runs, &job.licensed_runs, &job.product_type, &job.optional_type, &job.cost, &job.probability, &job.time, &job.start, &job.end, &job.status, &job.input_location, &job.input_flag, &job.output_location, &job.output_flag, &job.wallet_owner, &job.wallet_account_key, &job.blueprint_location, &job.blueprint_flag, &job.soul_bound_owner]).await?).job_id)
 }
 pub async fn delete_blueprint_state(ex: &(impl Executor + ?Sized), ids: &[i64]) -> Result<u64, crate::Error> {
     ex.execute(DELETE_BLUEPRINT_SQL, &[&ids]).await

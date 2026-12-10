@@ -33,7 +33,7 @@ async fn evermarks_commands_use_exact_current_owners() {
         client.session.apply(vec![("corpid", Value::Int(decoy))]);
         let decoy_before = infinity_storage::dao::wallets::loyalty::balance(&test_db, decoy, CORP_HERALDRY).await.unwrap();
         let mut gm_rx = support::register_online(&client.world, OnlineSession::from_session(&client.session).unwrap());
-        let mut member_rx = support::register_online(&client.world, OnlineSession { character_id: member_fx.character, user_id: None, session_id: 0, ship_id: None, station_id: None, system_id: None, corporation_id: Some(corp), alliance_id: None, faction_id: None, fleet_id: None, role: 0, corporation_role: 0 });
+        let mut member_rx = support::register_online(&client.world, OnlineSession { corp_account_key: None, character_id: member_fx.character, user_id: None, session_id: 0, ship_id: None, station_id: None, system_id: None, corporation_id: Some(corp), alliance_id: None, faction_id: None, fleet_id: None, role: 0, corporation_role: 0 });
         let exact = 9_007_199_254_740_993_i64;
         let reply = support::rpc(&mut client, "/evermarks").await.unwrap();
         assert_eq!(reply.as_text().unwrap(), messages::gm::gm_evermarks_balance(gm_fx.character, false, 0));
@@ -62,7 +62,7 @@ async fn evermarks_commands_use_exact_current_owners() {
         assert!(support::rpc(&mut member_client, "/evermarks").await.is_err());
         member_client.login.role = GM_ROLES;
         fixture::assign_corporation(&test_db, member_fx.character, npc_corp, 0).await.unwrap();
-        let mut npc_rx = support::register_online(&member_client.world, OnlineSession { character_id: member_fx.character, user_id: None, session_id: 0, ship_id: None, station_id: None, system_id: None, corporation_id: Some(npc_corp), alliance_id: None, faction_id: None, fleet_id: None, role: 0, corporation_role: 0 });
+        let mut npc_rx = support::register_online(&member_client.world, OnlineSession { corp_account_key: None, character_id: member_fx.character, user_id: None, session_id: 0, ship_id: None, station_id: None, system_id: None, corporation_id: Some(npc_corp), alliance_id: None, faction_id: None, fleet_id: None, role: 0, corporation_role: 0 });
         support::rpc(&mut member_client, "/addcorpevermarks 3").await.unwrap();
         assert_eq!(infinity_storage::dao::wallets::loyalty::balance(&test_db, npc_corp, CORP_HERALDRY).await.unwrap(), Some(npc_before.unwrap_or(0) + 3));
         assert_eq!(npc_rx.try_recv().unwrap(), ("OnCorpLPChange".to_string(), vec![Value::str("lp"), Value::Int(CORP_HERALDRY)]));

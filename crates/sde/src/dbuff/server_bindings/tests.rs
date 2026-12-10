@@ -62,14 +62,14 @@ fn binding_preserves_every_native_row_and_unreplaced_collection() {
     // attributes the production binding validates.
     const AUTHORED: &[u8] = br#"{"schema":"industrial-invulnerability-bindings-v1","revision":"panic-postpercent-100","collections":[{"_key":3,"aggregateMode":"Minimum","operationName":"PostPercent","itemModifiers":[{"dogmaAttributeID":37}]},{"_key":58,"aggregateMode":"Minimum","operationName":"PostPercent","locationCategoryModifiers":[{"categoryID":18,"dogmaAttributeID":64},{"categoryID":18,"dogmaAttributeID":212}]}]}"#;
     let types = crate::types::Types::from_rows(vec![TypeRow {
-        type_id: 1, group_id: Some(100), category_id: Some(CATEGORY_DRONE), name: None, lower_name: None,
-        mass: None, capacity: None, volume: None, radius: None, portion_size: None, base_price: None,
+        type_id: 1, group_id: Some(100), category_id: Some(CATEGORY_DRONE), ship_class: None, name: None, lower_name: None,
+        mass: None, capacity: None, volume: None, radius: None, portion_size: None, base_price: None, meta_level: None,
         published: None, market_group_id: None, race_id: None, icon_id: None,
     }], vec![GroupRow { group_id: 100, category_id: Some(CATEGORY_DRONE), name: None, lower_name: None }],
         vec![], vec![], vec![], vec![]);
     let dogma = crate::dogma::Dogma::from_rows(
         [ATTR_MAX_VELOCITY, ATTR_DAMAGE_MULTIPLIER, ATTR_MISSILE_DAMAGE_MULTIPLIER].into_iter().map(|attribute_id| AttributeRow {
-            attribute_id, name: None, default_value: None, stackable: None,
+            attribute_id, name: None, default_value: None, stackable: None, high_is_good: None,
         }).collect(), vec![], vec![]);
     let rows = || vec![native(3, 3171), native(58, 3326), native(27, 37)];
     let original = Dbuffs::from_rows(rows(), AUTHORED).unwrap();

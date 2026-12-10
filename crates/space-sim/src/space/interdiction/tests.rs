@@ -114,3 +114,38 @@ fn field_generation_departure_and_alignment() {
     s.take(1);
     assert!(s.interdiction.by_module.is_empty());
 }
+
+#[test]
+fn newly_raised_field_intercepts_cruising_ship_but_not_live_immune_fit() {
+    let mut s = System::new(1, Arc::default(), 0);
+    let endpoint = [100.0 * AU, 0.0, 0.0];
+    for (id, immunity) in [(1, 0.0), (2, 1.0)] {
+        let mut ship = ball(id, Some(100 + id), 0.0);
+        ship.warp.factor = 3000;
+        ship.mode = MODE_WARP;
+        ship.activate_warp_to(0, endpoint);
+        s.insert(ship);
+        let fit = ship_fit(&[(ATTR_WARP_BUBBLE_IMMUNE, immunity)]);
+        s.install_condition(id, condition(&fit), fit);
+    }
+    for second in 1..=20 { s.tick(second * 1000); }
+    assert!(s.ball(1).unwrap().is_warping());
+    let before = s.ball(1).unwrap().pos;
+    s.insert(ball(3, None, endpoint[0]));
+    assert!(s.begin_interdiction(3, 30, Arc::new(AtomicBool::new(false)), 100_000.0));
+    s.tick(21_000);
+    assert_eq!(s.ball(1).unwrap().goto, [endpoint[0] - 100_000.0, 0.0, 0.0]);
+    assert_eq!(s.ball(2).unwrap().goto, endpoint);
+    assert!(s.ball(1).unwrap().pos[0] > before[0]);
+    assert!(s.ball(1).unwrap().pos[0] < endpoint[0] - 100_000.0);
+    assert_eq!(s.ball(1).unwrap().effect_stamp, 0);
+    for second in 22..=100 { s.tick(second * 1000); }
+    let landed = s.ball(1).unwrap().pos;
+    assert_eq!(s.ball(1).unwrap().mode, MODE_STOP);
+    assert!(dist(landed, [endpoint[0] - 100_000.0, 0.0, 0.0]) < 100.0);
+    // Once landed, a replacement field cannot pull it back into warp.
+    assert!(s.begin_interdiction(3, 31, Arc::new(AtomicBool::new(false)), 200_000.0));
+    s.tick(101_000);
+    assert_eq!(s.ball(1).unwrap().mode, MODE_STOP);
+    assert!(dist(s.ball(1).unwrap().pos, landed) < 100.0);
+}

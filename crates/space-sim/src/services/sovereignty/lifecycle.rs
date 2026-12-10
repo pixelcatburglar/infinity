@@ -1,7 +1,9 @@
 //! Guarded Hub claims, corporation transfers and durable self-destruction.
 //! Client entry points are `menuFunctions.py` transfer and destruct actions;
 //! ownership, captures and history use `game.sov_*` and physical `game.items`.
-//! Owned-Hub enemy capture and ordinary capital changes are not supported.
+//! Reinforcement and command-node endpoints share the same guarded capture authority.
+//! Foreign instance bindings reject ownership changes before capture or history
+//! writes; they are business refusals, not stale settlement failures.
 use infinity_core::consts::OWNER_UNOWNED;
 use {infinity_storage::{dao::{items::sovereignty as items, sovereignty::{capture::{self, CaptureRow}, history::{self, HistoryRow}, structures::HubRow, systems::{self, SystemChange}}}, Executor}, crate::{lua::content::PinnedPolicy}}; use infinity_service::call::{db_err, CallError};
 use super::HubPublication;
@@ -43,6 +45,9 @@ pub(crate) async fn neutralize_locked(
         || before.structure.system_id != system.system_id
         || ![before.x, before.y, before.z].into_iter().all(|v| v.is_some_and(f64::is_finite)) {
         return Err(db_err(anyhow::anyhow!("invalid neutralization state")));
+    }
+    if !infinity_service::soul_bound::transfer_allowed(ex, &[before.structure.item_id], neutral_owner).await? {
+        return Err(infinity_service::call::notify_error(infinity_core::messages::soul_bound::TRANSFER_FORBIDDEN));
     }
     let epoch = system.ownership_epoch.checked_add(1).ok_or_else(|| db_err(anyhow::anyhow!("ownership epoch overflow")))?;
     let revision = target.revision.checked_add(1).ok_or_else(|| db_err(anyhow::anyhow!("capture revision overflow")))?;
@@ -97,6 +102,7 @@ pub(crate) async fn neutralize_locked(
 pub(crate) enum CaptureOutcome {
     Claimed,
     Rejected { current: HubPublication, changes: Vec<infinity_storage::dao::sovereignty::sources::SourceChange> },
+    NodeRejected { node: Option<super::NodePublication>, changes: Vec<infinity_storage::dao::sovereignty::sources::SourceChange> },
 }
 
 /// Own the operation independently of the caller that delivered the frozen endpoint.
@@ -104,7 +110,16 @@ pub(crate) async fn claim(resources: super::Resources, observation: super::Captu
     tokio::spawn(async move {
         let now = infinity_core::time::filetime_now();
         loop {
-            match claim_owned(resources.clone(), observation.clone(), now).await {
+            let result = if infinity_storage::dao::sovereignty::nodes::read(&resources.db, observation.target.target_item_id).await.map_err(db_err)?.is_some() {
+                super::campaigns::settle(resources.clone(), observation.clone()).await
+            } else if infinity_storage::dao::sovereignty::structures::read(&resources.db, observation.target.target_item_id).await.map_err(db_err)?.is_none() {
+                Ok(CaptureOutcome::NodeRejected { node: None, changes: Vec::new() })
+            } else if observation.target.defender_team != OWNER_UNOWNED {
+                super::campaigns::reinforce(resources.clone(), observation.clone()).await
+            } else {
+                claim_owned(resources.clone(), observation.clone(), now).await
+            };
+            match result {
                 Err(error) if super::is_stale(&error) => continue,
                 result => return result,
             }
@@ -125,7 +140,7 @@ pub(super) fn endpoint_contributor(observation: &super::CaptureObservation, winn
 
 
 async fn claim_owned(resources: super::Resources, observation: super::CaptureObservation, now: i64) -> Result<CaptureOutcome, CallError> {
-    use {infinity_storage::dao::{characters::ship, corporations::registry, sovereignty::{policy as policy_dao, structures}}, crate::{db::outbox::{dispatch_world, Outbox}, lua}};
+    use {infinity_storage::dao::{characters::ship, sovereignty::{policy as policy_dao, structures}}, crate::{db::outbox::{dispatch_world, Outbox}, lua}};
     use super::{notifications::{self, HubTransition}, policy, CapitalPublication, CommittedPublication, TransitionKind};
 
     let target = &observation.target;
@@ -146,7 +161,7 @@ async fn claim_owned(resources: super::Resources, observation: super::CaptureObs
         Some(policy) => policy,
         None if owned_systems.is_empty() => policy_dao::PolicyRow {
             alliance_id: alliance, current_capital_system: None, last_capital_changed_at: None,
-            capital_lost_at: None, capital_change_not_before: None, revision: 0,
+            capital_lost_at: None, capital_change_not_before: None, revision: 0, ..Default::default()
         },
         None => return Err(db_err(anyhow::anyhow!("claimed Hub policy missing"))),
     };
@@ -157,19 +172,33 @@ async fn claim_owned(resources: super::Resources, observation: super::CaptureObs
         proposed.alliance_id = winner;
         proposed.claim_corporation_id = claimant.map(|c| c.corporation_id);
         proposed.claim_time = Some(now);
+        proposed.ownership_epoch = proposed.ownership_epoch.checked_add(1).ok_or_else(|| db_err(anyhow::anyhow!("ownership epoch overflow")))?;
         owned_systems.push(proposed);
-        policy::prepare_initial(&pin, &expected_policy, &owned_systems, target.system_id, now)?
+        let ownership = policy::prepare_initial(&pin, &expected_policy, &owned_systems, target.system_id, now)?;
+        let crate::lua::content::PolicyPlan::Council(capital) = ownership else {
+            return Err(db_err(anyhow::anyhow!("claim policy did not produce alliance state")));
+        };
+        crate::lua::content::PolicyPlan::Council(pin.council("initialize_prime", &capital, &owned_systems, None, None, now)?)
     } else { crate::lua::content::PolicyPlan::Unchanged };
+    let initial_window = if valid_endpoint {
+        let crate::lua::content::PolicyPlan::Council(capital) = &plan else { return Err(super::stale_error()); };
+        let proposed = owned_systems.last().ok_or_else(super::stale_error)?;
+        Some(super::windows::initial::prepare(&resources, &pin, proposed, capital, now).await?)
+    } else { None };
+    let skyhook_boundary = Arc::new(crate::services::skyhooks::transitions::prepare_claim(&resources.db, target.system_id, alliance).await?);
     let _market = infinity_economy::market::lock().await;
     if !crate::space::sovereignty::is_ready(&resources.world) { return Err(db_err(anyhow::anyhow!("sovereignty unavailable"))); }
     let admission = lua::admit_content(&pin)?;
     let neutral_owner = resources.sde.sovereignty.hub().deploy.default_owner;
     let world = resources.world.clone();
-    let frozen = Arc::new((observation, expected_policy, expected_system, original_owned, plan, prepared_hub, admission));
+    let frozen = Arc::new((observation, expected_policy, expected_system, original_owned, plan, prepared_hub, admission, initial_window));
     resources.db.transaction(move |tx, outbox: &mut Outbox| {
         let frozen = Arc::clone(&frozen);
+        let skyhook_boundary = Arc::clone(&skyhook_boundary);
+        let sde = resources.sde.clone();
         Box::pin(async move {
-            let (observation, expected_policy, expected_system, original_owned, plan, prepared_hub, admission) = &*frozen;
+            let (observation, expected_policy, expected_system, original_owned, plan, prepared_hub, admission, initial_window) = &*frozen;
+            if let Some(window) = initial_window { window.prelock(tx).await?; }
             let claimant = endpoint_contributor(observation, winner);
             let mut alliances: Vec<_> = observation.contributors.iter().map(|p| p.contributor.alliance_id).collect();
             let mut corps: Vec<_> = observation.contributors.iter().map(|p| p.contributor.corporation_id).collect();
@@ -180,10 +209,11 @@ async fn claim_owned(resources: super::Resources, observation: super::CaptureObs
             alliances.sort_unstable(); alliances.dedup();
             corps.sort_unstable(); corps.dedup();
             characters.sort_unstable(); characters.dedup();
-            let admitted = registry::lock_admission(tx, &alliances, &corps, &characters).await.map_err(db_err)?;
+            let admitted = skyhook_boundary.admit(tx, &alliances, &corps, &characters).await?;
             let locked_orgs: std::collections::BTreeMap<_, _> = infinity_storage::dao::characters::roles::authorities(tx, &characters).await.map_err(db_err)?
                 .into_iter().map(|a| (a.character, a.corporation)).collect();
             let current_policy = if valid_endpoint { Some(policy_dao::lock(tx, alliance).await.map_err(db_err)?) } else { None };
+            let workforce = skyhook_boundary.prelock(tx).await?;
             let system = systems::lock(tx, observation.target.system_id).await.map_err(db_err)?;
             let hub = structures::snapshots(tx, Some(system.system_id), None).await.map_err(db_err)?.into_iter().next();
             let current_target = capture::lock_for_system(tx, system.system_id).await.map_err(db_err)?;
@@ -232,6 +262,10 @@ async fn claim_owned(resources: super::Resources, observation: super::CaptureObs
             if hub.owner_id != neutral_owner {
                 return Ok(CaptureOutcome::Rejected { current, changes });
             }
+            if !infinity_service::soul_bound::transfer_allowed(tx, &[hub.structure.item_id], claimant_corporation).await? {
+                return Ok(CaptureOutcome::Rejected { current, changes });
+            }
+            crate::services::skyhooks::transitions::apply(tx, outbox, &skyhook_boundary, now).await?;
             let epoch = system.ownership_epoch.checked_add(1).ok_or_else(|| db_err(anyhow::anyhow!("ownership epoch overflow")))?;
             let mut history = HistoryRow { history_id: 0, system_id: system.system_id, hub_item_id: hub.structure.item_id,
                 old_corporation_id: None, new_corporation_id: Some(claimant_corporation), old_alliance_id: None,
@@ -253,15 +287,20 @@ async fn claim_owned(resources: super::Resources, observation: super::CaptureObs
             let mut next = old_anchor.clone();
             next.ownership_epoch = epoch;
             next.revision = next.revision.checked_add(1).ok_or_else(|| db_err(anyhow::anyhow!("capture revision overflow")))?;
-            next.controlling_team = None; next.scoring_team = None; next.defender_team = alliance;
-            next.score = 0.0; next.rate = 0.0; next.blocked = false; next.score_sim_time = target.score_sim_time; next.checkpoint_wall_time = now;
+            next.controlling_team = Some(alliance); next.scoring_team = None; next.defender_team = alliance;
+            next.score = 1.0; next.rate = 0.0; next.blocked = false; next.score_sim_time = target.score_sim_time; next.checkpoint_wall_time = now;
             if !capture::insert(tx, &next).await.map_err(db_err)? { return Err(db_err(anyhow::anyhow!("capture target changed"))); }
             let capital = policy::apply(tx, expected_policy, plan, now).await?;
+            let windows = match initial_window {
+                Some(window) => window.apply(tx, &updated, &capital).await?,
+                None => Vec::new(),
+            };
             let mut after = hub.clone(); after.system = updated.clone(); after.owner_id = claimant_corporation;
+            skyhook_boundary.reconcile(tx, outbox, workforce, &sde).await?;
             notifications::transition(tx, outbox, &HubTransition { history, before: Some(hub), after: Some(after.clone()),
                 capital: (capital != *expected_policy).then(|| (expected_policy.clone(), capital.clone())), destruct_deadline: None }).await?;
-            outbox.sovereignty(CommittedPublication { hubs: vec![HubPublication { system: updated.clone(), hub: Some(after), capture: Some(next) }],
-                capitals: vec![CapitalPublication::new(capital, expected_policy.current_capital_system)], ..Default::default() });
+            outbox.sovereignty(CommittedPublication { windows, hubs: vec![HubPublication { system: updated.clone(), hub: Some(after), capture: Some(next) }],
+                capitals: vec![CapitalPublication::new(capital, expected_policy)], ..Default::default() });
             Ok(CaptureOutcome::Claimed)
         })
     }, |value, outbox| async move { dispatch_world(value, outbox, &world) }).await
@@ -302,6 +341,7 @@ async fn transfer_owned(resources: super::Resources, identity: infinity_service:
         (gap.is_finite() && gap <= DRONE_SCOOP_RANGE).then_some(ship.id)
     }).await.flatten().ok_or_else(refused)?;
     let pin = lua::content_policy("sovereignty")?;
+    let skyhook_boundary = Arc::new(crate::services::skyhooks::transitions::prepare(&resources.db, system_id).await?);
     let _market = infinity_economy::market::lock().await;
     if !crate::space::sovereignty::is_ready(&resources.world) { return Err(refused()); }
     let admission = lua::admit_content(&pin)?;
@@ -309,9 +349,11 @@ async fn transfer_owned(resources: super::Resources, identity: infinity_service:
     let frozen = Arc::new((hub, retained, admission));
     resources.db.transaction(move |tx, outbox: &mut Outbox| {
         let frozen = Arc::clone(&frozen);
+        let skyhook_boundary = Arc::clone(&skyhook_boundary);
+        let sde = resources.sde.clone();
         Box::pin(async move {
             let (hub, retained, admission) = &*frozen;
-            if !registry::lock_admission(tx, &[alliance], &[old_owner, new_owner], &[character]).await.map_err(db_err)? { return Err(refused()); }
+            if !skyhook_boundary.admit(tx, &[alliance], &[old_owner, new_owner], &[character]).await? { return Err(refused()); }
             authority::director(tx, character, old_owner).await?;
             let location = ship::current(tx, character).await.map_err(db_err)?.ok_or_else(refused)?;
             if location.corporation != old_owner || location.alliance != Some(alliance) || location.station.is_some() || location.system != Some(system_id) || location.ship != Some(ship_id) || identity.ship_id != Some(ship_id) {
@@ -319,13 +361,20 @@ async fn transfer_owned(resources: super::Resources, identity: infinity_service:
             }
             let target_corp = registry::corporation(tx, new_owner).await.map_err(db_err)?.ok_or_else(refused)?;
             if target_corp.deleted || target_corp.alliance_id != Some(alliance) { return Err(refused()); }
+            let workforce = skyhook_boundary.prelock(tx).await?;
             let system = systems::lock(tx, system_id).await.map_err(db_err)?;
             let actual = structures::snapshots(tx, Some(system_id), None).await.map_err(db_err)?;
             if system != hub.system || actual.as_slice() != std::slice::from_ref(hub) { return Err(refused()); }
+            if !infinity_service::soul_bound::transfer_allowed(tx, &[item], new_owner).await? {
+                return Err(notify_error(infinity_core::messages::soul_bound::TRANSFER_FORBIDDEN));
+            }
             let capital = policy_dao::read(tx, alliance).await.map_err(db_err)?
                 .ok_or_else(|| db_err(anyhow::anyhow!("claimed Hub policy missing")))?;
             let mut target = capture::for_system(tx, system_id).await.map_err(db_err)?.ok_or_else(refused)?;
             if (&target.content_namespace, &target.content_version) != (&retained.0, &retained.1) { return Err(super::stale_error()); }
+            crate::services::skyhooks::transitions::apply(tx, outbox, &skyhook_boundary, now).await?;
+            let campaigns = infinity_storage::dao::sovereignty::campaigns::rebind(tx, item, system.revision + 1, new_owner).await.map_err(db_err)?;
+            outbox.sovereignty(CommittedPublication { campaigns, ..Default::default() });
             fence_target(tx, &mut target).await?;
             let mut history = HistoryRow { history_id: 0, system_id, hub_item_id: item,
                 old_corporation_id: Some(old_owner), new_corporation_id: Some(new_owner), old_alliance_id: Some(alliance), new_alliance_id: Some(alliance),
@@ -345,9 +394,9 @@ async fn transfer_owned(resources: super::Resources, identity: infinity_service:
                 alliance_id: system.alliance_id, claim_time: system.claim_time, ownership_epoch: system.ownership_epoch,
             }).await.map_err(db_err)?.ok_or_else(refused)?;
             after.system = updated.clone(); after.owner_id = new_owner;
+            skyhook_boundary.reconcile(tx, outbox, workforce, &sde).await?;
             notifications::transition(tx, outbox, &HubTransition { history, before: Some(hub.clone()), after: Some(after.clone()), capital: None, destruct_deadline: None }).await?;
-            let previous = capital.current_capital_system;
-            outbox.sovereignty(CommittedPublication { hubs: vec![HubPublication { system: updated, hub: Some(after), capture: Some(target) }], capitals: vec![CapitalPublication::new(capital, previous)], ..Default::default() });
+            outbox.sovereignty(CommittedPublication { hubs: vec![HubPublication { system: updated, hub: Some(after), capture: Some(target) }], capitals: vec![CapitalPublication { policy: capital, changed: false }], ..Default::default() });
             Ok(())
         })
     }, |value, outbox| async move { dispatch_world(value, outbox, &world) }).await
@@ -418,6 +467,8 @@ async fn destruct_owned(resources: super::Resources, identity: infinity_service:
                 .ok_or_else(|| db_err(anyhow::anyhow!("claimed Hub policy missing")))?;
             let mut target = capture::for_system(tx, system_id).await.map_err(db_err)?.ok_or_else(refused)?;
             if (&target.content_namespace, &target.content_version) != (&retained.0, &retained.1) { return Err(super::stale_error()); }
+            let campaigns = infinity_storage::dao::sovereignty::campaigns::rebind(tx, item, system.revision + 1, corporation).await.map_err(db_err)?;
+            outbox.sovereignty(CommittedPublication { campaigns, ..Default::default() });
             fence_target(tx, &mut target).await?;
             let updated = systems::replace(tx, &system, &SystemChange { hub_item_id: system.hub_item_id,
                 claim_corporation_id: system.claim_corporation_id, alliance_id: system.alliance_id,
@@ -439,8 +490,7 @@ async fn destruct_owned(resources: super::Resources, identity: infinity_service:
                 content_namespace: admission.policy().namespace().to_owned(), content_version: admission.policy().version().to_owned() };
             history.history_id = history::insert(tx, &history).await.map_err(db_err)?.ok_or_else(refused)?;
             notifications::transition(tx, outbox, &HubTransition { history, before: Some(hub.clone()), after: Some(after.clone()), capital: None, destruct_deadline: due }).await?;
-            let previous = capital.current_capital_system;
-            outbox.sovereignty(CommittedPublication { hubs: vec![HubPublication { system: updated, hub: Some(after), capture: Some(target) }], capitals: vec![CapitalPublication::new(capital, previous)], ..Default::default() });
+            outbox.sovereignty(CommittedPublication { hubs: vec![HubPublication { system: updated, hub: Some(after), capture: Some(target) }], capitals: vec![CapitalPublication { policy: capital, changed: false }], ..Default::default() });
             Ok(())
         })
     }, |value, outbox| async move { let result = dispatch_world(value, outbox, &world); scheduler::wake(); result }).await
@@ -448,17 +498,21 @@ async fn destruct_owned(resources: super::Resources, identity: infinity_service:
 
 /// Finish only the exact still-live durable request; stale leased jobs are harmless.
 pub(crate) async fn finish_destruct(resources: super::Resources, job: super::jobs::DestructPayload) -> Result<(), CallError> {
-    let now = infinity_core::time::filetime_now();
+    finish_destruct_at(resources, job, infinity_core::time::filetime_now()).await
+}
+
+pub(crate) async fn finish_destruct_at(resources: super::Resources, job: super::jobs::DestructPayload, now: i64) -> Result<(), CallError> {
+    let upgrade_drop=crate::services::sov_upgrades::transitions::prepare_drop()?;
     loop {
-        match finish_destruct_owned(resources.clone(), job.clone(), now).await {
+        match finish_destruct_owned(resources.clone(), job.clone(), now, upgrade_drop).await {
             Err(error) if super::is_stale(&error) => continue,
             result => return result,
         }
     }
 }
 
-async fn finish_destruct_owned(resources: super::Resources, job: super::jobs::DestructPayload, now: i64) -> Result<(), CallError> {
-    use {infinity_storage::dao::{corporations::registry, items::{fitting, loading::Item}, sovereignty::{policy as policy_dao, structures}}, crate::{db::outbox::{dispatch_world, Outbox}, lua}};
+async fn finish_destruct_owned(resources: super::Resources, job: super::jobs::DestructPayload, now: i64, upgrade_drop:crate::services::sov_upgrades::transitions::DropPlan) -> Result<(), CallError> {
+    use {infinity_storage::dao::sovereignty::{policy as policy_dao, structures}, crate::{db::outbox::{dispatch_world, Outbox}, lua}};
     use super::{notifications::{self, HubTransition}, policy, CapitalPublication, CommittedPublication, TransitionKind};
     if now < job.due { return Err(db_err(anyhow::anyhow!("destruct deadline not reached"))); }
     let Some(hub) = structures::snapshots(&resources.db, Some(job.system), None).await.map_err(db_err)?.into_iter().next() else { return Ok(()); };
@@ -476,6 +530,7 @@ async fn finish_destruct_owned(resources: super::Resources, job: super::jobs::De
     let owned = systems::for_alliance(&resources.db, alliance).await.map_err(db_err)?;
     let pin = lua::content_policy("sovereignty")?;
     let plan = policy::prepare_loss(&pin, &expected_policy, &owned, job.system, now)?;
+    let skyhook_boundary = Arc::new(crate::services::skyhooks::transitions::prepare(&resources.db, job.system).await?);
     let _market = infinity_economy::market::lock().await;
     if !crate::space::sovereignty::is_ready(&resources.world) { return Ok(()); }
     let admission = lua::admit_content(&pin)?;
@@ -483,13 +538,17 @@ async fn finish_destruct_owned(resources: super::Resources, job: super::jobs::De
     let world = resources.world.clone();
     resources.db.transaction(move |tx, outbox: &mut Outbox| {
         let frozen = Arc::clone(&frozen);
+        let skyhook_boundary = Arc::clone(&skyhook_boundary);
+        let sde = resources.sde.clone();
+        let upgrade_world = resources.world.clone();
         Box::pin(async move {
             let (hub, retained, expected_policy, owned, plan, admission, job) = &*frozen;
-            if !registry::lock_admission(tx, &[alliance], &[corporation], &[actor]).await.map_err(db_err)? { return Err(super::stale_error()); }
+            if !skyhook_boundary.admit(tx, &[alliance], &[corporation], &[actor]).await? { return Err(super::stale_error()); }
             let locked_policy = policy_dao::lock(tx, alliance).await.map_err(db_err)?;
             if locked_policy != *expected_policy || systems::for_alliance(tx, alliance).await.map_err(db_err)? != *owned {
                 return Err(super::stale_error());
             }
+            let workforce = skyhook_boundary.prelock(tx).await?;
             let system = systems::lock(tx, job.system).await.map_err(db_err)?;
             let actual = structures::snapshots(tx, Some(job.system), None).await.map_err(db_err)?;
             if system != hub.system || actual.as_slice() != std::slice::from_ref(hub)
@@ -498,31 +557,45 @@ async fn finish_destruct_owned(resources: super::Resources, job: super::jobs::De
             let target = capture::for_system(tx, job.system).await.map_err(db_err)?
                 .ok_or_else(|| db_err(anyhow::anyhow!("destruct capture target missing")))?;
             if (&target.content_namespace, &target.content_version) != (&retained.0, &retained.1) { return Err(super::stale_error()); }
-            let epoch = system.ownership_epoch.checked_add(1).ok_or_else(|| db_err(anyhow::anyhow!("ownership epoch overflow")))?;
-            let mut history = HistoryRow { history_id: 0, system_id: job.system, hub_item_id: job.item,
-                old_corporation_id: Some(corporation), new_corporation_id: None, old_alliance_id: Some(alliance), new_alliance_id: None,
-                old_epoch: system.ownership_epoch, new_epoch: epoch, reason: TransitionKind::DestructFinished.as_str().to_owned(),
-                at: now, actor_id: Some(actor), operation_key: format!("destruct-finish:{}:{}", job.item, job.system_revision),
-                content_namespace: admission.policy().namespace().to_owned(), content_version: admission.policy().version().to_owned() };
-            history.history_id = history::insert(tx, &history).await.map_err(db_err)?
-                .ok_or_else(|| db_err(anyhow::anyhow!("duplicate destruct history")))?;
-            if !capture::checkpoint(tx, target.revision, &target).await.map_err(db_err)? { return Err(super::stale_error()); }
-            if !capture::remove(tx, job.item).await.map_err(db_err)?
-                || !structures::remove(tx, job.item).await.map_err(db_err)? {
-                return Err(db_err(anyhow::anyhow!("destruct target changed")));
-            }
-            let item = Item { item_id: job.item, type_id: hub.type_id, owner_id: hub.owner_id, location_id: job.system,
-                flag_id: 0, quantity: 1, singleton: true, group_id: 0, category_id: 0, custom_info: None };
-            if !fitting::destroy_upgrade(tx, &item).await.map_err(db_err)? { return Err(db_err(anyhow::anyhow!("destruct item changed"))); }
-            let updated = systems::replace(tx, &system, &SystemChange { hub_item_id: None, claim_corporation_id: None,
-                alliance_id: None, claim_time: None, ownership_epoch: epoch,
-            }).await.map_err(db_err)?.ok_or_else(|| db_err(anyhow::anyhow!("destruct system changed")))?;
+            crate::services::skyhooks::transitions::apply(tx, outbox, &skyhook_boundary, now).await?;
+            super::campaigns::cancel(tx, outbox, job.item, now).await?;
+            crate::services::sov_upgrades::transitions::destroy(tx,outbox,&upgrade_world,hub,now,upgrade_drop).await?;
+            let (updated, history) = destroy_locked(tx, hub, &target, TransitionKind::DestructFinished, now, Some(actor),
+                admission.policy().namespace(), admission.policy().version(), &format!("destruct-finish:{}:{}", job.item, job.system_revision)).await?;
             let capital = policy::apply(tx, expected_policy, plan, now).await?;
+            skyhook_boundary.reconcile(tx, outbox, workforce, &sde).await?;
             notifications::transition(tx, outbox, &HubTransition { history, before: Some(hub.clone()), after: None,
                 capital: (capital != *expected_policy).then(|| (expected_policy.clone(), capital.clone())), destruct_deadline: None }).await?;
             outbox.sovereignty(CommittedPublication { hubs: vec![HubPublication { system: updated, hub: None, capture: None }],
-                capitals: vec![CapitalPublication::new(capital, expected_policy.current_capital_system)], ..Default::default() });
+                capitals: vec![CapitalPublication::new(capital, expected_policy)], ..Default::default() });
             Ok(())
         })
     }, |value, outbox| async move { dispatch_world(value, outbox, &world) }).await
+}
+
+/// The caller holds source admission and has settled all campaign nodes first.
+/// Physical destruction, history and claim loss are shared by self-destruct and defeat.
+pub(super) async fn destroy_locked(
+    ex: &(impl Executor + ?Sized), hub: &HubRow, target: &CaptureRow, reason: super::TransitionKind,
+    now: i64, actor: Option<i64>, namespace: &str, version: &str, operation_key: &str,
+) -> Result<(infinity_storage::dao::sovereignty::systems::SystemRow, HistoryRow), CallError> {
+    use infinity_storage::dao::{items::{fitting, loading::Item}, sovereignty::structures};
+    let system = &hub.system;
+    let epoch = system.ownership_epoch + 1;
+    let mut history = HistoryRow { history_id: 0, system_id: system.system_id, hub_item_id: hub.structure.item_id,
+        old_corporation_id: system.claim_corporation_id, new_corporation_id: None,
+        old_alliance_id: system.alliance_id, new_alliance_id: None, old_epoch: system.ownership_epoch, new_epoch: epoch,
+        reason: reason.as_str().into(), at: now, actor_id: actor, operation_key: operation_key.into(),
+        content_namespace: namespace.into(), content_version: version.into() };
+    history.history_id = history::insert(ex, &history).await.map_err(db_err)?.ok_or_else(super::stale_error)?;
+    if !capture::checkpoint(ex, target.revision, target).await.map_err(db_err)?
+        || !capture::remove(ex, hub.structure.item_id).await.map_err(db_err)?
+        || !structures::remove(ex, hub.structure.item_id).await.map_err(db_err)? { return Err(super::stale_error()); }
+    let item = Item { item_id: hub.structure.item_id, type_id: hub.type_id, owner_id: hub.owner_id, location_id: system.system_id,
+        flag_id: 0, quantity: 1, singleton: true, group_id: 0, category_id: 0, custom_info: None, binding_owner: None };
+    if !fitting::destroy_upgrade(ex, &item).await.map_err(db_err)? { return Err(super::stale_error()); }
+    crate::scheduler::cancel(ex, &super::jobs::destruct_id(hub.structure.item_id)).await.map_err(db_err)?;
+    let updated = systems::replace(ex, system, &SystemChange { hub_item_id: None, claim_corporation_id: None,
+        alliance_id: None, claim_time: None, ownership_epoch: epoch }).await.map_err(db_err)?.ok_or_else(super::stale_error)?;
+    Ok((updated, history))
 }

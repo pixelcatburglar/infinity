@@ -1,10 +1,11 @@
 //! Title checkpoint for `provider.py:parse_response`.
-//! Uses server CDN content and descriptors, not World; this does not implement
-//! title ownership or assignment.
+//! Metadata comes from the verified startup catalogue of the same CDN bytes;
+//! ownership and assignment are handled by the adjacent gateway adapters.
 use anyhow::Result;
 use prost_reflect::DynamicMessage;
-use super::super::{context::HandlerContext, content::checkpoint};
+use super::super::{context::HandlerContext, content::checkpoint_from_metadata};
 
 pub(in crate::gateway) fn handle(ctx: &HandlerContext<'_>, name: &str) -> Result<DynamicMessage> {
-    checkpoint(ctx, name, "titles")
+    let metadata = ctx.sde.character_titles.checkpoint_metadata();
+    checkpoint_from_metadata(ctx, name, "titles", metadata.version, metadata.crc)
 }

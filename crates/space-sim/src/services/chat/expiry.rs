@@ -1,6 +1,6 @@
-//! Durable mute and ban deadlines for `xmppchatclient/xmppchatsvc.py` expiring records.
-//! ACL deadlines and scheduler jobs are committed together in game.chat_channel_members
-//! and game.jobs. Only player-room character restrictions are supported.
+//! Durable operator mute/ban and independent GM mute deadlines for chat clients.
+//! Restrictions and scheduler jobs commit together. GM mute expiry applies to all
+//! modeled non-local rooms; ordinary operator restrictions remain player-room only.
 use std::{future::Future, pin::Pin, sync::Arc};
 use marshal::Value;
 use serde::{Deserialize, Serialize};
@@ -19,6 +19,23 @@ struct Payload { room: String, character: i64, kind: String, expires_at: i64 }
 
 fn job_id(name: &str, target: i64, kind: Restriction) -> String {
     format!("chat-restriction:{}:{name}:{target}", kind.as_str())
+}
+
+fn gm_job_id(name: &str, target: i64) -> String {
+    format!("chat-restriction:gm-mute:{name}:{target}")
+}
+
+pub(super) async fn cancel_gm(ex: &(impl Executor + ?Sized), name: &str, target: i64) -> Result<(), infinity_storage::Error> {
+    scheduler::cancel(ex, &gm_job_id(name, target)).await?;
+    Ok(())
+}
+
+pub(super) async fn schedule_gm(ex: &(impl Executor + ?Sized), name: &str, target: i64, expires_at: i64) -> Result<(), CallError> {
+    let payload = serde_json::to_string(&Payload { room: name.into(), character: target, kind: "gm-mute".into(), expires_at }).map_err(|e| CallError::Internal(e.into()))?;
+    let job = Job { id: gm_job_id(name, target), kind: KIND.into(), due_at: expires_at, payload };
+    scheduler::cancel(ex, &job.id).await?;
+    scheduler::schedule(ex, &job).await?;
+    Ok(())
 }
 
 pub(super) async fn cancel_in_transaction(ex: &(impl Executor + ?Sized), name: &str, target: i64, kind: Restriction) -> Result<(), infinity_storage::Error> {
@@ -77,6 +94,15 @@ pub(crate) async fn list(db: &Db, session: &OnlineSession, name: &str, kind: Res
 pub(crate) fn handle(db: Db, world: Arc<World>, job: Job) -> Pin<Box<dyn Future<Output = anyhow::Result<()>> + Send>> {
     Box::pin(async move {
         let payload: Arc<Payload> = Arc::new(serde_json::from_str(&job.payload)?);
+        if payload.kind == "gm-mute" {
+            return db.transaction(|tx, outbox: &mut Outbox| { let payload = Arc::clone(&payload); Box::pin(async move {
+                if infinity_storage::dao::chat_gm_mutes::expire(tx, &payload.room, payload.character, filetime_now()).await? {
+                    outbox.notify_pilot(payload.character, PERMISSIONS_REFRESH, vec![Value::str(&payload.room)]);
+                }
+                Ok(())
+            }) }, |value, outbox| async move { outbox::dispatch_world(value, outbox, &world) }).await
+                .map_err(|e: CallError| anyhow::anyhow!("GM chat expiry failed: {e:?}"));
+        }
         let kind = match payload.kind.as_str() { "mute" => Restriction::Mute, "ban" => Restriction::Ban, _ => anyhow::bail!("invalid chat restriction kind") };
         db.transaction(|tx, outbox: &mut Outbox| { let payload = Arc::clone(&payload); Box::pin(async move {
             let Some(room) = dao::get_for_update(tx, &payload.room).await? else { return Ok(()); };

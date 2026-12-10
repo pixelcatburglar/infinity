@@ -9,7 +9,7 @@ use infinity_config::deployment::DatabaseConfig;
 
 async fn call(client: &mut Client, method: &str, args: &[Value]) -> CallResult {
     let kwargs = Value::Dict(vec![]);
-    crate::services::dogma::dispatch(client, &Call { service: "dogmaIM", method, args, kwargs: &kwargs, bound: false, bind_params: None }).await
+    crate::services::dogma::dispatch(client, &Call { request: None, service: "dogmaIM", method, args, kwargs: &kwargs, bound: false, bind_params: None }).await
 }
 
 /// `OnModuleAttributeChanges` rows carrying a stack-quantity change for one flag.

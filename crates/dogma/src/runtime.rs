@@ -37,6 +37,9 @@ pub const PANIC_NAMESPACE: RuntimeProducerNamespace = RuntimeProducerNamespace::
 /// Server namespace allocation for disruptive-lance beam hits.
 pub const DISRUPTIVE_LANCE_NAMESPACE: RuntimeProducerNamespace = RuntimeProducerNamespace::new(6);
 
+/// Server namespace allocation for ordinary Abyss environment sources.
+pub const ABYSS_ENVIRONMENT_NAMESPACE: RuntimeProducerNamespace = RuntimeProducerNamespace::new(8);
+
 /// Identity of one runtime modifier source: its producer namespace, the
 /// producing entity and the incarnation that key belongs to. A new
 /// incarnation never reuses an old key.

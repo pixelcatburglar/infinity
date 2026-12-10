@@ -5,7 +5,9 @@
 //! state. Virtual occupants join system rooms only, not durable custom rooms.
 //! Every socket write shares the configured client write timeout; a stalled or
 //! failed write ends the whole connection.
-//! Password rooms, corporation/alliance ACLs and proxy ownership are unsupported.
+//! Passwords use standard MUC configuration and salted durable credentials.
+//! Organization ACL subjects resolve current membership for admission, speech and
+//! session-driven refresh. Proxy ownership is unsupported.
 
 use infinity_core::consts::TYPE_CHARACTER;
 use anyhow::Result;
@@ -163,6 +165,7 @@ pub struct Hub {
     rooms: Mutex<Rooms>,
     /// charID -> `<eve_user_data .../>` sent with presences and user data queries.
     profiles: Mutex<HashMap<String, Profile>>,
+    weak: std::sync::Weak<Hub>,
 }
 
 fn json_str(s: &str) -> String {
@@ -181,8 +184,8 @@ fn json_str(s: &str) -> String {
 
 impl Hub {
     pub fn new(host: &str, db: Db, world: Arc<World>) -> Arc<Hub> {
-        Arc::new(Hub { host: host.to_string(), db, world, tokens: Mutex::new(HashMap::new()),
-            users: Mutex::new(HashMap::new()), rooms: Mutex::new(Rooms::default()), profiles: Mutex::new(HashMap::new()) })
+        Arc::new_cyclic(|weak| Hub { host: host.to_string(), db, world, tokens: Mutex::new(HashMap::new()),
+            users: Mutex::new(HashMap::new()), rooms: Mutex::new(Rooms::default()), profiles: Mutex::new(HashMap::new()), weak: weak.clone() })
     }
 
     /// Issue (or reuse) the chat password for a character.
@@ -223,6 +226,21 @@ impl Hub {
         ));
     }
 
+    /// Whether an online pilot currently occupies this room, including virtual occupants.
+    pub(crate) fn contains_character(&self, channel: &str, character: i64) -> bool {
+        if self.world.online_session(character).is_none() { return false; }
+        let room = format!("{channel}@{}", self.conference());
+        infinity_core::poison::lock_or_exit(self.rooms.lock()).entries.get(&room)
+            .is_some_and(|occupants| occupants.contains_key(&character.to_string()))
+    }
+
+    /// Active modeled system rooms have occupants but no persistent room identity.
+    pub(crate) fn active_system_room(&self, channel: &str) -> bool {
+        let room = format!("{channel}@{}", self.conference());
+        let rooms = infinity_core::poison::lock_or_exit(self.rooms.lock());
+        rooms.entries.get(&room).is_some_and(|occupants| !occupants.is_empty())
+            && (channel.starts_with("help_") || ["corp_", "alliance_", "faction_", "fleet_"].iter().any(|prefix| channel.starts_with(prefix)))
+    }
 }
 
 struct Conn {

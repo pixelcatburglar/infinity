@@ -6,7 +6,7 @@ use infinity_service::items::custody::is_ordinary_container;
 use infinity_sde::testing::types::capacity_fixture;
 
 fn row(id: i64, kind: i32, location: i64, quantity: i64) -> GameItem {
-    GameItem { item_id: id, type_id: kind, owner_id: id, location_id: location, flag_id: id as i32, quantity, singleton: false, custom_info: None }
+    GameItem { item_id: id, type_id: kind, owner_id: id, location_id: location, flag_id: id as i32, quantity, singleton: false, custom_info: None, binding_owner: None }
 }
 
 #[test]
@@ -99,7 +99,7 @@ fn non_singleton_aggregation_accepts_wide_totals() {
 #[test]
 fn wide_reservation_replacement_requires_full_credit() {
     let sde = capacity_fixture(infinity_sde::testing::empty(crate::sde::dbuff::BINDING_BYTES, crate::tests::SUPER_WEAPON_CONTENT), &[(2, None)], &[(2, None, Some(1.0))], &[]);
-    let reservation = |id, quantity| PendingReload { reload_id: id, owner_id: 1, ship_id: 1, module_id: id, flag_id: 1, type_id: 2, quantity, source_flag: FLAG_CARGO, source_location_id: 1 };
+    let reservation = |id, quantity| PendingReload { reload_id: id, owner_id: 1, ship_id: 1, module_id: id, flag_id: 1, type_id: 2, quantity, source_flag: FLAG_CARGO, source_location_id: 1, binding_owner: None };
     let reloads = [reservation(1, i64::MAX), reservation(2, i64::MAX)];
     let additions = [Addition { type_id: 2, singleton: false, quantity: i64::MAX }, Addition { type_id: 2, singleton: false, quantity: i64::MAX }];
     let replaced = Replaced { items: &[], reloads: &[1, 2] };

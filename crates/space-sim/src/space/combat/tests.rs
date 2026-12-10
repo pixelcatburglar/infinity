@@ -48,7 +48,7 @@ impl System {
 #[cfg(feature = "tests-space")]
 fn condition(now: [f64; 3]) -> Condition {
     Condition {
-        stats: ShipStats { max: [100.0, 200.0, 300.0], resonance: [[1.0; 4]; 3], shield_tau_ms: 1e30 },
+        stats: ShipStats { max: [100.0, 200.0, 300.0], resonance: [[1.0; 4]; 3], shield_tau_ms: 1e30, shield_uniformity: 1.0 },
         now,
         shield_at: filetime_now() + FILETIME_SECOND,
     }
@@ -561,6 +561,7 @@ async fn actor_dirty_ack_and_lethal_rollback_fences() {
     drone.id = 5; drone.char_id = None; drone.owner_id = 3;
     system.insert(drone);
     let spec = crate::space::drone::DroneSpec { type_id: ty, bandwidth: 1.0, scan_resolution: 1.0,
+        cruise_speed: 0.0, chase_distance: 0.0,
         control_range: 100.0, max_target_range: 100.0, optimal_range: 100.0,
         orbit_range: 1.0, duration_ms: 1000.0, effect_id: None };
     system.register_drone(5, spec, Arc::new(|_, _| Some(Box::pin(async {}))), Some(3), Some(3), false);
@@ -723,3 +724,9 @@ fn squadron_save_ack_keeps_a_newer_actor_revision_dirty() {
 
 #[cfg(feature = "tests-space")]
 mod member_loss;
+
+#[cfg(feature = "tests-space")]
+mod shield_uniformity;
+
+#[cfg(all(feature = "tests-space", feature = "tests-effects", feature = "tests-ships"))]
+pub(crate) mod capture;

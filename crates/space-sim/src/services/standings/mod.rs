@@ -16,6 +16,9 @@
 //! standing (the best of the three after the `bonuses` skill adjustment, unless
 //! any is -2 or worse) of 1, 3, 5 or 7.
 //! Mission gain and decline rates are operator-configured.
+//! Corporation totals and their composition are read on request from current members
+//! under the generation-pinned corporation_standings Lua/JSON policy; no cached
+//! snapshot delays departures or membership-age eligibility.
 //!
 //! Loyalty balances use game.lp_balances for both characters and corporations. Imported
 //! game.lp_offers are authoritative; only a globally empty catalogue uses synthesized
@@ -55,7 +58,16 @@ pub fn initialize(sde: &infinity_sde::Sde) {
 
 pub async fn dispatch(c: &mut Client, call: &Call<'_>) -> Option<CallResult> {
     match call.service {
-        "standingMgr" => infinity_social::standings::standing_mgr::dispatch(&c.db, c.session.int("charid").unwrap_or(0), call).await,
+        "standingMgr" => {
+            let pin = match crate::lua::content_policy("corporation_standings") {
+                Ok(pin) => pin,
+                Err(error) => return Some(Err(error)),
+            };
+            let Some(policy) = pin.corporation_standings() else {
+                return Some(Err(infinity_service::call::db_err(anyhow::anyhow!("invalid corporation standings policy domain"))));
+            };
+            infinity_social::standings::standing_mgr::dispatch(&c.db, &c.sde, c.session.int("charid").unwrap_or(0), policy, infinity_core::time::filetime_now(), call).await
+        },
         "LPSvc" => infinity_social::standings::lp_svc::dispatch(&c.db, c.session.int("charid").unwrap_or(0), call).await,
         "LPStoreMgr" => lp_store_mgr::dispatch(c, call).await,
         _ => None,
@@ -64,3 +76,5 @@ pub async fn dispatch(c: &mut Client, call: &Call<'_>) -> Option<CallResult> {
 
 #[cfg(all(test, feature = "tests-social"))]
 mod tests;
+#[cfg(all(test, feature = "tests-social"))]
+mod corporation_tests;

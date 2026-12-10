@@ -4,7 +4,7 @@ use std::future::Future;
 use tokio::sync::mpsc::unbounded_channel;
 
 fn online(character_id: i64, session_id: i64) -> OnlineSession {
-    OnlineSession { character_id, user_id: None, session_id, ship_id: None, station_id: None, system_id: None,
+    OnlineSession { corp_account_key: None, character_id, user_id: None, session_id, ship_id: None, station_id: None, system_id: None,
         corporation_id: None, alliance_id: None, faction_id: None, fleet_id: None, role: 0, corporation_role: 0 }
 }
 

@@ -69,15 +69,15 @@ fn refusal(error: CallError, text: &str) {
 fn pure_shapes_refusals_and_fallthrough() {
     let empty = Value::Dict(vec![]);
     for method in REFUSALS {
-        let call = Call { service: "planetMgr", method, args: &[Value::None], kwargs: &empty, bound: false, bind_params: None };
+        let call = Call { request: None, service: "planetMgr", method, args: &[Value::None], kwargs: &empty, bound: false, bind_params: None };
         refusal(handle(&call, |_| None).unwrap().unwrap_err(), messages::planetary::UNAVAILABLE);
     }
     for (service, method) in [("planetMgr", "Unknown"), ("other", "GetPlanetInfo")] {
-        let call = Call { service, method, args: &[], kwargs: &empty, bound: false, bind_params: None };
+        let call = Call { request: None, service, method, args: &[], kwargs: &empty, bound: false, bind_params: None };
         assert!(handle(&call, |_| None).is_none());
     }
     for method in ["GetPlanetsForChar", "GetMyLaunchesDetails"] {
-        let call = Call { service: "planetMgr", method, args: &[], kwargs: &empty, bound: false, bind_params: None };
+        let call = Call { request: None, service: "planetMgr", method, args: &[], kwargs: &empty, bound: false, bind_params: None };
         let value = handle(&call, |_| None).unwrap().unwrap();
         assert_eq!(value, Value::list([]));
         assert_eq!(marshal::loads(&marshal::dumps(&value)).unwrap(), value);
@@ -94,7 +94,7 @@ fn pure_shapes_refusals_and_fallthrough() {
         ("GetResourceData", keyval([("data", Value::None)])),
     ] {
         let args = read_args(method, 1, 1, 2);
-        let call = Call { service: "planetMgr", method, args: &args, kwargs: &empty, bound: true, bind_params: Some(&id) };
+        let call = Call { request: None, service: "planetMgr", method, args: &args, kwargs: &empty, bound: true, bind_params: Some(&id) };
         let value = handle(&call, |_| Some(&planet)).unwrap().unwrap();
         assert_eq!(value, expected);
         assert_eq!(marshal::loads(&marshal::dumps(&value)).unwrap(), value);
@@ -173,7 +173,7 @@ async fn real_dispatch_empty_planets_and_refusals_preserve_state() {
             for method in ["GetPlanetsForChar", "GetMyLaunchesDetails", "GetFullNetworkForOwner", "GetCommandPinsForPlanet", "GetExtractorsForPlanet", "GetPlanetInfo", "GetPlanetResourceInfo", "GetResourceData"] {
                 let args = read_args(method, id, other.character, i64::from(kind));
                 let bound_read = !matches!(method, "GetPlanetsForChar" | "GetMyLaunchesDetails");
-                let call = Call { service: "planetMgr", method, args: &args, kwargs: &empty, bound: bound_read, bind_params: bound_read.then_some(&bound) };
+                let call = Call { request: None, service: "planetMgr", method, args: &args, kwargs: &empty, bound: bound_read, bind_params: bound_read.then_some(&bound) };
                 let value = services::dispatch(&mut client, &call).await.unwrap();
                 let expected = match method {
                     "GetPlanetsForChar" | "GetMyLaunchesDetails" | "GetExtractorsForPlanet" => Value::list([]),
@@ -186,7 +186,7 @@ async fn real_dispatch_empty_planets_and_refusals_preserve_state() {
                 assert_eq!(marshal::loads(&marshal::dumps(&value)).unwrap(), value);
             }
             let bind_args = [bound.clone(), Value::tuple([Value::str("GetPlanetInfo"), Value::tuple([]), empty.clone()])];
-            let call = Call { service: "planetMgr", method: "MachoBindObject", args: &bind_args, kwargs: &empty, bound: false, bind_params: None };
+            let call = Call { request: None, service: "planetMgr", method: "MachoBindObject", args: &bind_args, kwargs: &empty, bound: false, bind_params: None };
             let result = services::dispatch(&mut client, &call).await.unwrap();
             let [callback, info] = result.items().unwrap() else { panic!("bind result") };
             assert!(matches!(callback, Value::Callback(_)));
@@ -198,12 +198,12 @@ async fn real_dispatch_empty_planets_and_refusals_preserve_state() {
         let missing = Value::Int(i64::MAX);
         for (bound, params) in [(false, Some(&good)), (true, None), (true, Some(&tuple)), (true, Some(&wrong)), (true, Some(&missing))] {
             let args = [good.clone()];
-            let call = Call { service: "planetMgr", method: "GetPlanetInfo", args: &args, kwargs: &empty, bound, bind_params: params };
+            let call = Call { request: None, service: "planetMgr", method: "GetPlanetInfo", args: &args, kwargs: &empty, bound, bind_params: params };
             refusal(services::dispatch(&mut client, &call).await.unwrap_err(), messages::planetary::INVALID_PLANET);
         }
         for method in ["GetFullNetworkForOwner", "GetCommandPinsForPlanet", "GetExtractorsForPlanet"] {
             let args = [Value::Int(planets[1])];
-            let call = Call { service: "planetMgr", method, args: &args, kwargs: &empty, bound: true, bind_params: Some(&good) };
+            let call = Call { request: None, service: "planetMgr", method, args: &args, kwargs: &empty, bound: true, bind_params: Some(&good) };
             refusal(services::dispatch(&mut client, &call).await.unwrap_err(), messages::planetary::INVALID_PLANET);
         }
         for role in [0, i64::MAX] {
@@ -211,16 +211,16 @@ async fn real_dispatch_empty_planets_and_refusals_preserve_state() {
             for method in REFUSALS {
                 for (character, item) in [(owner.character, own_item), (other.character, other_item)] {
                     let args = action_args(method, planets[0], character, item, i64::from(kind));
-                    let call = Call { service: "planetMgr", method, args: &args, kwargs: &empty, bound: true, bind_params: Some(&good) };
+                    let call = Call { request: None, service: "planetMgr", method, args: &args, kwargs: &empty, bound: true, bind_params: Some(&good) };
                     refusal(services::dispatch(&mut client, &call).await.unwrap_err(), messages::planetary::UNAVAILABLE);
                 }
                 let args = [Value::None];
-                let call = Call { service: "planetMgr", method, args: &args, kwargs: &empty, bound: true, bind_params: Some(&good) };
+                let call = Call { request: None, service: "planetMgr", method, args: &args, kwargs: &empty, bound: true, bind_params: Some(&good) };
                 refusal(services::dispatch(&mut client, &call).await.unwrap_err(), messages::planetary::UNAVAILABLE);
             }
         }
         for (service, method) in [("planetMgr", "Unknown"), ("other", "GetPlanetInfo")] {
-            let call = Call { service, method, args: &[], kwargs: &empty, bound: false, bind_params: None };
+            let call = Call { request: None, service, method, args: &[], kwargs: &empty, bound: false, bind_params: None };
             assert!(dispatch(&client, &call).is_none());
         }
         assert_eq!(snapshot(&test_db, &[owner.character, other.character], &[own_item, other_item]).await, before);

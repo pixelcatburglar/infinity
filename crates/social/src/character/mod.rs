@@ -12,7 +12,13 @@ pub mod npc_control;
 pub mod home_station;
 mod char_mgr;
 mod contacts;
+mod contact_labels;
 mod paper_doll_server;
+mod profile;
+mod owner_notes;
+pub mod recustomization;
+pub mod names;
+pub mod rename;
 mod corporation_svc;
 pub mod repair_runtime;
 mod repair_svc;
@@ -20,6 +26,8 @@ pub mod runtime;
 use runtime::{Context, CharacterRuntime};
 fn char_id<C, R: CharacterRuntime>(c: &Context<'_, C, R>) -> i64 { c.session.int("charid").unwrap_or(0) }
 pub async fn dispatch<C: TransactionContext<R::Outbox>, R: repair_runtime::RepairRuntime>(c: &Context<'_, C, R>, call: &Call<'_>) -> Option<CallResult> {
+    if let Some(result) = rename::dispatch(c, call).await { return Some(result); }
+    if let Some(result) = recustomization::dispatch(c, call).await { return Some(result); }
     match call.service {
         "charMgr" => char_mgr::dispatch(c, call).await,
         "paperDollServer" => paper_doll_server::dispatch(c, call).await,

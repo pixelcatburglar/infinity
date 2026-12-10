@@ -1,6 +1,6 @@
-//! Neutral Entosis score interpolation at simulation FILETIME boundaries.
+//! Entosis score interpolation at simulation FILETIME boundaries.
 //! The client entosisController interpolates a linear score and clamps it to [0, 1].
-//! Only neutral, two-directional capture is modelled here.
+//! Owned targets aggregate enemies and passively recover defender control.
 use infinity_core::consts::FILETIME_SECOND;
 use infinity_storage::dao::sovereignty::capture::CaptureRow;
 
@@ -24,7 +24,7 @@ pub(super) fn capture_timestamp(row: &CaptureRow) -> Option<i64> {
     row.score_sim_time.checked_add(ticks(duration)?)
 }
 
-/// Advance an unchanged neutral scoring team to `until`, switching only at zero.
+/// Advance an unchanged scoring team to `until`, switching only at zero.
 /// Returns the exact simulated capture endpoint, if reached.
 pub(super) fn advance(row: &mut CaptureRow, until: i64) -> Option<i64> {
     let until = until.max(row.score_sim_time);
@@ -42,7 +42,7 @@ pub(super) fn advance(row: &mut CaptureRow, until: i64) -> Option<i64> {
             row.score = 0.0;
             row.score_sim_time = zero;
             row.controlling_team = row.scoring_team;
-            row.rate = 1.0;
+            row.rate = row.rate.abs();
             return advance(row, until);
         }
     } else {
@@ -63,15 +63,19 @@ pub(super) fn advance(row: &mut CaptureRow, until: i64) -> Option<i64> {
 /// Select the rate after resolving the distinct live teams at a boundary.
 pub(super) fn select(row: &mut CaptureRow, team: Option<i64>, blocked: bool) {
     row.blocked = blocked;
-    row.scoring_team = if blocked { None } else { team };
+    let owned = row.defender_team != infinity_core::consts::OWNER_UNOWNED;
+    let passive = owned && team.is_none() && !blocked;
+    row.scoring_team = if blocked { None } else if passive { Some(row.defender_team) } else { team };
+    let rate = if passive { row.defensive_regen_rate } else { 1.0 };
     row.rate = match row.scoring_team {
         None => 0.0,
+        Some(team) if owned && team == row.defender_team && row.controlling_team == Some(team) && row.score >= 1.0 => 0.0,
         Some(team) if row.controlling_team.is_none() || row.score <= 0.0 => {
             row.controlling_team = Some(team);
-            1.0
+            rate
         }
-        Some(team) if row.controlling_team == Some(team) => 1.0,
-        Some(_) => -1.0,
+        Some(team) if row.controlling_team == Some(team) => rate,
+        Some(_) => -rate,
     };
 }
 

@@ -76,3 +76,20 @@ fn projection_tracks_modeled_fields_and_preserves_docked_system() {
     assert!(session.apply_updates(space.iter().map(|(key, value)| (*key, value))));
     assert_eq!(session.system_id, Some(123));
 }
+
+#[test]
+fn online_session_tracks_selected_corporate_wallet() {
+    let mut raw = Session::new(9);
+    raw.apply(vec![("charid", Value::Int(10)), ("corpAccountKey", Value::Int(1002))]);
+    let mut online = OnlineSession::from_session(&raw).unwrap();
+    assert_eq!(online.corp_account_key, Some(1002));
+    let changed = [("corpAccountKey", Value::Int(1003))];
+    assert!(online.apply_updates(changed.iter().map(|(key, value)| (*key, value))));
+    assert_eq!(online.corp_account_key, Some(1003));
+    assert!(!online.apply_updates(changed.iter().map(|(key, value)| (*key, value))));
+    let cleared = [("corpAccountKey", Value::None)];
+    assert!(online.apply_updates(cleared.iter().map(|(key, value)| (*key, value))));
+    assert_eq!(online.corp_account_key, None);
+    raw.apply(vec![("corpAccountKey", Value::Int(i64::MAX))]);
+    assert_eq!(OnlineSession::from_session(&raw).unwrap().corp_account_key, None);
+}

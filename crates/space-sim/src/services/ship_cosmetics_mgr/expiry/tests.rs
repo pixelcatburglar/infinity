@@ -28,7 +28,7 @@ async fn stale_claim_after_service_renewal_preserves_nearest_job() {
         let claim = infinity_storage::dao::jobs::claim(&test_db, now, future, 1, &excluded).await.unwrap().into_iter().find(|claim| claim.job.id == job_id).unwrap();
         let args = [Value::Int(i64::from(first))];
         let kwargs = Value::dict([("duration", Value::Int(1))]);
-        let call = infinity_service::call::Call { service: "shipCosmeticsMgr", method: "GiveSkin", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+        let call = infinity_service::call::Call { request: None, service: "shipCosmeticsMgr", method: "GiveSkin", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
         assert_eq!(super::super::dispatch(&mut c, &call).await.unwrap().unwrap(), Value::None);
         let renewed = ship_skins::get_stored_license(&test_db, character, first).await.unwrap().unwrap().expires_at.unwrap();
         assert!(renewed > now);
@@ -192,7 +192,7 @@ async fn queued_renewal_and_application_precede_stale_expiry() {
         let renewal = tokio::spawn(async move {
             let args = [Value::Int(i64::from(skin))];
             let kwargs = Value::dict([("duration", Value::Int(1))]);
-            let call = infinity_service::call::Call { service: "shipCosmeticsMgr", method: "GiveSkin", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+            let call = infinity_service::call::Call { request: None, service: "shipCosmeticsMgr", method: "GiveSkin", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
             let mut future = Box::pin(super::super::dispatch(&mut c, &call));
             std::future::poll_fn(|cx| { assert!(future.as_mut().poll(cx).is_pending()); Poll::Ready(()) }).await;
             ready.send(()).unwrap();

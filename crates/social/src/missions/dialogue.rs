@@ -1,10 +1,12 @@
 //! Agent dialogue, mission objective and journal projections over stored rows and SDE.
 //! Mirrors station agents, agentDialogueUtil and epic_arcs_data; live encounter facts are caller supplied.
-use super::{Agent, Mission, Kind, STATE_OFFERED, STATE_ACCEPTED, TYPE_CREDITS, protocol::*, mechanics::{has_goods, missions_of, message, options}};
+//! Space-agent links read committed game.space_agent_locations prepared by the runtime;
+//! unsupported space mission content is not inferred from those scene objects.
+use super::{Agent, Mission, Kind, STATE_OFFERED, STATE_ACCEPTED, protocol::*, mechanics::{has_goods, message, options}};
 use infinity_storage::Executor;
 use infinity_service::{identity::Identity, call::{CallError, CallResult}, values::keyval};
 use infinity_sde::Sde;
-use infinity_core::{consts::TYPE_SOLAR_SYSTEM, messages};
+use infinity_core::{consts::{TYPE_SOLAR_SYSTEM, TYPE_CREDITS}, messages};
 use marshal::Value;
 pub fn keywords(m: &Mission) -> Value {
     Value::dict([("dungeonLocationID", Value::Int(m.system_id)), ("dungeonSolarSystemID", Value::Int(m.system_id))])
@@ -22,18 +24,36 @@ fn site_location(m: &Mission) -> Value {
     ])
 }
 
-/// The agent's station: (stationID, typeID, solarSystemID, position).
-pub async fn agent_station(sde: &Sde, agent: &Agent) -> Result<(i64, i64, i64, infinity_core::vector::V3), CallError> {
-    Ok(match sde.map.station(agent.station_id) {
-        Some(r) => (agent.station_id, r.type_id.expect("station type_id is NULL"), r.solar_system_id.expect("station solar_system_id is NULL"), [r.x.unwrap_or(0.0), r.y.unwrap_or(0.0), r.z.unwrap_or(0.0)]),
-        None => (agent.station_id, 0, agent.system_id, [0.0; 3]),
-    })
+
+/// The station or committed space entity used by every agenthomebase consumer.
+pub async fn homebase(db: &(impl Executor + ?Sized), sde: &Sde, agent: &Agent) -> Result<(i64, i64, i64, infinity_core::vector::V3), CallError> {
+    if let Some(r) = sde.map.station(agent.station_id) {
+        return Ok((agent.station_id, r.type_id.expect("station type_id is NULL"), r.solar_system_id.expect("station solar_system_id is NULL"),
+            [r.x.unwrap_or(0.0), r.y.unwrap_or(0.0), r.z.unwrap_or(0.0)]));
+    }
+    let projected = sde.agents_in_space.get(agent.id)
+        .ok_or_else(|| infinity_service::call::notify_error(messages::missions::SPACE_AGENT_REQUIRED))?;
+    let location = infinity_storage::dao::space_agents::get(db, agent.id).await?
+        .filter(|row| row.solar_system_id == projected.solar_system_id && row.pos.iter().all(|n| n.is_finite()))
+        .ok_or_else(|| infinity_service::call::notify_error(messages::missions::SPACE_AGENT_POSITION))?;
+    Ok((location.item_id, i64::from(projected.type_id), location.solar_system_id, location.pos))
 }
 
 /// Where an agent sits, as a LocationWrapper dict.
-async fn agent_location(sde: &Sde, agent: Option<&Agent>) -> Result<Value, CallError> {
+pub async fn agent_location(db: &(impl Executor + ?Sized), sde: &Sde, agent: Option<&Agent>) -> Result<Value, CallError> {
     let Some(a) = agent else { return Ok(Value::None) };
-    let (station, ty, system, _) = agent_station(sde, a).await?;
+    let (station, ty, system, pos) = homebase(db, sde, a).await?;
+    if sde.map.station(a.station_id).is_none() {
+        return Ok(Value::dict([
+            ("locationID", Value::Int(system)),
+            ("locationType", Value::str("agenthomebase")),
+            ("solarsystemID", Value::Int(system)),
+            ("typeID", Value::Int(i64::from(TYPE_SOLAR_SYSTEM))),
+            ("coords", Value::tuple(pos.map(Value::Float))),
+            ("agentID", Value::Int(a.id)),
+            ("shipTypeID", Value::Int(ty)),
+        ]));
+    }
     Ok(Value::dict([
         ("locationID", Value::Int(station)),
         ("locationType", Value::str("station")),
@@ -58,7 +78,10 @@ fn objective_value(
         ("normalRewards", Value::list([Value::tuple([Value::Int(TYPE_CREDITS), Value::Int(m.reward_isk), Value::None])])),
         ("loyaltyPoints", Value::Int(m.reward_lp)),
         ("researchPoints", Value::Int(0)),
-        ("bonusRewards", Value::list([])),
+        ("bonusRewards", Value::list((m.bonus_isk > 0 && m.bonus_minutes > 0).then(|| Value::tuple([
+            Value::Int(m.bonus_remaining(infinity_core::time::filetime_now())), Value::Int(TYPE_CREDITS),
+            Value::Int(m.bonus_isk), Value::None, Value::Int(m.bonus_minutes),
+        ])).into_iter())),
         ("collateral", Value::list([])),
         ("contentID", Value::Int(m.mission_id as i64)),
     ])
@@ -74,15 +97,15 @@ pub async fn objective_info<'a>(db: &(impl Executor + ?Sized), sde: &Sde, identi
     };
     let volume = |(type_id, qty): (i32, i32)| infinity_service::item_volume::item_volume(sde, type_id, false, i64::from(qty), None);
     match (m.kind, m.cargo) {
-        (Kind::Talk, _) => objectives.push(Value::tuple([Value::str("agent"), Value::tuple([Value::Int(hand_in), agent_location(sde, agent(hand_in)).await?])])),
+        (Kind::Talk, _) => objectives.push(Value::tuple([Value::str("agent"), Value::tuple([Value::Int(hand_in), agent_location(db, sde, agent(hand_in)).await?])])),
         (Kind::Courier, Some(cargo)) => {
             let station = agent(hand_in).map(|a| a.station_id).unwrap_or(0);
             let has = has_goods(db, sde, identity, station, cargo).await? || m.state == STATE_ACCEPTED;
             let data = Value::tuple([
                 Value::Int(m.agent_id),
-                agent_location(sde, agent(m.agent_id)).await?,
+                agent_location(db, sde, agent(m.agent_id)).await?,
                 Value::Int(hand_in),
-                agent_location(sde, agent(hand_in)).await?,
+                agent_location(db, sde, agent(hand_in)).await?,
                 cargo_value(has, cargo, volume(cargo)?),
             ]);
             objectives.push(Value::tuple([Value::str("transport"), data]));
@@ -90,12 +113,13 @@ pub async fn objective_info<'a>(db: &(impl Executor + ?Sized), sde: &Sde, identi
         (Kind::Trade, Some(cargo)) => {
             let station = agent(hand_in).map(|a| a.station_id).unwrap_or(0);
             let has = has_goods(db, sde, identity, station, cargo).await?;
-            let data = Value::tuple([Value::Int(hand_in), agent_location(sde, agent(hand_in)).await?, cargo_value(has, cargo, volume(cargo)?)]);
+            let data = Value::tuple([Value::Int(hand_in), agent_location(db, sde, agent(hand_in)).await?, cargo_value(has, cargo, volume(cargo)?)]);
             objectives.push(Value::tuple([Value::str("fetch"), data]));
         }
         _ => {}
     }
-    let system = agent(hand_in).map(|a| a.system_id).unwrap_or(m.system_id);
+    let system = sde.agents_in_space.get(hand_in).map(|a| a.solar_system_id)
+        .or_else(|| agent(hand_in).map(|a| a.system_id)).unwrap_or(m.system_id);
     Ok(objective_value(
         m, 0, Value::List(objectives), Value::list([]), system,
     ))
@@ -133,10 +157,10 @@ pub fn briefing_info(m: &Mission) -> Value {
 
 /// A journal row: (missionState, important, missionTypeLabel, missionNameID, agentID,
 /// expirationTime, bookmarks, remoteOfferable, remoteCompletable, contentID).
-pub async fn journal_row<'a>(sde: &Sde, m: &Mission, agent: impl Fn(i64) -> Option<&'a Agent>) -> Result<Value, CallError> {
+pub async fn journal_row<'a>(db: &(impl Executor + ?Sized), sde: &Sde, m: &Mission, agent: impl Fn(i64) -> Option<&'a Agent>) -> Result<Value, CallError> {
     let mut bookmarks = vec![];
     if let Some(agent) = agent(m.agent_id) {
-        let (station, station_type, station_system, pos) = agent_station(sde, agent).await?;
+        let (station, station_type, station_system, pos) = homebase(db, sde, agent).await?;
         bookmarks.push(keyval([
             ("agentID", Value::Int(m.agent_id)),
             ("locationType", Value::str("agenthomebase")),
@@ -180,14 +204,6 @@ pub async fn journal_row<'a>(sde: &Sde, m: &Mission, agent: impl Fn(i64) -> Opti
     ]))
 }
 
-pub async fn journal<'a>(db: &(impl Executor + ?Sized), sde: &Sde, me: i64, agent_id: Option<i64>, agent: impl Fn(i64) -> Option<&'a Agent>) -> CallResult {
-    let mut rows = vec![];
-    for m in missions_of(db, sde, me, agent_id).await? {
-        rows.push(journal_row(sde, &m, &agent).await?);
-    }
-    // (missions, research)
-    Ok(Value::tuple([Value::List(rows), Value::list([])]))
-}
 
 /// {messageType: {missionID: messageID}} for every epic arc journal message
 /// (evemissions.common.epic_arcs_data MESSAGE_*). The epic arc controller asks once per

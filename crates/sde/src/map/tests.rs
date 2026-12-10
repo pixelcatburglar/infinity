@@ -82,8 +82,8 @@ fn location_names_render_map_tokens_deduplicate_aliases_and_refuse_distinct_ids(
         vec![], vec![]).unwrap();
     let input = |item_id, group_id| LocationNaming { item_id, system_id: Some(1), group_id, celestial_index: Some(4),
         orbit_index: Some(2), orbit_id: Some(11), station: item_id == 20, use_operation_name: true, destination_system: Some(2),
-        explicit_name: [None, None], type_name: [None, None], corporation_name: [Some("Owner".into()), Some("Other Owner".into())],
-        operation_name: [Some("Office".into()), Some("Other Office".into())] };
+        explicit_name: [None, None], type_name: [None, None], corporation_name: [Some("Owner".into()), Some("\u{6240}\u{6709}\u{8005}".into())],
+        operation_name: [Some("Office".into()), Some("\u{529e}\u{516c}\u{5ba4}".into())] };
     let mut missing = input(13, Some(GROUP_MOON));
     missing.orbit_index = None;
     let labels = [
@@ -99,15 +99,20 @@ fn location_names_render_map_tokens_deduplicate_aliases_and_refuse_distinct_ids(
             LocationName { item_id: 32, text: [Some("Beta".into()), None] },
             LocationName { item_id: 33, text: [Some("Owner Office".into()), None] },
             LocationName { item_id: 34, text: [Some("Agent".into()), None] },
+            LocationName { item_id: 35, text: [Some("Literal%_".into()), None] },
         ]);
     assert_eq!(map.find_location("Alpha IV").unwrap(), Some(10), "a world name wins over a homonymous agent");
     assert_eq!(map.find_location("Alpha IV 2").unwrap(), Some(11), "two language aliases are one destination");
     assert_eq!(map.find_location("Alpha IV 2 Owner Office").unwrap(), Some(20));
-    assert_eq!(map.find_location("Alpha IV 2 Other Owner Other Office").unwrap(), Some(20));
+    assert_eq!(map.find_location("Alpha IV 2 \u{6240}\u{6709}\u{8005} \u{529e}\u{516c}\u{5ba4}").unwrap(), Some(20));
+    assert!(map.names().any(|(id, name)| id == 20 && name == "alpha/iv/2/owner/office"));
+    assert!(map.names().any(|(id, name)| id == 20 && name == "alpha/iv/2/\u{6240}\u{6709}\u{8005}/\u{529e}\u{516c}\u{5ba4}"));
     assert!(map.find_location("Beta").is_err(), "gate/system ambiguity must not fall through to a homonymous agent");
     assert_eq!(map.find_system("Beta").unwrap().unwrap().solar_system_id, 2);
     assert_eq!(map.find_location("Other Agent").unwrap(), Some(30));
     assert_eq!(map.find_location("Owner Office").unwrap(), Some(20), "a unique world partial match precedes an exact agent name");
     assert!(map.find_location("Agent").is_err(), "different agent IDs remain ambiguous in the fallback domain");
-    assert!(!map.location_names.iter().any(|(_, id)| *id == 13), "missing required metadata never produces a partial name");
+    assert!(map.names().any(|(id, name)| id == 35 && name == "literal%_"));
+    assert_eq!(map.find_location("Literal").unwrap(), Some(35), "navigation retains punctuation normalization");
+    assert!(!map.location_names.iter().any(|(_, id, _)| *id == 13), "missing required metadata never produces a partial name");
 }

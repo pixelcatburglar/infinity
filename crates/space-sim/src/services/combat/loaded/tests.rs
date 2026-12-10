@@ -5,7 +5,7 @@ use crate::services::tests::fixture::{cleanup_ship, create_ship, ShipFixture, Sh
 use std::future::Future;
 
 fn write(ship: i64, module: i64, flag: i32, type_id: i32, quantity: i64) -> LoadedWrite {
-    LoadedWrite { ship, module, flag, type_id, incarnation: 0, quantity }
+    LoadedWrite { ship, module, flag, type_id, incarnation: 0, quantity, binding_owner: None }
 }
 
 #[tokio::test]
@@ -18,7 +18,7 @@ async fn settle_in_commits_absolute_and_reports_unmatched() {
     let fixture = create_ship(&db, ship_type, ShipLocation::Space { system: 910_003 }, &[
         ShipItemSpec { type_id: 1, flag_id: 27, quantity: 1, singleton: true, online: true, attributes: &[] }]).await.unwrap();
     let module = fixture.items[0];
-    infinity_storage::dao::items::combat::apply_loads(&db, fixture.ship, &[(0, 27, 9, 8, 0)]).await.unwrap();
+    assert!(infinity_storage::dao::items::combat::apply_loads(&db, fixture.ship, &[(0, 27, 9, 8, 0, None)]).await.unwrap());
     settle_in(&db, &[write(fixture.ship, module, 27, 9, 7)]).await.unwrap();
     assert_eq!(charges::loaded(&db, fixture.ship, 27).await.unwrap().unwrap().quantity, 7);
     assert!(settle_in(&db, &[write(fixture.ship, module, 27, 8, 7)]).await.is_err(), "a type-mismatched row is an attempt failure");
@@ -38,7 +38,7 @@ async fn reseed_restores_durable_truth_and_failure_stays_held() {
     let fixture = create_ship(&db, ship_type, ShipLocation::Space { system }, &[
         ShipItemSpec { type_id: 1, flag_id: 27, quantity: 1, singleton: true, online: true, attributes: &[] }]).await.unwrap();
     let (ship, module) = (fixture.ship, fixture.items[0]);
-    infinity_storage::dao::items::combat::apply_loads(&db, ship, &[(0, 27, 9, 8, 0)]).await.unwrap();
+    assert!(infinity_storage::dao::items::combat::apply_loads(&db, ship, &[(0, 27, 9, 8, 0, None)]).await.unwrap());
     let world = crate::space::World::new(db.clone(), sde.clone(), 1);
     world.system(system).await.unwrap();
     world.with(system, move |s| {
@@ -48,7 +48,7 @@ async fn reseed_restores_durable_truth_and_failure_stays_held() {
             now: stats.max, stats, shield_at: infinity_core::time::filetime_now() }, fit);
         let membership = s.combat_membership_generation(ship).unwrap();
         s.publish_loaded_absolute(ship, membership, vec![LoadedSeed {
-            module, flag: 27, type_id: Some(10), quantity: 2, pending: false }]);
+            module, flag: 27, type_id: Some(10), quantity: 2, pending: false, binding_owner: None }]);
         s.invalidate_held_loaded(&[LoadedSlotKey { ship, module, flag: 27 }]);
     }).await.unwrap();
     assert!(reseed_held(&db, &world, 999_999, &[LoadedSlotKey { ship, module, flag: 27 }]).await.is_err());
@@ -73,7 +73,7 @@ async fn reseed_drops_a_slot_whose_module_is_gone() {
     let fixture = create_ship(&db, ship_type, ShipLocation::Space { system }, &[
         ShipItemSpec { type_id: 1, flag_id: 27, quantity: 1, singleton: true, online: true, attributes: &[] }]).await.unwrap();
     let (ship, module) = (fixture.ship, fixture.items[0]);
-    infinity_storage::dao::items::combat::apply_loads(&db, ship, &[(0, 27, 9, 8, 0)]).await.unwrap();
+    assert!(infinity_storage::dao::items::combat::apply_loads(&db, ship, &[(0, 27, 9, 8, 0, None)]).await.unwrap());
     let world = crate::space::World::new(db.clone(), sde.clone(), 1);
     world.system(system).await.unwrap();
     world.with(system, move |s| {
@@ -83,7 +83,7 @@ async fn reseed_drops_a_slot_whose_module_is_gone() {
             now: stats.max, stats, shield_at: infinity_core::time::filetime_now() }, fit);
         let membership = s.combat_membership_generation(ship).unwrap();
         s.publish_loaded_absolute(ship, membership, vec![LoadedSeed {
-            module, flag: 27, type_id: Some(9), quantity: 8, pending: false }]);
+            module, flag: 27, type_id: Some(9), quantity: 8, pending: false, binding_owner: None }]);
         s.invalidate_held_loaded(&[LoadedSlotKey { ship, module, flag: 27 }]);
     }).await.unwrap();
     db.execute("DELETE FROM game.items WHERE item_id=$1", &[&module]).await.unwrap();
@@ -104,7 +104,7 @@ async fn unknown_slot(db: &Db, sde: &std::sync::Arc<infinity_sde::Sde>, world: &
     let fixture = create_ship(db, ship_type, ShipLocation::Space { system }, &[
         ShipItemSpec { type_id: 1, flag_id: 27, quantity: 1, singleton: true, online: true, attributes: &[] }]).await.unwrap();
     let (ship, module) = (fixture.ship, fixture.items[0]);
-    infinity_storage::dao::items::combat::apply_loads(db, ship, &[(0, 27, 9, 8, 0)]).await.unwrap();
+    assert!(infinity_storage::dao::items::combat::apply_loads(db, ship, &[(0, 27, 9, 8, 0, None)]).await.unwrap());
     world.system(system).await.unwrap();
     let sde = sde.clone();
     world.with(system, move |s| {
@@ -114,7 +114,7 @@ async fn unknown_slot(db: &Db, sde: &std::sync::Arc<infinity_sde::Sde>, world: &
             now: stats.max, stats, shield_at: infinity_core::time::filetime_now() }, fit);
         let membership = s.combat_membership_generation(ship).unwrap();
         s.publish_loaded_absolute(ship, membership, vec![LoadedSeed {
-            module, flag: 27, type_id: Some(9), quantity: 8, pending: false }]);
+            module, flag: 27, type_id: Some(9), quantity: 8, pending: false, binding_owner: None }]);
         s.invalidate_held_loaded(&[LoadedSlotKey { ship, module, flag: 27 }]);
     }).await.unwrap();
     (fixture, LoadedSlotKey { ship, module, flag: 27 })

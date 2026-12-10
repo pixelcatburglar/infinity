@@ -1,8 +1,9 @@
 //! XmppChatMgr RPCs used by `xmppchatclient/xmppchatsvc.py` and
 //! `xmppchannelsettings.py`, backed by session facts and the authority over
-//! `game.chat_channels`, `game.chat_channel_members` and `game.chat_system_motds`.
-//! Occupants and messages remain runtime transport state. Passwords, expiring
-//! restrictions, corporation/alliance ACL grants and proxy-room ownership are unsupported.
+//! `game.chat_channels`, `game.chat_channel_members`, `game.chat_gm_mutes` and `game.chat_system_motds`.
+//! Occupants and messages remain runtime transport state. GM mute/unmute uses an
+//! independent durable overlay; ordinary restrictions and passwords use MUC stanzas.
+//! Proxy ownership is unsupported.
 use super::{authority}; use infinity_service::call::{Call, CallResult, notify_error};
 use infinity_core::{messages::chat as text, session::OnlineSession};
 use crate::client::Client;
@@ -23,6 +24,20 @@ pub(super) async fn dispatch(c: &mut Client, call: &Call<'_>) -> Option<CallResu
         "AddCharacterToChannel" => match session { Some(s) => authority::invite(&c.db, &c.chat, &s, &arg_text(0), arg_id(1)).await.map(|()| Value::None), None => Err(notify_error(text::FORBIDDEN)) },
         // This caller-only recovery RPC cannot authorize a transfer from a different owner.
         "GrantChannelOwnership" => match session { Some(s) => match authority::affiliations(&c.db, &s, &arg_text(0)).await { Ok(entries) if entries.iter().any(|entry| entry.character_id == s.character_id && entry.affiliation == "owner") => Ok(Value::None), Ok(_) => Err(notify_error(text::FORBIDDEN)), Err(e) => Err(e) }, None => Err(notify_error(text::FORBIDDEN)) },
+        "GMMute" => match super::gm_moderation::require_gm(c) {
+            Ok(actor) => match (call.args.first().and_then(Value::as_text), call.args.get(1).and_then(Value::as_int), call.args.get(2).and_then(Value::as_text), call.args.get(3).and_then(Value::as_int)) {
+                (Some(name), Some(target), Some(reason), Some(duration)) => super::gm_moderation::mute(&c.db, &c.chat, actor, &name, target, &reason, duration).await.map(|()| Value::None),
+                _ => Err(notify_error(text::INVALID)),
+            },
+            Err(error) => Err(error),
+        },
+        "GMUnmute" => match super::gm_moderation::require_gm(c) {
+            Ok(_) => match (call.args.first().and_then(Value::as_text), call.args.get(1).and_then(Value::as_int)) {
+                (Some(name), Some(target)) => super::gm_moderation::unmute(&c.db, &c.chat, &name, target).await.map(|()| Value::None),
+                _ => Err(notify_error(text::INVALID)),
+            },
+            Err(error) => Err(error),
+        },
         "SetMotd" => match session {
             Some(s) => {
                 let jid = arg_text(0);

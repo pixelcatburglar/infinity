@@ -10,6 +10,160 @@ This document lists client remote-service calls the server answers specially or 
 - **deferred-no-handler**: The feature is deferred, not out of scope; a documented outer client gate closes the normal path, so no handler is provided and forced calls remain unhandled.
 - **out-of-scope**: The feature is unavailable.
 
+## Ordinary mobile components
+
+The following additions describe source handlers, not an executed native-client
+or live-network run.
+
+| service | method | status | source contract |
+|---|---|---|---|
+| `beyonce` | `CallComponentFromClient(itemID, "microJumpDriver", "StartMicroJumpDriveForShip")` | handled | Bound current ship starts the actual active deployment's actor-owned spool after range, mass, scramble and movement admission |
+| `scanMgr` | `ConeScan(angle, range, x, y, z)` | handled | Existing directional result is filtered by active scan-inhibitor coverage; inhibitor bodies remain visible |
+
+Micro-jump presentation uses `OnSlimItemChange` with
+`component_microJumpDriver = startTime` (FILETIME) or `None`. Completion,
+departure and deployment terminals use the same spool generation; a stale
+completion cannot move a replacement ship. Combat-probe results apply the
+same scan-inhibitor query rather than a separate RPC or visibility registry.
+Observatories introduce no client activation RPC: their component cadence
+uses actor timers and the ordinary module-cloak stop notifications.
+
+The prepared original-client consumers keep native marshal/getter evidence
+separate from genuine live-cache execution. Full settings, uicore, Trinity,
+selected-session identity and initialized real services are required before
+UI-dependent modules are imported; missing dependencies are blocked rather
+than replaced with stand-ins. Root-dispatch marshal evidence is not TCP
+framing, live transport or rendered-scene evidence.
+The micro-jump source capture retains all original Destiny payloads across the
+spool and relocation window as an explicitly labeled outgoing stream, not a
+synthetic single notification. The consumer decodes every envelope, preserves
+stamp order and compares the complete flattened event sequence with a
+pre-action oracle for spool slim, engage FX, relocation, cleared slim and stop
+FX. Additional events are not silently discarded. Genuine full-batch replay
+uses the original ballpark history consumer; successful history admission alone
+does not establish that native Destiny physics or rendering applied the batch.
+
+## Personal mercenary dens
+
+These exact public gateway requests require an authenticated online character.
+The owner response is private: both a missing den and another character's den
+return 404. Administrative modifications require GM authority; ordinary
+characters receive 403. The two administrative operations settle existing
+economy boundaries before applying the requested level.
+
+| service | method | status | answer |
+|---|---|---|---|
+| `eve_public.sovereignty.mercenaryden.api` | `GetAsOwnerRequest` | handled | Personal den attributes, enabled and extraction flags, skyhook owner, complete evolution and infomorph definitions and state |
+| `eve_public.sovereignty.mercenaryden.api` | `GetAllOwnedRequest` | handled | Repeated sequential den IDs |
+| `eve_public.sovereignty.mercenaryden.api` | `GetMaximumForCharacterRequest` | handled | Current and absolute personal maxima |
+| `eve_public.sovereignty.mercenaryden.api.admin` | `ModifyAnarchyLevelRequest` | handled | Authorized updated evolution simulation |
+| `eve_public.sovereignty.mercenaryden.api.admin` | `ModifyDevelopmentLevelRequest` | handled | Authorized updated evolution simulation |
+
+`EvolutionStateChangedNotice` carries the den identity and simulation;
+`DefinitionsUpdatedNotice` carries the identity and both evolution and
+infomorph definitions. Stage values are protobuf enums 1-5, with 0 reserved for
+unspecified; the internal stage indices are 0-4. Owner projections include
+the separate development and anarchy paused or simulated times and the
+infomorph count and last generation tick. Workforce consumption is an absolute
+quantity, not the policy percentage.
+
+Deployment uses the real `ship.Drop` path. The registration marshal events are
+`OnMercenaryDenRegistrationSuccess`, `OnMercenaryDenRegistrationInvalid` and
+`OnMyMercenaryDenRemoved`, each carrying the actual `(notifyMsg, notifyArgs)`
+tuple. Space publication uses ordinary AddBalls, slim changes and RemoveBalls;
+`component_activate` and `component_reinforce` are `(bool, timestamp)` tuples,
+with FILETIME timestamps or `None`. The owner extracts stock through
+`CallComponentFromClient(denID, mercenaryDen, "ExtractInfomorphsToShip",
+flagID, quantity)`, which returns the actual transferred integer quantity.
+Eligibility, physical inventory conservation and dependency policy are
+described in [sovereignty infrastructure](sovereignty.md#personal-mercenary-dens).
+
+Mercenary tactical operations are a separate, in-progress source contract;
+the following requests and notices are not yet claimed as verified handlers.
+All four activity requests require the authenticated owner:
+
+| request | intended response |
+|---|---|
+| `GetAllRequest` | Owner's activities |
+| `GetForMercenaryDenRequest` | Den activities and actual `next_generation_at` |
+| `StartRequest` | Complete frozen attributes; the client retains the requested activity ID |
+| `GetCapacityRequest` | Activity capacity |
+
+Unknown and non-owned private activities or dens return 404, a duplicate Start
+returns 409, and invalid Start admission returns 403. Successful Start uses
+the activity UUID as the external dungeon instance identity, rather than a
+separate UUID or the template's numeric dungeon ID.
+
+The four intended owner lifecycle notices are `Added`, `Started`, `Completed`
+and `Removed`. Added and Started carry the UUID and full activity; Added also
+carries the solar system. Completed carries the den, UUID and actual economic
+deltas; Removed carries the den and UUID. `ExpiryChanged` is defined for the
+internal administrative `ModifyExpiryRequest`, not a public activity request;
+this server does not expose that internal operation or add a GM command for it.
+The intended maximum-development reward reports the full 350 infomorphs even
+when it takes den stock above the passive-production cap. The client clips its
+cargo progress display, uses actual stock as the extraction form maximum and
+refreshes `GetAsOwner` on completion.
+`MercDenNewMTO` is client-local and must not
+be emitted a second time by the server. Dungeon entering, values, completion
+and exiting notices describe actual instance state; client-local entered and
+exited signals are not duplicate server events. The four templates' objective
+51 and chain 88 have no message triggers or consumers, so no
+`OnDungeonMessage` is emitted. `primary_targets` is the deduplicated list of
+type IDs for NPCs alive in the current wave, not item IDs or a fixed boss type.
+
+The original controller may not refresh for a pause/time-only
+change because its simulation equality compares levels and stages; no level
+change is fabricated to force a refresh.
+
+## Ordinary Abyss
+
+These exact calls use the `abyssal` content policy and typed server-owned
+invocations in `crates/space-sim/src/lua/host/client/abyssal.rs`.
+The movement methods return `None` on success and use the client's
+`AbyssError` / `errors` refusal shape.
+
+| service | method | status | answer |
+|---|---|---|---|
+| `abyssalMgr` | `AbyssalEntranceDeployment(item_id, game_mode_id)` | handled | Validate hull, keys and admission; deploy the frozen three-room run |
+| `abyssalMgr` | `AbyssalEntranceGateActivation(gate_id)` | handled | Admit a frozen eligible co-op member while the entrance remains open |
+| `abyssalMgr` | `AbyssalGateActivation(gate_id)` | handled | Transfer an admitted member after required NPC deaths |
+| `abyssalMgr` | `AbyssalEndGateActivation(gate_id)` | handled | Return from the third room and emit that member's completion once |
+| `abyssalMgr` | `ClientIsReady()` | handled | Republish current live membership without consuming keys or resetting time |
+| `abyssal_content_manager` | `generate_abyss_npc_spawn_report(tier, spawnTableID, repetitions)` | handled | GM/QA-only diagnostic from the compiled generator |
+
+The report accepts repetitions 1, 5, 10, 20 or 50 and returns budget, spent and
+remaining points, fleet and behavior identities, tags and per-type quantities,
+costs and weights. It does not write gameplay rows, lease rooms or spawn actors.
+No generic aliases or additional public Abyss methods are claimed.
+
+## Legacy task tracker
+
+`monolithTaskTrackerMgr` is handled by `services/legacy_achievements`, independently
+of the UUID gateway achievements and their rewards. `HasEverWarped` reads a durable
+marker from a genuine successful warp terminal retained by the existing space
+checkpoint/boundary flush, then applied with its durable progress receipt.
+A queued, refused or cancelled warp does not set it. A process crash before the
+retained fact is checkpointed can lose that unjournalled completion.
+
+`GetCompletedAchievementsAndClientEventCount` returns integer achievement IDs
+mapped to their immutable first-completion FILETIME and client-event cumulative
+counters. `UpdateClientAchievmentsAndCounters` merges cumulative client snapshots
+with `GREATEST`; replay and lower snapshots never subtract or duplicate progress.
+Only event names referenced by client-owned definitions are accepted. A submitted
+`completedDict` supplies a timestamp hint only after the compiled conditions are
+actually fulfilled; it cannot complete a server-owned task or grant any reward.
+Server counters consume authoritative committed facts through the existing durable
+progress registry. Conditions are compiled once into the static data projection;
+no request executes Lua. No legacy-to-UUID bridge is provided.
+Disabled definitions remain readable and their client counters can be retained,
+but only enabled definitions can complete. Missing statistics fail a condition;
+an empty condition list is a vacuously fulfilled AND, matching the client.
+The deprecated, disabled `totalMinedSpecific` statistic has no native selector and
+is not inferred from generic ore. Site entry is the authoritative distributed-site
+arrival fact, never a generic warp-arrival notification.
+
+
 ## Competitive tournaments
 
 Competitive tournament gameplay is deferred. The empty catalogue prevents a
@@ -149,6 +303,16 @@ The following `kiringMgr` queries are out of scope and have no handler:
 `RMTQuerySignupState`, `RMTQuerySellISKLimitations`,
 `RMTQuerySellCharacterLimitations`, and `RMTQueryISKRecommendPrice`.
 
+## Connection language
+
+`authentication.SetLanguageID(languageID)` accepts one ASCII alphabetic token
+of 2-8 bytes, with no keyword arguments, on an authenticated connection.
+It uppercases the token, updates the active session and the connection's
+login snapshot, and returns `None`. Session rebuilding from that login retains
+the language; a new login does not inherit a persisted account preference.
+The call does not load client localization resources. Unauthenticated or
+malformed requests are refused without changing either language value.
+
 ## Platform tools and external verification
 
 The client calls EnvSDK methods only when `envsdk_enabled` is on; the server
@@ -197,9 +361,13 @@ These public gateway methods are claimed by `crates/space-sim/lua/daily_goals.lu
 | `eve_public.dailygoal.api` | `PayForCompletionRequest` | handled | Pay to complete an eligible current ordinary goal |
 | `eve_public.dailygoal.api.admin` | `ProgressRequest` | handled | Authorized, audited QA progress |
 
-QA requires the dedicated account allowlist, a freshly checked QA role, ownership and an online matching session; its original request UUID identifies the audit and replay. A malformed QA correlation UUID returns 400 before Lua. Retired `RedeemAllRequest` and `SubscribeRequest`, and unknown methods in this namespace, return 501 without a default fallback. An authenticated request when the required runtime is unavailable returns 500, not an empty success.
+QA requires the dedicated account allowlist, a freshly checked QA role, ownership and an online matching session; its original request UUID identifies the audit and replay. A malformed QA correlation UUID returns 400 before Lua. Retired `GetAllCompletedWithEntitlementsRequest`, `RedeemAllRequest` and `SubscribeRequest`, and unknown methods in this namespace, return 501 without a default fallback. An authenticated request when the required runtime is unavailable returns 500, not an empty success.
 
 `CurrentGoalsNotice`, `ProgressedNotice`, `CompletedNotice` and `RedeemedNotice` are best-effort after commit; reconnect and Get recover committed state. Actual subscription-grade changes refresh qualification, and online rollover is bounded. Contribution metadata is preserved from the authored source: Type and Identity matchers retain their distinct branches and descriptor-defined checked integer widths, rather than being flattened or silently truncated.
+Both `machoNet.GetGlobalConfig` and handshake `config_vals` publish `ld-daily-goals-enabled-feature-flag` and `ld-daily-goal-payment-enabled-feature-flag` from the same deployment configuration. `game.daily_goals.enabled` closes new assignment, natural and QA progress, and new payments; `game.daily_goals.payments_enabled` closes only new payments. The payment flag is true only when both settings are enabled. Existing successful payment receipts still replay without a second charge. History reads and eligible reward redemption remain available through the retained content host. Disabling Lua entirely makes that host unavailable and is not a safe way to suspend daily goals.
+`/dailygoals regen` and `/dailygoals expire <uuid>` use the dedicated Rust QA entry in `crates/space-sim/src/services/slash/daily_goals.rs`, before generic GM or Lua slash admission. Both require the persisted QA role, account allowlist and real selected online account/character ownership; ordinary GM authority does not bypass those checks. Regeneration is refused while daily goals are disabled. It rebuilds only the four ordinary goals in a new day generation under that day's retained policy. The same day's unique bonus row is retained, including its unfinished progress floor; a completed bonus is not awarded again. The month, earned history, payment tiers and claimed receipts are not reset. Expiry remains available while disabled and only voids the caller's unpaid, undelivered rights; paid goals are refused and delivered assets are never withdrawn. Mutations and `regen`/`expire` entries in `game.daily_goal_admin_audit` commit together before `CurrentGoalsNotice` is sent.
+Ordinary goals from an older generation do not contribute to the replacement generation. Monthly progress continues to count distinct bonus-completion dates, not regenerated ordinary goals.
+For a voided goal, the wire expiry is the earlier of its period end and void time, and the response exposes no claimable earnings. Persisted earned and claimed reward records remain intact; voiding is not asset withdrawal.
 
 ## Ship adaptation
 
@@ -288,17 +456,56 @@ cleanup succeeds without state, and controls explicitly refuse execution.
 | node_graph | qa_stop_node | out-of-scope | `crates/space-sim/src/services/npe/node_graph.rs` | Unsupported error |
 | node_graph | qa_stop_active_nodes | out-of-scope | `crates/space-sim/src/services/npe/node_graph.rs` | Unsupported error |
 
-## Achievement definitions
+## Achievements
 
 | service | method | status | handler file |
 |---|---|---|---|
 | `eve_public.achievement.definition.api.cdn` | `GetLatestRequest` | handled | `crates/space-sim/src/gateway/achievements/definition.rs` |
+| `eve_public.achievement.api` | `GetRequest` | handled | `crates/space-sim/src/gateway/achievements/achievement.rs` |
+| `eve_public.achievement.category.api` | `GetRequest` | handled | `crates/space-sim/src/gateway/achievements/category.rs` |
+| `eve_public.achievement.showcase.api` | `GetCharacterScoreRequest` | handled | `crates/space-sim/src/gateway/achievements/showcase.rs` |
+| `eve_public.achievement.reward.api` | `GetUnclaimedRequest`, `ClaimRequest` | handled | `crates/space-sim/src/gateway/achievements/reward.rs` |
+| `eve_public.achievement.api.admin` | `ResetAllRequest`, `AddProgressRequest`, `CompleteRequest`, `ResetRequest` | trusted online QA and current account QA role | `crates/space-sim/src/gateway/achievements/admin.rs` |
 
-The public gateway's achievement definition checkpoint points to the unchanged
-retail content at `/content/achievements`, served identically for GET and HEAD
-(HEAD omits the body). Version and CRC are computed once
-when the verified catalogue loads, not per request. This does not implement
-achievement progress or rewards.
+The definition checkpoint points to the unchanged catalogue at `/content/achievements`, served for GET and HEAD (HEAD omits the body). Version and CRC are computed when the verified catalogue loads.
+
+Claims accept either source type. For the client category-reward source quirk, an `achievement_source` naming a category is accepted only when the milestone belongs to that exact category and the caller has earned it. Duplicate claims return 410. Achievement `GetRequest` does not reinterpret a category UUID and returns 404. Progress and reward state are durable; notifications are post-commit and reads recover state after a missed notice.
+
+## Character titles
+
+All paths below are in `crates/space-sim/src/gateway/character_titles/`.
+
+| service | method | status | handler |
+|---|---|---|---|
+| `eve_public.cosmetic.character.title.definition.api` | `GetLatestRequest` | handled | `definition.rs` |
+| `eve_public.cosmetic.character.title.api` | `GetOwnedRequest` | handled | `api.rs` |
+| same | `GetEquippedForCharacterRequest` | handled, public user query | `api.rs` |
+| same | `EquipRequest`, `UnequipRequest` | handled, caller's own character | `api.rs` |
+| `eve_public.cosmetic.character.title.api.admin` | `GrantRequest`, `RevokeRequest` | handled, trusted online GM plus database GM role | `admin.rs` |
+
+The immutable verified catalogue and checkpoint use the original `/content/titles`
+bytes, version and CRC. No separate static business table or checkpoint is created.
+Owned pages are ordered by UUID bytes and continue strictly after an owner-scoped,
+versioned cursor; concurrent removal of earlier titles cannot shift later pages.
+An empty next token ends traversal. New grants behind a cursor require a fresh
+traversal, as do changes after the last page; pages are not a database snapshot.
+
+Equipment returns exactly `title` or `no_title = true`. Public query targets never
+become caller identity. Equipment requires ownership; the composite foreign key
+cascades equipment removal when ownership is revoked. All mutations use the real
+transaction runner, character row lock and post-commit outbox. The GM operation
+calls the same in-transaction grant receiver a future reward transaction can use;
+duplicates do not grant twice and no grant automatically equips.
+
+`GrantedNotice` and `RevokedNotice` target the owning character. `SetNotice`
+targets the owner and live applications interested through a successful public
+equipped query, never every pilot in the solar system. Definition checks are
+application-targeted `CheckVersionNotice` with the actual startup version on
+owned-list synchronization. Notices are ephemeral; reconnect reads are authoritative.
+Same-character write publication is ordered through the existing notice registry.
+The client listener does not subscribe to `SetAllInBubbleNotice`, so none is sent.
+GM requests have no target-character parameter. Client QA UI visibility does not
+grant server permission: a QA-only account is not a GM.
 
 ## Character selection
 
@@ -308,6 +515,40 @@ achievement progress or rewards.
 | charUnboundMgr | GetCharacterInfo | fixed | `crates/space-sim/src/services/fixed.rs` |
 
 The QA starter-system override list is empty; normal starter-system allocation is unchanged. The legacy petition window offers no character choices before character selection. Support submissions are refused and categories are empty.
+
+## Character read models
+
+| service | method | status | handler file |
+|---|---|---|---|
+| paperDollServer | GetPaperDollDataBatch | handled | `crates/social/src/character/paper_doll_server.rs` |
+| charMgr | GetCharacterCreationDate | handled | `crates/social/src/character/profile.rs` |
+| charMgr | GetPrivateInfo | handled | `crates/social/src/character/profile.rs` |
+| charMgr | GetOrganizationInfoForCharacters | handled | `crates/social/src/character/profile.rs` |
+| charMgr | GetRecentShipKillsAndLosses | handled | `crates/social/src/character/profile.rs` |
+| charMgr | SetCharacterDescription, GetCharacterDescription, GetPublicInfo, GetPublicInfo3 | handled | `crates/social/src/character/char_mgr.rs` |
+| charMgr | GetOwnerNoteLabels, AddOwnerNote, EditOwnerNote, GetOwnerNote, RemoveOwnerNote | handled | `crates/social/src/character/owner_notes.rs` |
+| charMgr, characterRenameMgr | Rename, GetDetails | handled | `crates/social/src/character/rename.rs` |
+| charUnboundMgr | UpdateCharacterGender, UpdateCharacterBloodline | handled | `crates/social/src/character/recustomization.rs` |
+| charMgr | GetPaperdollState | handled | `crates/social/src/character/recustomization.rs` |
+
+Batch appearance reads return integer character keys, deduplicate requested IDs,
+and retain `None` for missing, deleted or appearance-less characters. Malformed
+stored appearances are errors. Creation dates are native UTC datetime values,
+not FILETIME integers; private profiles retain the separate FILETIME contract.
+Private reads authorize the active character or a live same-corporation member,
+not a cached session corporation. Organization reads omit unknown characters
+and retain NPC corporation IDs; militia membership is not inferred.
+
+Character biographies persist once and feed all three public description readers. The client's 2500 UTF-16 code-unit rich-text limit includes tags; over-limit input is refused, not truncated, and an empty value clears the biography. Notebook ownership is always the selected character. Labels are returned in note-ID order, repeated setting labels support independent chunks, two-argument edits preserve the body, and an explicit empty third argument clears it. Reads return the client's single-element note list; missing or foreign reads/edits are refused, and removal affects only the one owner-scoped note ID.
+
+Character rename requires the enabled configuration and a persisted GM-granted chance. Name validation and collision handling share creation rules; a collision does not consume a chance. Successful commits refresh the live profile and publish owner-cache/chance notifications. Rename and recustomization cards remain outside this grant mechanism.
+
+Gender and bloodline changes require account ownership, a nondeleted character, matching selected identity when in game and the exact paperdoll permission. Bloodlines must match the existing race. Before changing bloodline, a missing stored training-base snapshot is frozen from the old base attributes in the same transaction, without consuming respecs or changing respec dates. Full appearance storage checks affected rows and consumes resculpt permission only on success; the legacy bloodline completion consumes full-recustomization permission. Selection and GetPaperdollState read the same stored state.
+
+Personal combat history pages final kills and piloted character losses
+independently using exclusive descending kill-ID cursors, then merges distinct
+reports in descending order. Unpiloted asset reports are excluded. The shared
+report encoder preserves complete historical kill, alliance and war snapshots.
 
 ## Planetary compatibility
 
@@ -360,12 +601,148 @@ NPC station and solar-system data comes from static data; alliance-system rows c
 | sovMgr | GetSovStructuresInfoForLocalSolarSystem | Lua claim | `crates/space-sim/lua/sovereignty_rpc.lua` |
 | allianceRegistry | GetAllianceSovereigntyStructuresInfo | Lua claim | `crates/space-sim/lua/sovereignty_rpc.lua` |
 | allianceRegistry | GetCapitalSystemInfo | Lua claim | `crates/space-sim/lua/sovereignty_rpc.lua` |
+| allianceRegistry | SetCapitalSystem | Lua claim; live executor director | `crates/space-sim/lua/sovereignty_rpc.lua` |
+| allianceRegistry | CancelCapitalSystemTransition | Lua claim; live executor director | `crates/space-sim/lua/sovereignty_rpc.lua` |
+| allianceRegistry | GetPrimeTimeInfo | Lua claim; live alliance member | `crates/space-sim/lua/sovereignty_rpc.lua` |
+| allianceRegistry | SetPrimeHour | Lua claim; live executor director | `crates/space-sim/lua/sovereignty_rpc.lua` |
 | devIndexManager | GetDevelopmentIndicesForSystem | Lua claim | `crates/space-sim/lua/dev_index_manager.lua` |
 | devIndexManager | GetAllDevelopmentIndices | Lua claim | `crates/space-sim/lua/dev_index_manager.lua` |
 
-These exact claims use the typed sovereignty snapshot and shared Rust wire encoder. The legacy Hub info describes a claim, so a neutral physical Hub returns `None` there while remaining in the structure list. Alliance structure results contain the two legacy projections of the same physical Hub, not two structures. Map and station ownership reads compose committed sovereignty; campaign data is not fabricated.
+These exact claims use the typed sovereignty snapshot and shared Rust wire encoder. The legacy Hub info describes a claim, so a neutral physical Hub returns `None` there while remaining in the structure list. Alliance structure results contain the two legacy projections of the same physical Hub, not two structures, and a third campaign-score rowset with `sourceItemID`, signed `teamID` and fractional `score`. Campaign start/event/occupancy fields and the local/remote `campaignState` describe the same committed source Hub epoch and frozen ADM.
+
+Capital selection preserves a seven-day transition and independent thirty-day appointment/loss cooldowns: the effective deadline is their maximum. A same-candidate/same-claim retry is unchanged; selecting the current capital cancels a pending choice without clearing cooldown. Only a real ownership-set change performs singleton initialization or automatic selection. Durable jobs apply overdue appointments at the actual processing time and emit one permanent appointment notice; pending, cancellation and ownership transitions refresh capital information after commit. `GetAlliance` retains social governance and reads the same current-capital policy. Prime hours are 9 through 21 with a forty-eight-hour delayed change.
+
+At the previous day's prime boundary a durable job freezes the following day's symmetric eighteen-hours/ADM window, claim epoch, capital flag and authored/index policy identities. Existing windows never shrink when prime, capital or development changes. The actor admits enemy links only in an active window or unfinished-control overtime; full defender recovery ends overtime. First enemy completion reinforces the owned Hub without changing its owner, freezes source ADM, and persists a uniformly selected time in the defender's window around forty-eight hours later.
+
+A new claim has no previous-day window for its new ownership epoch. Its claim transaction therefore saves an initial current-day snapshot using the actual claim time, current development indices, resulting capital status and initialized prime hour, together with its jobs and committed publication. A claim made inside that day's window immediately exposes its remaining duration; outside the window, enemy capture is still refused. Subsequent days retain the previous-day prime freeze rule, and this initial snapshot never recomputes an existing frozen window.
+
+The command-node campaign starts with four real nodes in legal source-constellation systems and sixty defender score units. Captures move the integer score by seven, clamped to zero through one hundred; wire scores remain fractions. Five-minute growth attempts use the authored 0.2 probability, with at most five live nodes per system and twenty per campaign, and captured nodes are replenished to the target population. Defender victory retains the Hub; attacker victory destroys it and clears sovereignty without automatically claiming it. Persistent notification types 160/161/162 use the reinforcement, event-start and structure-destruction formatter contracts. Node slim items identify `(sourceSystem, eventType, sourceItem, defender)`; node capture uses the source Hub ADM, not the destination system's.
+
 
 The two development calls require an authenticated character, no binding and no keyword arguments. The single-system call accepts one positive integer identifying a static-data solar system and returns all three attribute-keyed point and trend records even when zero; strategic points are claim-age seconds. The all-system call accepts no arguments and returns candidates with positive points or trend baselines, or a live claim, in ascending system order; inactive systems are omitted. Its records contain military and industrial points and fractional claim-age days. Index notices are sent on level or trend changes; point details otherwise follow the client's 120-second memoize. An unavailable policy or invalid request fails rather than returning fabricated zeroes.
+
+### Skyhook legacy adapters
+
+`crates/space-sim/lua/skyhooks_rpc.lua` claims the domain-specific calls below
+before captured retail answers and fixed handlers. Its invocation-scoped host
+submits the original authenticated request to `services/skyhooks/mod.rs`,
+which routes to one adapter per service; scripts cannot replace the caller,
+target or arguments. Generic beyonce calls retain their existing Rust dispatcher,
+which delegates only skyhook ownership and matching components to shared services.
+When Lua is disabled, only the corporation list, orbital settings read and tax
+read enter this same validated dispatcher directly, using authenticated retained
+state. Mutations do not receive that bypass.
+
+| service | method | status | result |
+|---|---|---|---|
+| colonyResourcesMgr | GetMyCorporationSkyhooks | handled; Lua claim | Current corporation's skyhook/type/system/planet/integer-state records |
+| planetOrbitalRegistryBroker | GetSettingsInfo | handled; Lua claim | Six-tuple: reinforcement hour, tax KeyVal, standing, alliance permission, standings permission, take ACL |
+| planetOrbitalRegistryBroker | UpdateSettings | handled; Lua claim | Persists all settings, including seven nullable tax rates; `None` on success |
+| planetOrbitalRegistryBroker | GetTaxRate | handled; Lua claim | Identity-dependent tax fraction or `None` when access is denied |
+| sovMgr | AcquireSkyhooks | handled; Lua claim | IDs acquired by the shared ownership transaction, with corporation fees |
+| sovMgr | DestroySkyhooks | handled; Lua claim | IDs destroyed by a separate ownership transaction |
+| posMgr | AnchorOrbital, UnanchorOrbital | handled; Lua claim | Shared deployment capability checks; unsupported unanchoring is refused |
+| beyonce | CmdTransferCorpAssetOwnership | handled; Rust dispatcher | Skyhooks use their independent ownership transaction; Hubs retain their existing lifecycle |
+| beyonce | CallComponentFromClient | handled; Rust dispatcher | Matching `orbitalSkyhook.IsCharacterAuthorised`, secure-only integer `ExtractReagentsToShip`, and Silo `linkWithShip.InitiateLink`/GM-only `InitiateLinkQuick` |
+| invInventory | ImportExportWithPlanet | handled refusal | PI commodity transfers are unavailable; no item or wallet operation is attempted |
+
+Generic inventory reads and mutations do not grant custody of a deployed
+skyhook or Silo. Secure stock uses the dedicated extraction operation; surplus
+is available only through the theft result's ordinary loot container. The tax
+KeyVal contains corporation, alliance and all five standing bands. These
+adapters do not implement planetary colony production or PI imports/exports.
+
+### Sovereignty resource gateway
+
+The exact Lua claims in `crates/space-sim/lua/sov_resources.lua` use the existing scoped gateway host and Rust protocol/authority adapter in `gateway/sov_resources.rs`:
+
+| Request suffix under `eve_public.sovereignty.` | Result |
+|---|---|
+| `resource.planet.api.GetAllDefinitionsRequest` | Complete compiled planet definitions and semantic version; an equal `known_version` returns 304 without a payload. The `known_version`/`no_known_version` oneof is required. |
+| `resource.planet.api.GetDefinitionsVersionRequest` | The exact requested current or retained version; unknown versions return 404, never the current version as a substitute. |
+| `resource.star.api.GetAllConfigurationsRequest` | Compiled star identifiers and power. |
+| `hub.api.GetResourcesRequest` | Current owning-corporation member's claimed Hub power/workforce; another corporation or invalid live ownership returns 403. Unknown physical Hubs return 404. |
+
+All four requests require an authenticated character. Planet power/workforce and complete reagent split definitions come from `sde_compat.planetresources`; star power comes from `sde_compat.starresources`. The sole startup SDE loader merges distinct per-planet fields and refuses duplicate fields, missing quantities and invalid references or protocol ranges. Registry compilation freezes those facts with the Lua-selected semantic version and dataset digest, using the existing authenticated retained package archive. Runtime static reads issue no static SQL and do not load or cache files on demand.
+
+Reagent quantities and percentages preserve the descriptor's unsigned 32-bit fields; cycle periods are protobuf Durations in seconds. Resource totals and Hub identifiers preserve unsigned 64-bit wire fields, with checked conversion from stored signed quantities. Hub power is local star power plus active-skyhook power; workforce availability incorporates the committed workforce network and local reservations. An absent or inactive skyhook contributes no harvest. Installed-upgrade allocations are the actual priority-forward quantities committed in the same workforce reconciliation transaction, not configured potential demand.
+
+### Sovereignty upgrade and fuel gateway
+
+The exact `hub.upgrade.api` requests are `GetDefinitionsRequest`,
+`GetHubUpgradesRequest`, `ProcessConfigurationRequest`, and `UninstallRequest`;
+`hub.fuel.api` owns `GetRequest` and `AddRequest`. Each package is under
+`eve_public.sovereignty.`. Versioned Lua claims call the shared Rust transaction
+kernels. Configuration installs real one-unit items from the current ship;
+uninstall permanently destroys the installed item. There is no installation
+potential-power cap. Current ownership and Station Manager authority control
+configuration; fuel deposits revalidate the configured access group and actual
+ship inventory, position and quantity in their transaction.
+
+`sovMgr.GetSovHubFuelAccessGroup`, `SetSovHubFuelAccessGroup`, and
+`IsOnLocalSovHubFuelAccessGroup` use the same persistent ACL and live authority.
+Clearing the ACL is supported; knowing its identifier or having passed an
+earlier local check does not authorize a subsequent deposit.
+
+`HubUpgradesConfiguredNotice`, `HubUpgradesSimulatedNotice`, and
+`hub.api.ResourcesSimulatedNotice` use the same gateway codecs as committed
+queries, with authorized Character recipients and ordinary post-commit outbox
+delivery. No unsubscribed `UninstalledNotice` producer is invented. Source
+snapshots carry the retained definition version, ownership epoch and effects
+revision; only actually ONLINE upgrades contribute effects.
+
+### Hub analyzer reconnaissance
+
+`dogmaIM.Activate(analyzerID, "doHacking", sovHubID)` accepts both real Data and
+Relic Analyzers through the shared analyzer validation/effect path. The existing
+`hackingMgr.ClickedOnTile`, `UsedUtilityElement`, `UsedUtilityElementOnVirus`, and
+`QuitHackingAttempt` actions drive the sole Rust board engine; there is no second
+Hub board service or RPC that reveals upgrades directly.
+
+A successful terminal sends the hacker a DirectClient
+`OnSovHubHacked(sovHubID, upgrades)`. The second argument is an ordered list of
+KeyVals exposing exactly `typeID` and `powerState`, matching
+`eve/client/script/ui/services/sovSvc.py::OnSovHubHacked`. Order is committed
+installation priority, not numeric type order. An existing Hub with zero
+installations sends an empty list. Missing/destroyed Hubs and activation-epoch
+mismatches refuse completion without sending this event; ordinary loss and
+unfinished quit also disclose nothing. Quit retries of a retained Won game use
+the same typed completion and original epoch. Fuel and ACL fields are private.
+
+The real-gameplay source scenario can export actual notification argument tuples
+with `INFINITY_SOV_RECON_CAPTURE`; see [Hub reconnaissance](sovereignty.md#hub-reconnaissance)
+for fixture prerequisites and coverage boundaries. Source assertions, a real
+server run, original-bytecode consumption, and native GUI/live transport are
+separate evidence categories, not interchangeable acceptance claims.
+
+
+### Workforce gateway
+
+`crates/space-sim/lua/workforce.lua` claims exactly four requests under
+`eve_public.sovereignty.hub.workforce.api.`:
+
+| Request | Result |
+|---|---|
+| `GetConfigurationRequest` | The real Hub's inactive/transit/import/export configuration. Sources are solar-system identifiers, not Hub identifiers. |
+| `ConfigureRequest` | One atomic configuration edit, including the corresponding changes at source/destination Hubs. Requires current owning-corporation management authority; returns an empty success only after commit. |
+| `GetStateRequest` | Effective import quantities or export `connected(destination_system, exported_quantity)` / `disconnected(local_reserve)` state. |
+| `GetNetworkableHubsRequest` | Reachable same-alliance peer Hubs, excluding the requested Hub, with their system, configuration and effective state. Intermediate Hubs must be in transit mode. |
+
+All requests require an authenticated online identity; reads require current
+same-alliance membership. Malformed modes, missing destination oneofs and
+unsigned quantities outside the stored signed range return 400. Unauthorized or
+invalid business configurations return 403. IDs and amounts retain their
+descriptor widths and never truncate through a 32-bit quantity conversion.
+
+The exact notice names are
+`eve_public.sovereignty.resource.transfer.workforce.api.ConfiguredNotice` and
+`eve_public.sovereignty.resource.transfer.workforce.api.StateChangedNotice`.
+They carry the Hub, solar system, and old/new configuration or state using the
+same codec as queries. The producer queues them inside the actual transaction
+for current authorized alliance members (or the losing claim's recipients);
+the existing gateway outbox publishes only after commit. Ephemeral notices are
+not durable replay: queries recover committed state after reconnect or restart.
+
 
 ## Structure compatibility
 
@@ -385,10 +762,38 @@ Structure service and guest reads return empty mappings. The hangar view returns
 
 The nearest-station mapping is empty because RW stations and gameplay are not modelled. Ordinary NPC LP station lookup and LP balances are unaffected; RW gameplay remains deferred.
 
+## Universal name search
+
+| service | method | status | handler file |
+|---|---|---|---|
+| search | Query, QuickQuery | handled | `crates/space-sim/src/services/search.rs` |
+
+`Query` returns integer result-type keys with integer ID lists; `QuickQuery`
+returns a deduplicated integer ID list. Empty replies are `{}` and `[]`.
+Both use the same literal, case-insensitive matcher: per-word prefixes,
+whole words, contiguous whole-word phrases, or the complete name.
+The legacy `onlyAltName=True, exact=-1` form matches corporation tickers
+and alliance short names exactly. Percent signs and underscores are literal.
+
+Results include active characters, eligible agents, NPC and player corporations,
+alliances, factions, regions, constellations, known-space and wormhole systems,
+published item types, and NPC stations. Static English and Chinese names,
+including composed station names, are loaded once from the SDE.
+Player names are read live in bounded keyset pages; nonmatching pages do not
+truncate the search. `hideNPC` excludes NPC owners and agents, not map places,
+stations or item types. Known unsupported Upwell groups remain empty without
+suppressing other requested groups; unknown groups raise `UserError`.
+
+Results are ordered by result type and ID. `Query` retains at most 500
+memberships across all groups. `QuickQuery` retains at most 500 unique IDs,
+ordered by their earliest matching membership; cross-group duplicates do not
+consume the limit. The service adds no name cache, dynamic schema or timer.
+
 ## Map compatibility
 
 | service | method | status | handler file |
 |---|---|---|---|
+| map | GetIndustryJobsOverLast24Hours | handled | `crates/space-sim/src/services/map/map.rs` |
 | map | GetInsurgencySystem | fixed | `crates/space-sim/src/services/fixed.rs` |
 | map | GetAllRoamingWeatherSystems | fixed | `crates/space-sim/src/services/fixed.rs` |
 | map | GetTriglavianMinorVictorySystems | fixed | `crates/space-sim/src/services/fixed.rs` |
@@ -396,7 +801,11 @@ The nearest-station mapping is empty because RW stations and gameplay are not mo
 | map | GetEdencomFortressSystems | fixed | `crates/space-sim/src/services/fixed.rs` |
 | insurgencySolarsystem | GetAllVisibleCampaigns | fixed | `crates/space-sim/src/services/fixed.rs` |
 
-These replies are empty because insurgency, roaming weather, minor-victory and fortress systems, and campaign snapshots are not modelled. Each has the shape its client reader expects: a list for the insurgency membership check, a dictionary for roaming weather, and lists for the others.
+The fixed replies are empty because insurgency, roaming weather, minor-victory and fortress systems, and campaign snapshots are not modelled. Each has the shape its client reader expects: a list for the insurgency membership check, a dictionary for roaming weather, and lists for the others.
+
+`GetIndustryJobsOverLast24Hours` requires a selected character before any result or request refusal. No positional argument, or one `None`, selects all activities. One Python integer representable as `i32` is an equality filter, including nonpositive and unknown activity IDs; an integer outside that range returns an empty Rowset. Other types, multiple arguments and nonempty keyword arguments are refused. Empty results retain the exact `solarSystemID`, `noOfJobs` headers.
+
+One FILETIME sample bounds an inclusive `[now - 24 hours, now]` window. One DAO aggregate counts job rows across all owners and statuses, including retained cancelled and delivered jobs, and sorts by solar system. Counts are positive `i64` values; job and owner identities are not returned. The read performs at most one SQL statement and adds no recurring database work, actor writes, timers, caches or static-data queries. The schema includes an idempotent covering index on `(start_date, activity_id, solar_system_id)`. The similarly named fixed `GetIndustryJobsOverLast` method is unchanged.
 
 ## Faction warfare and shipcasters
 
@@ -530,12 +939,23 @@ The tower list is empty. Tower-specific settings, permissions, moon and fuel fac
 | service | method | status | handler file |
 |---|---|---|---|
 | fleetObjectHandler | Reconnect | handled | `crates/space-sim/src/services/fleets/fleet_object_handler.rs` |
+| fleetObjectHandler | LoadFleetSetup, ArrangeMembersByShipType | handled | `crates/space-sim/src/services/fleets/fleet_object_handler.rs` |
 | beyonce | GetFleetLocationAndInfo | handled | `crates/space-sim/src/services/ship/beyonce.rs` |
 | beyonce | GetFleetState | handled | `crates/space-sim/src/services/ship/beyonce.rs` |
 | beyonce | CmdFleetTagTarget | handled | `crates/space-sim/src/services/ship/beyonce.rs` |
 | sovDashboard | GetCynoJammerState | fixed | `crates/space-sim/src/services/fixed.rs` |
 
 A disconnected member's fleet seat is kept for `fleets.reconnect_timeout_secs` (120 seconds by default, at most 120) so the client can rejoin automatically; seats do not survive a server restart.
+
+`LoadFleetSetup(setupName)` resolves the boss's saved `fleetSetups` character
+setting and validates the complete structure before changing live wings,
+squads or options. `ArrangeMembersByShipType(wingID, shipTypes,
+removeUnqualifiedMember, isCalcMemberCount)` separates read-only counting from
+live arrangement/removal; the boss is never removed. Character settings use
+real `charMgr` save/get/delete calls with owner-scoped persistent string bytes.
+Empty surplus squads/wings are removed; occupied surplus structures are retained
+instead of silently evicting or relocating their members. Invalid, missing or
+undersized setups are refused before live structure, options or notifications change.
 
 Fleet location queries include online, visible fleet members in the caller's current system. Fleet commanders (the fleet leader, wing commanders and squad commanders) can set or clear target tags for visible targets; members receive their current visible state and explicit clears. Fleet tags are held in process memory. Cynosural jamming is not modeled, so the dashboard reports no interference.
 
@@ -550,6 +970,8 @@ Fleet location queries include online, visible fleet members in the caller's cur
 | ship | LaunchFromContainer | handled | `crates/space-sim/src/services/ship/stored.rs` |
 | ship | Eject | handled | `crates/space-sim/src/services/ship/eject.rs` |
 | ship | AssembleShip | handled | `crates/space-sim/src/services/fitting/ship.rs` |
+| ship | SafeLogoff, AbortSafeLogoff | handled | `crates/space-sim/src/services/ship/safe_logoff.rs` |
+| ship | SelfDestruct, AbortSelfDestruct | handled | `crates/space-sim/src/services/ship/self_destruct.rs`; one current in-space ship ID, actor-owned 120-second countdown, ordinary loss settlement |
 | shipStanceMgr | SetShipStance | handled | `crates/space-sim/src/services/ship_stance_mgr.rs` |
 | dogmaIM | CreateNewbieShip, CreateNewbieBonusItems | handled | `crates/space-sim/src/services/fitting/newbie.rs` |
 | ship | CheckEnoughSubSystemToUndock | fixed | `crates/space-sim/src/services/ship/ship.rs` |
@@ -559,13 +981,17 @@ Fleet location queries include online, visible fleet members in the caller's cur
 | dogmaIM | AddTargetOBO, RemoveTargetOBO | refused | `crates/space-sim/src/services/dogma/dogma_im.rs` |
 | dogmaIM | Activate (anchorDrop, anchorLift) | handled | `crates/space-sim/src/services/ship/deployables/operations.rs` |
 | ship | Drop, Scoop, ScoopToFleetHangar | handled | `crates/space-sim/src/services/ship/deployables/` |
-| ship | GetShipFittingInfo | fixed refusal | `crates/space-sim/src/services/ship/ship.rs` |
+| ship | GetShipFittingInfo | handled | `crates/space-sim/src/services/ship/ship.rs` |
 | ship | GetShipConfiguration | handled | `crates/space-sim/src/services/ship/configuration.rs` |
 | ship | ConfigureShip | handled | `crates/space-sim/src/services/ship/configuration.rs` |
 | ship | LaunchDrones | handled | `crates/space-sim/src/services/drones/inventory/launch.rs` |
 | ship | ScoopDrone | handled | `crates/space-sim/src/services/drones/inventory/returning.rs` |
 
 The rookie ship request boards a newly created racial rookie ship when the current ship is not already a rookie ship, preserving the previous hull and its contents. Independently, the bonus request grants the six entries of the server-selected racial rookie fit once per character as loose items in the current NPC station hangar. Both use the same embedded catalogue as character provisioning, refuse structure and in-space requests, and return `None` after commit. Actual-client button and hangar-refresh behavior is NOT VERIFIED.
+
+`SafeLogoff()` and `AbortSafeLogoff()` take no arguments. A refused start returns the client's localization-label list without starting a countdown. An eligible start returns an empty list and sends `OnSafeLogoffTimerStarted(deadline)` using simulation-time FILETIME. Abort is idempotent and returns `None`; the original caller dismisses a manually aborted countdown locally, without an extra server abort notification. Action-triggered cancellation sends `OnSafeLogoffAborted(reasonLabel)`. Existing actor, combat and Crimewatch state supplies the conditions; the countdown adds no periodic SQL or Lua work.
+
+Movement, module activation, combat/damage, target locks, cloak, drone operations, launch/jettison/drop, fleet join and ship/session transitions cancel the pending departure. At the deadline, changed conditions produce `OnSafeLogoffFailed(labels)` without a successful departure. Otherwise the original connection's supervisor runs ordinary `leave_world`, sends `OnSafeLogoffActivated()`, flushes and closes its TCP connection. Completion is fenced by the original pilot binding, session and countdown generation, so a timer cannot disconnect a newer login. The server does not model a separate in-space ship self-destruct countdown.
 
 `SetShipStance` takes exactly a positive ship ID and a positive stance key and
 answers `None`, which the client ignores. The caller must be the owner of an
@@ -626,10 +1052,14 @@ The callback receives a fixed `None` reply only to complete the call; it does no
 | account | GetTransactions | handled | `crates/space-sim/src/services/account.rs` |
 | account | GiveCash | handled | `crates/space-sim/src/services/account.rs` |
 | account | GiveCashFromCorpAccount | handled | `crates/space-sim/src/services/account.rs` |
-| account | GetJournal | fixed | `crates/space-sim/src/services/fixed.rs` |
-| account | GetJournalForAccounts | fixed | `crates/space-sim/src/services/fixed.rs` |
 
-`GetTransactions` returns the selected wallet's journal rows for the last 30 days or a calendar month. `GetCashBalance` and `GetTransactions` refuse a corporation division with the client's access error to members without the read right, and refuse an invalid division instead of falling back to the master wallet. `GetWalletDivisionsInfo` lists all seven divisions and gives a balance of 0 for each one the member may not read. `GetJournal` and `GetJournalForAccounts` return empty lists.
+`GetTransactions(accountKey, year, month, isCorp)` is the current wallet journal API. It returns a native list of `utillib.KeyVal` records with exactly `transactionID`, `transactionDate`, `entryTypeID`, `ownerID1`, `ownerID2`, `referenceID`, `amount`, `balance` and `description`. The date selector is the last 30 days or a UTC calendar month; the shared account/date index and query limit bound the read. The original personal and corporation panels call the account service's `GetPersonalTransactions` and `GetCorpTransactions`, respectively; neither calls a separate historical journal API.
+
+`GetCashBalance` and `GetTransactions` refuse unreadable corporation divisions with the client's access error, and reject invalid keys rather than falling back to the master wallet. Read authority follows the shared corporation-wallet policy, including accountant/junior-accountant and director/CEO authority where applicable. `GetWalletDivisionsInfo` lists all seven divisions and reports 0 for unreadable divisions. Cash transfers debit and credit their actual personal or corporation wallet accounts and append both journal sides within the same transaction.
+
+Taxed personal rewards contain the net amount and post-tax balance. Their safe YAML description carries the tax reference type, corporation and tax amount for the original `GetDerivedTransactions` consumer: it adds tax to the parent amount and balance and emits one negative tax child. The corporation receives its own real tax-income posting. Journal entry types are served by `GetEntryTypes`; they are not arbitrary labels supplied by a producer. Contract RPC amounts retain the original client-facing floating-point shapes, while storage, fees, escrow, bids and settlement use exact cents.
+
+Native evidence separates retained dispatch bytes, original `KeyVal` decoding, the original account/contract consumers and real UI execution. The original `FmtWalletEntry` consumer is independent of GUI execution: it requires real owner-cache rows, accounting-entry FSD and localization resources; none are fabricated, and missing resources are explicitly **Not covered**. `GetTransactionKeyVal` and the wallet panels import UI classes. `GetDerivedTransactions` and `GetTransactionHint` reach a top-level Trinity import through `walletUtil` and `uix`, so their complete original modules are not executed in a headless substitute. Contract bundle decoding proves only the actual `KeyVal`/list result shape, not original caller execution or live transport delivery.
 
 ## Contracts
 
@@ -644,10 +1074,22 @@ other contracts retain their escrow for issuer reclamation.
 
 | service | method | status | handler file |
 |---|---|---|---|
-| sharedSettingsMgr | StoreSettingLinkAndGetID | handled | `crates/space-sim/src/services/settings_sharing/shared_settings_mgr.rs` |
-| sharedSettingsMgr | GetStoredSharedSetting | handled | `crates/space-sim/src/services/settings_sharing/shared_settings_mgr.rs` |
+| sharedSettingsMgr | StoreSettingLinkAndGetID | handled | `crates/social/src/settings_sharing/shared_settings_mgr.rs` |
+| sharedSettingsMgr | GetStoredSharedSetting | handled | `crates/social/src/settings_sharing/shared_settings_mgr.rs` |
+| overviewPresetMgr | StoreLinkAndGetID | handled | `crates/social/src/settings_sharing/overview_preset_mgr.rs` |
+| overviewPresetMgr | GetStoredPreset | handled | `crates/social/src/settings_sharing/overview_preset_mgr.rs` |
 
 Authenticated players can forward permanent item-filter and fleet-broadcast snapshots to any other signed-in player. Links are not private and cannot be revoked or expired. Payloads use JSON as a YAML subset, with a lowercase SHA-256 digest of the exact encoded UTF-8 bytes.
+
+Overview storage accepts the actual overview dictionary (`presets` is required; general settings and `tabSetup` are optional). It returns only `KeyVal(hashvalue, sqID)`. Retrieval requires the complete `(hashvalue, sqID)` and returns top-level pair-list YAML-compatible text, or `None` on a missing/hash/namespace mismatch. Sequence order and nested pair lists are retained. The shared-setting three-part key and its `settingTypeID` are unchanged.
+
+## Cache boot metadata
+
+| service | method | status | handler file |
+|---|---|---|---|
+| cache | GetServerVersionAndBuild | handled | `crates/space-sim/src/services/cache.rs` |
+
+The no-argument call returns exactly `(Float(server.boot_version), Int(server.boot_build))` from the login-handshake configuration. It does not require character selection and accepts no keyword arguments.
 
 ## Exploration
 
@@ -655,6 +1097,15 @@ Authenticated players can forward permanent item-filter and fleet-broadcast snap
 |---|---|---|---|
 | scanMgr | GetSystemScanMgr | handled | `crates/space-sim/src/services/exploration/scan_mgr.rs` |
 | scanMgr | QAScanSites | handled | `crates/space-sim/src/services/exploration/scan_mgr.rs` |
+| dungeon | DEGetDungeons | handled | `crates/space-sim/src/services/exploration/dungeon.rs` |
+| dungeon | DEGetArchetypes | handled | `crates/space-sim/src/services/exploration/dungeon.rs` |
+| dungeon | DEGetFactions | handled | `crates/space-sim/src/services/exploration/dungeon.rs` |
+| dungeon | DEGetRooms | fixed | `crates/space-sim/src/services/fixed.rs` |
+| dungeon | DEGetRoomObjectPaletteData | fixed | `crates/space-sim/src/services/fixed.rs` |
+| map | GetConstellationLPData | fixed | `crates/space-sim/src/services/fixed.rs` |
+| map | GetSystemsInIncursions | fixed | `crates/space-sim/src/services/fixed.rs` |
+| charUnboundMgr | ToggleValidation | fixed | `crates/space-sim/src/services/fixed.rs` |
+| charMgr | GetRecentBrawlShipKillsAndLosses | fixed | `crates/space-sim/src/services/fixed.rs` |
 
 QA-role accounts can select exploration targets for full-certainty results. Signature authorization persists per character and is shared with ordinary scanning and warp and bookmark checks.
 
@@ -666,6 +1117,9 @@ QA-role accounts can select exploration targets for full-certainty results. Sign
 | agentMgr | GetPlausibleMissionIDs | fixed | `crates/space-sim/src/services/fixed.rs` |
 | agentMgr | GetMessagesForEpicArcMissions | handled | `crates/space-sim/src/services/missions/agent_mgr.rs` |
 | agentMgr | WarpToLocation | handled | `crates/space-sim/src/services/missions/agent_mgr.rs` |
+| agentMgr | WarpToAgentInSpace | handled; bound zero-argument call | `crates/space-sim/src/services/missions/agent_mgr.rs` |
+| agentMgr | GetAgentLocationWrap, GetSolarSystemOfAgent | handled; shared station or persistent space destination | `crates/space-sim/src/services/missions/agent_mgr.rs` |
+| agentMgr | GetCompletedCareerAgentIDs | per-request-ID False compatibility result | `crates/space-sim/src/services/missions/agent_mgr.rs` |
 
 An agent above level 1 offers work only when the pilot's effective standing meets the
 level's requirement. The effective standing is the best of the pilot's standings with
@@ -678,6 +1132,24 @@ Collective and EDENCOM never take a skill bonus, and any adjusted standing of -2
 worse refuses the request regardless of the best. The bonuses read the pilot's
 effective skills, including active expert systems.
 
+Research-agent admission also applies to level 1 and additionally requires the
+effective corporation standing to be at least two below the level threshold.
+The source contract for research is described in [Features](features.md).
+Both `agentMgr.GetMyJournalDetails()` and the bound agent's
+`GetMyJournalDetails()` return `(missions_list, research_list)`. Each research
+entry is `(agentID, researchFieldTypeID, pointsPerDay, currentPoints, level,
+quality, stationID)`: the two point values are Float, the other fields are Int,
+and quality is zero. The bound `GetInfoServiceDetails()` includes a `research`
+service with eligible `skills` and `researchData` (`None` or field ID, points
+and points per day). Bound `DoAction` presents field selection, one/all
+purchase and cancellation confirmation.
+
+After a purchase the server sends `OnDatacoreBought(charID, agentID, newBalance)`,
+where `newBalance` is the post-debit wallet balance as a Float.
+Research starts, purchases and cancellations send `OnAgentMissionChange` with
+`agentID = None`, causing a full journal refresh rather than appending duplicate
+research entries through the client's partial refresh.
+
 Ordinary missions and existing epic-arc offers price their rewards once, when
 the offer is written: Negotiation raises the ISK amount, and the issuing agent's
 division skill raises the LP amount. Both are floored and saved as whole gross
@@ -688,18 +1160,26 @@ when completion is prepared and multiply only positive standing gains; standing
 penalties and item rewards are unchanged.
 
 Epic-arc availability follows the selected character's active missions and unlocked progress; replay support is unchanged. The QA mission-selection tool is unavailable and receives no candidates.
-Bound `WarpToLocation(locationType, locationNumber, warpRange, fleet, referringAgentID, formation)` consumes the sixth positional argument as the same formation settings only when `fleet` is true. Accepted kill-mission sites and the agent's home station keep their existing destination rules.
+Bound `WarpToLocation(locationType, locationNumber, warpRange, fleet, referringAgentID, formation)` consumes the sixth positional argument as the same formation settings only when `fleet` is true. Accepted kill-mission sites and station-agent homebases keep their existing destination rules; a space agent's `agenthomebase` resolves to its persistent scene entity.
+
+Bound `WarpToAgentInSpace()` accepts no arguments and does not require an active mission. Unbound, unknown or station-agent requests, docked pilots, missing active ships and cross-system requests are refused explicitly. It persists and publishes the space-agent entity before requesting ordinary in-system warp, with the real entity radius and zero requested extra range. The existing warp distance, disruption and bubble rules apply; the call neither teleports nor performs fleet warp.
+
+`GetSolarSystemOfAgent(agentID)` uses the static agent or space-agent projection. Bound `GetAgentLocationWrap` and dialogue return a coordinate location for space agents: `locationID` and `solarsystemID` are the solar system, `locationType` is `agenthomebase`, `typeID` identifies a solar system, `coords` contains the persistent position, and `agentID`/`shipTypeID` identify the agent and its actual static type. Journal homebase bookmarks use the same entity item ID, ship type, solar system and coordinates. Station location behavior is unchanged.
+
+The startup space-agent projection validates type, solar system and any type dogma agent identity. Scene members with the same system, dungeon and spawn point share one committed anchor and deterministic non-overlapping offsets outside celestial surfaces. Concurrent creation and cold system loading retain the winning entity IDs and positions. These IDs use the existing item sequence but have no inventory row; publication occurs only after commit.
+
+Unbound `GetCompletedCareerAgentIDs(agentIDs)` requires an authenticated selected character and exactly one list or tuple of positive integer IDs. It deduplicates those IDs and returns an integer-keyed dictionary mapping every requested ID to Boolean `False`; malformed input raises `UserError`. This is a compatibility answer for the client's career-agent cache. No career-completion table or mission-chain execution is implied.
 
 ## Mailing lists
 
 | service | method | status | handler file |
 |---|---|---|---|
-| mailingListsMgr | Create | handled | `crates/space-sim/src/services/mail/mailing_lists_mgr.rs` |
+| mailingListsMgr | Create | handled | `crates/social/src/mail/mailing_lists_mgr.rs` |
 | mailingListsMgr | Join | handled | `crates/space-sim/src/services/mail/mailing_lists_mgr.rs` |
 | mailingListsMgr | GetInfo | handled | `crates/space-sim/src/services/mail/mailing_lists_mgr.rs` |
 | mailingListsMgr | GetJoinedLists | handled | `crates/space-sim/src/services/mail/mailing_lists_mgr.rs` |
 | mailingListsMgr | GetMembers | handled | `crates/space-sim/src/services/mail/mailing_lists_mgr.rs` |
-| mailingListsMgr | GetSettings | handled | `crates/space-sim/src/services/mail/mailing_lists_mgr.rs` |
+| mailingListsMgr | GetSettings | handled | `crates/social/src/mail/mailing_lists_mgr.rs` |
 | mailingListsMgr | GetWelcomeMail | handled | `crates/space-sim/src/services/mail/mailing_lists_mgr.rs` |
 | mailingListsMgr | Leave | handled | `crates/space-sim/src/services/mail/mailing_lists_mgr.rs` |
 | mailingListsMgr | Delete | handled | `crates/space-sim/src/services/mail/mailing_lists_mgr.rs` |
@@ -709,14 +1189,22 @@ Bound `WarpToLocation(locationType, locationNumber, warpRange, fleet, referringA
 | mailingListsMgr | SetMembersClear | handled | `crates/space-sim/src/services/mail/mailing_lists_mgr.rs` |
 | mailingListsMgr | SetEntitiesAccess | handled | `crates/space-sim/src/services/mail/mailing_lists_mgr.rs` |
 | mailingListsMgr | ClearEntityAccess | handled | `crates/space-sim/src/services/mail/mailing_lists_mgr.rs` |
-| mailingListsMgr | SetDefaultAccess | handled | `crates/space-sim/src/services/mail/mailing_lists_mgr.rs` |
+| mailingListsMgr | SetDefaultAccess | handled | `crates/social/src/mail/mailing_lists_mgr.rs` |
 | mailingListsMgr | SaveWelcomeMail | handled | `crates/space-sim/src/services/mail/mailing_lists_mgr.rs` |
 | mailingListsMgr | SendWelcomeMail | handled | `crates/space-sim/src/services/mail/mailing_lists_mgr.rs` |
 | mailingListsMgr | ClearWelcomeMail | handled | `crates/space-sim/src/services/mail/mailing_lists_mgr.rs` |
-| mailMgr | SendMail | handled | `crates/space-sim/src/services/mail/mail_mgr.rs` |
+| mailMgr | SendMail | handled | `crates/social/src/mail/mail_mgr.rs` |
 | mailMgr | MarkAsReadByList | handled | `crates/space-sim/src/services/mail/mail_mgr.rs` |
 | mailMgr | MarkAsUnreadByList | handled | `crates/space-sim/src/services/mail/mail_mgr.rs` |
 | mailMgr | MoveToTrashByList | handled | `crates/space-sim/src/services/mail/mail_mgr.rs` |
+
+`Create(name, defaultAccess, defaultMemberAccess, cost)` and
+`SetDefaultAccess(listID, defaultAccess, defaultMemberAccess, mailCost)` accept
+nonnegative exact-cent ISK fees within the personal wallet cap. `GetSettings`
+returns the actual `cost` alongside access settings. Only the owner sets fees;
+owners and operators send without charge. Other senders pay the owner's personal
+wallet atomically with delivery, using the existing bilateral transfer journal
+type and the list ID as reference. No ownership-transfer method is invented.
 
 ## Skills
 
@@ -726,11 +1214,18 @@ Bound `WarpToLocation(locationType, locationNumber, warpRange, fleet, referringA
 | skillHandler | CharStartTrainingSkill | handled | `crates/space-sim/src/services/skills/books.rs` |
 | skillHandler | SaveNewQueue | handled | `crates/space-sim/src/services/skills/training.rs` |
 | skillHandler | PurchaseSkills | handled | `crates/space-sim/src/services/skills/purchase.rs` |
+| skillHandler | HandleSkillRapidLicences | handled | `crates/space-sim/src/services/skills/rapid_licences.rs` |
 | nonDiminishingInjectionMgr | GetAvailableNonDiminishingInjections | handled | `crates/space-sim/src/services/skills/non_diminishing_injection_mgr.rs` |
 
 Plain `InjectSkillIntoBrain` consumes an accessible published skill book and learns the skill at level zero without checking prerequisites. `CharStartTrainingSkill` uses the same injection transaction, then validates the resulting level-one queue entry through `SaveNewQueue`; unmet prerequisites return the native queue refusal and roll back the book, skill, history and queue changes. The bound skill handler returns the bought type IDs in request order and sends the same committed skill updates as skillbook injection. Each charged direct skill purchase writes a wallet journal entry in the same transaction; free skills write no entry. Skills in the client's hidden skill groups cannot be bought.
 
 `GetAvailableNonDiminishingInjections` reads the selected character's active injector credits and returns zero without a database read when no character is selected. The client caches the result and updates it from injector notifications.
+
+`HandleSkillRapidLicences(itemID, licenceID, isFirst, isLast, isActive)` accepts exactly five positional arguments: two integer IDs and three native booleans. Only published licences loaded at startup are accepted. Preview validates a personally owned stack in the current station hangar or piloted ship cargo, projects current training, and advances a connection-local virtual skill snapshot. Continuations must match that stack and cannot exceed its initial quantity. Preview writes nothing, reserves nothing, and is discarded on the last item, exhaustion, invalid input, activation or disconnect.
+
+Each activation independently consumes one item and atomically grants the full prerequisite closure, records skill history, removes satisfied queue entries, and refunds overlapping SP from explicit targets only, including partial-level SP. Higher existing SP and levels are preserved. The first/last flags never determine economic authority. Alpha characters receive the complete grant; the returned restriction flag reports levels above their race's Alpha caps, without extra refunds or global fitting-policy changes. Committed item, skill, queue, brain and free-SP notifications use the existing post-commit settlement path. Interrupted stacks retain each completed grant and leave all unconsumed items available.
+
+The dedicated `tests-skills` exact scenario `services::skills::rapid_licences::tests::rapid_licences_real_stack_cancel_confirm_and_interrupted_prefix` covers preview cancellation, a two-item confirmed stack, partial-SP and explicit-only refunds, Alpha grants, and a three-item preview interrupted after one activation followed by a type-mismatch refusal. It compares durable skills, free SP, items, wallet, queue and history with an operation-before oracle and checks all delivered skill/item/free-SP/queue notices plus the internal brain-refresh command. The optional `RAPID_LICENCES_CAPTURE_DIR`, `RAPID_LICENCES_CAPTURE_RUN`, and `RAPID_LICENCES_CAPTURE_SOURCE` select retained production/expectation envelopes (`skill-rapid-licences-production-capture-v1` / `skill-rapid-licences-expectations-v1`); the source JSON supplies `base_sha`, `head_sha`, `dirty`, `wip_summary`, and `producer_command`. The test hashes its actual executable. `RAPID_LICENCES_CAPTURE_PARENT`, when present, must be the actual direct parent process receipt, not the child's identity. The independent oracle is frozen to a new file before dispatch, and partial raw results are saved before assertions. These service-boundary captures do not claim a graphical-client run or execution of internal brain commands by a native consumer.
 
 ## Multi-character training
 
@@ -809,6 +1304,7 @@ PLEX orders and quotes use the player-only global book; other types use regional
 | expertSystemMgr | RemoveMyExpertSystem | handled | `crates/space-sim/src/services/expert_systems.rs` |
 
 The installed expert systems are returned by type ID with their install and expiry times as FILETIME. Consuming takes an item ID and removing a type ID; both return `None` once the change is saved, and otherwise refuse with a message and change nothing. Every change sends `OnExpertSystemsUpdated` with the full set.
+The RPC adapter delegates to `crates/space-sim/src/services/skills/expert_systems.rs` for inventory and live-recipient integration, with installation and renewal business in `crates/social/src/skills/expert_systems.rs`. Alpha and Omega accounts use the same item, slot and renewal rules. A renewal retains the original installation time and adds the definition's duration to the previous expiry. Expiry removes the virtual grants through the shared skill timeline and refreshes already-loaded dogma; it does not rewrite trained skills or skill points.
 
 ## Store purchases
 
@@ -845,12 +1341,44 @@ The internal opening baseline is never reported: `GetLogRequest` answers 404 for
 
 | service | method | status | handler file |
 |---|---|---|---|
-| subscriptionMgr | GetCloneGrade | handled | `crates/space-sim/src/services/subscriptions/subscription_mgr.rs` |
-| subscriptionMgr | GetSubscriptionTime | handled | `crates/space-sim/src/services/subscriptions/subscription_mgr.rs` |
+| subscriptionMgr | GetCloneGrade | handled | `crates/social/src/subscriptions/subscription_mgr.rs` |
+| subscriptionMgr | GetSubscriptionTime | handled | `crates/social/src/subscriptions/subscription_mgr.rs` |
 | loginRewardFacilities | get_my_clone_grade | handled | `crates/space-sim/src/services/store/login_reward_facilities.rs` |
 | alphaInjectorMgr | GetNextAvailableInjection | handled | `crates/space-sim/src/services/subscriptions/alpha_injector_mgr.rs` |
 
 The client asks for the grade with and without the grace period through the same call, so both answers include the grace period. The subscription time is the Omega end date in Unix nanoseconds: zero for Alpha, and 31 December 2100 for Omega with no end date. The Alpha injector query returns when the selected character can next use a daily Alpha injector, as a FILETIME, or zero if it never has.
+
+### Alpha skill and brain contracts
+
+`skillHandler.GetSkills()` returns grade-effective `CharacterSkillEntry` objects:
+the trained level is capped to the race's Alpha allowance, and a lapsed level's
+displayed trained SP is projected to that cap's threshold. Partial SP below the
+cap remains visible. `GetAllSkills()` instead returns the original trained
+level/SP, including dormant skills. Neither read rewrites training. Both retain
+active expert-system virtual grants, which can exceed an Alpha cap.
+
+`skillHandler.SaveNewQueue(queue, activate=True)` returns `None` on success.
+Activating an Alpha queue raises the original client `UserError` names
+`SkillInQueueRequiresOmegaCloneState` for a level above its race's cap, or
+`SkillInQueueOverAlphaSpTrainingSize` when current trained SP plus the queue's
+additional SP exceeds 5,000,000. `activate=False` saves a paused queue without
+either activation restriction. Virtual expert grants do not count as trained SP.
+
+The effective projection also supplies fitting prerequisites and the passive
+effects in `OnServerBrainUpdated`. The notification retains the production
+versioned `(version, blue-marshal-bytes)` brain data; grade changes reconcile
+online modules and refresh skill/brain state only after commit. Expired Omega
+grace becomes Alpha through the same authority; new accounts still default to
+unlimited Omega.
+
+Focused source-only integration scenarios live under
+`services::tests::alpha_clone` in the `tests-skills` domain. Their journal uses
+the real root dispatcher and the production brain emitter's outgoing marshal
+arguments, not invented transport packets. The separate original Python 2/blue
+consumer checks `CharacterSkillEntry`, `BrainEffect` and `UserError`; its presence
+does not claim execution, TCP delivery, GUI refresh or a functioning live cache.
+See [Limitations](limitations.md) for the explicit **Blocked** live-cache boundary
+and the unsupported multi-login, industry-tax and high-level-agent policies.
 
 ## Player structure directory
 
@@ -929,15 +1457,20 @@ Station clones keep their own implants. `home_station.self_destruct_clone` takes
 | invbroker | TrashItems | handled | `crates/space-sim/src/services/inventory/inv_broker.rs` |
 | invbroker | WithdrawPlexFromVault | handled | `crates/space-sim/src/services/inventory/plex.rs` |
 | invbroker | DepositPlexToVault | handled | `crates/space-sim/src/services/inventory/plex.rs` |
-| invbroker | AssembleCargoContainer | handled (ordinary and secure cargo containers, not audit-log containers) | `crates/space-sim/src/services/fitting/ship.rs` |
-| invInventory | HasExistingPasswordSet, SetPassword, EnterPassword | handled (secure cargo containers) | `crates/space-sim/src/services/inventory/secure.rs` |
-| invInventory | ALSCConfigGet | fixed | `crates/space-sim/src/services/fixed.rs` |
-| invInventory | ALSCConfigSet | out-of-scope | `crates/space-sim/src/services/fixed.rs` |
+| invbroker | AssembleCargoContainer | handled (ordinary, secure and audit-log secure containers) | `crates/space-sim/src/services/fitting/ship.rs` |
+| invInventory | HasExistingPasswordSet, SetPassword, EnterPassword | handled (secure and audit-log secure containers) | `crates/space-sim/src/services/inventory/secure.rs` |
+| invInventory | ALSCConfigGet, ALSCConfigSet, ALSCLockItems, ALSCUnlockItems, ALSCLogGet | handled | `crates/space-sim/src/services/inventory/audit.rs` |
+| invInventory | RetrievePassword | refused without side effects | `crates/space-sim/src/services/inventory/audit.rs` |
 | invInventory | GetPriceForItems | out-of-scope | `crates/space-sim/src/services/fixed.rs` |
 | invInventory | StripFitting | handled | `crates/space-sim/src/services/inventory/fitting.rs` |
 | invInventory | FitFitting | handled | `crates/space-sim/src/services/inventory/fitting.rs` |
+| ship | FitShips | handled | `crates/space-sim/src/services/fitting/multi_fit.rs` |
+| invInventory | ListSoulBound | handled | `crates/space-sim/src/services/inventory/inv_inventory.rs` |
+| invInventory | QABound, QAUnBound | handled (GM only) | `crates/space-sim/src/services/inventory/gm.rs` |
+| soulBound | UnbindItems | handled | `crates/space-sim/src/services/soul_bound/unbinding.rs` |
+| soulBound | GetIndustryJobSoulBoundFilterState, SetIndustryJobSoulBoundFilterState | handled | `crates/space-sim/src/services/soul_bound/soul_bound.rs` |
 
-Both bound calls apply only to the caller's own assembled noncapsule ship in
+`StripFitting` and `FitFitting` apply only to the caller's own assembled noncapsule ship in
 its hangar at the current NPC station; the bound object is that ship, not an
 arbitrary item ID. `StripFitting()` moves every ordinary fitting-slot module
 and its loaded charge into the same station hangar and keeps rigs, subsystems,
@@ -957,7 +1490,19 @@ IDs are re-proven but never authoritative. The call returns the aggregated
 partial fit; any structural, custody, reservation, capacity or quantity error
 rolls the whole request back unchanged.
 
-Audit log secure containers report that they are not configured; saving their configuration and `GetPriceForItems` are refused.
+`ship.FitShips` accepts the client's named ship type, fitting KeyVal, hull and equipment source locations, cargo demands, rig choice, name, count and service-life preference. It requires an NPC station fitting service and current ownership or corporation take authority. Ships are processed in order, one transaction each, without changing the pilot's active ship. Success returns `None`; a shortage before current-hull assembly returns `(missing_pairs, None)`, while an explicitly permitted skill/capacity partial returns `(missing_pairs, failedShipID)` with valid state committed. Earlier ships remain committed; real database errors roll back the current ship and propagate. Acquired but uninstalled material from a permitted partial remains in the personal station hangar. Rigs selected for cargo are not also fitted, fighters use the fighter bay, and ice/implants are cargo rather than pilot injection. `preferLowServiceLife` prioritizes eligible lower-remaining-life stock, breaking ties by item ID; depleted stock is excluded.
+
+`beyonce.GetContainerExpiryDate(itemID)` returns a secure container's existing
+deployment expiry as a FILETIME integer from the resident actor. It requires an
+online pilot's live ship and the matching current-system bound park; the target
+must be a non-free secure deployment that has not been terminally released.
+Anchoring, anchored and unanchoring states are readable by other pilots too.
+This public metadata read does not check a container password or grant inventory
+access, perform SQL, renew expiry or change the deployment's lifecycle.
+
+`ALSCConfigGet()` reads the configuration mask; `ALSCConfigSet(newconfig)` accepts bits 0-4 and requires configuration-password and owner or corporation EquipmentConfig authority. General-password bits 1, 2, 4 and 8 gate opening and inventory access, locking, unlocking and log viewing respectively; bit 16 locks newly added direct children. The client receives the native general/configuration password challenges. Lock/unlock changes eligible direct-child flags; locked children cannot be removed, moved, destroyed, repackaged or released to space, and a nonempty container cannot be destroyed or repackaged. Corporation office/hangar operations also require the relevant hangar rights; corporation deployment, recovery and anchor/lift require EquipmentConfig.
+
+`ALSCLogGet(fromDate, fromLogID, forward)` returns at most 50 records using the date and log ID cursor in the requested direction. Records expose `logID`, `logDate`, `inventoryMgrLocationID`, `locationID`, `flagID`, `actorID`, `actionID`, `status`, `arg1` and `arg2`. Mutations and their audit entries commit together; failed password entries are recorded as failures. `RetrievePassword(which)` returns a client-readable refusal without effects because salted password hashes are not reversible. `GetPriceForItems` remains refused.
 
 Secure cargo-container password calls are bound to the actual inventory. `HasExistingPasswordSet(which)` returns a Bool; `SetPassword(which, old, new)` and `EnterPassword(which, password)` return None after durable changes. Kinds are general (1) and configuration (2). The client's inventory retry challenges the first unmet secure ancestor, including an already-bound nested inventory. Credentials never leave the server; only revision-, owner- and session-bound grants authorize subsequent operations. `ship.Scoop(objectID[, password])` uses the same authority and the native `ShpScoopSecureCC` retry. `invbroker.AssembleCargoContainer(itemID, None, 0.0)` performs real first assembly and initializes secure protection in that transaction; already assembled assets with missing records still refuse access. `dogmaIM.Activate(itemID, effectAnchorDrop/effectAnchorLift)` accepts the numeric IDs sent by the anchor menu as well as the existing effect-name route. The retained content package supplies secure lifetime and fallback security policy. Passwords and durable phase deadlines survive cold restoration; stale grants and unknown protection do not authorize.
 
@@ -973,7 +1518,54 @@ declarations and their negative quantity conventions are unchanged.
 quantities, validates the entire batch and saves it in one transaction; a
 refusal leaves no partial batch. No `SingleSave` method is added.
 
-PLEX can be withdrawn to, and returned from, the selected character's personal hangar at the current NPC station. Direct-trade withdrawal, structures and other conversion scopes are refused. The completion event follows the response; a withdrawn stack remains in the hangar if a later sale fails.
+`WithdrawPlexFromVault` preserves `(quantity, stationID, "VaultToMarket", FLAG_HANGAR)`. Ordinary five-argument withdrawal uses `(quantity, destinationItemID, "VaultToInventory", locationFlag, None)` for the current NPC-station personal hangar or a legal owned assembled ship's personal hold. Docked ships must be at the same NPC station; in space the ship must be currently piloted. Existing hold admission, capacity and live-cargo settlement apply. Direct trade uses `(quantity, tradeID, "VaultToDirectTrade", None, otherCharacterID)`, not a station ID or hangar flag: both actual participants must be online and docked at the open trade's station. The vault ledger debit and physical trade custody commit together, reset acceptance, prime the counterpart and refresh the existing timeout. The completion event follows the response and carries the created item ID and returned reference. Completion delivers to the counterpart's station hangar; abort, timeout or interruption returns physical PLEX to its original station hangar without refunding the vault. Deposits remain personal NPC-station hangar only. Structures and corporation/shared custody are refused.
+
+### Instance soul bindings
+
+Bindings are sparse persistent item-instance state, not the permanent type-list
+trade restriction. Startup loads the default unbinding material and per-type
+overrides into the SDE; requests never read static tables. The global capability
+`soul_bound_system_unbind_enabled=1` exposes paid unbinding.
+
+The authorized bound inventory's `ListSoulBound(flag=None)` returns a **list** of
+`KeyVal(itemID, bound=1, ownerID)`, including an empty list when no visible item is
+bound. It uses ordinary inventory visibility and does not expose foreign private
+holds. `QABound(itemID)` and `QAUnBound(itemID)` take one exact positive integer,
+empty keywords, a selected character and the GM login role. They operate through
+the inventory moniker of the item's current station or active ship. A committed
+change sends only the binding owner's private
+`OnSoulBoundChanged(KeyVal(itemID, bound, ownerID))`; unbinding uses `bound=0`.
+`OnSoulBoundItemIconChanged` remains a client-local event.
+
+`soulBound.UnbindItems(bound_items=[itemID, ...],
+offer_items=[(itemID, quantity), ...])` accepts keyword lists and returns `None`.
+The pilot must be docked, own the targets and their bindings, and have the
+unassembled, available target stacks at the current station. Materials come
+from permitted current hangar or ship inventory. Costs multiply each rule by
+the target's whole stack quantity and aggregate by material type. Offered
+quantities are upper bounds, not prices: only the aggregate cost is consumed,
+leaving overoffered material untouched. Duplicate or overlapping inputs,
+insufficient materials, reserved items and invalid custody refuse the whole
+batch without partial debit, unbinding or notifications. A repeated successful
+request refuses rather than charging again.
+
+`GetIndustryJobSoulBoundFilterState()` returns the character's persistent Bool,
+default `False`. `SetIndustryJobSoulBoundFilterState(bool)` returns `None`, accepts
+only a Bool, and emits no extra notification. False excludes bound input
+materials from both industry availability and installation; true permits only
+the installer's bindings, never laundering them into corporation-owned jobs.
+Bound materials or a bound blueprint make the installed job's output owner
+persistent, so delivery does not infer it from already-consumed inputs.
+
+Split stacks copy their binding; merge and StackAll partition by exact binding
+owner, including the distinct unbound identity. Ownership changes inspect the
+complete container or ship tree, including loaded and pending charges. Direct
+trade, contract escrow and requested-item delivery, and market sales cannot
+transfer a character's binding to another owner. Allowed same-owner industry,
+reprocessing, compression and ordinary crate rewards inherit it, separately from
+ordinary output stacks. Loaded ammunition and recovered probes retain their
+binding through their existing custody and snapshot boundaries. Removing an
+instance binding never removes a permanent type restriction.
 
 ## Repairable ships and service life
 
@@ -992,13 +1584,33 @@ These calls require a selected character. Recovery selections use `{groupID: [me
 | invInventory | `ListServiceLifeDamage([flag])` | item-ID-to-damage map for the authorized bound inventory listing |
 | charMgr | `ListServiceLifeDamage([flag=None])` | item-ID-to-damage map for the caller's assets; requires the caller's `(characterID, 10002)` binding and a missing or `None` flag |
 
-Loss produces `OnAddRecoveryGroup`; together with the four recovery notifications above these carry descriptor-backed protobuf text. First withdrawal also sends `OnItemChange`; service-life changes use `OnItemServiceLifeDamageChanged` with integer item IDs. `ListSoulBound` is unchanged.
+Loss produces `OnAddRecoveryGroup`; together with the four recovery notifications above these carry descriptor-backed protobuf text. First withdrawal also sends `OnItemChange`; service-life changes use `OnItemServiceLifeDamageChanged` with integer item IDs. Instance binding queries and notifications are documented in [Instance soul bindings](#instance-soul-bindings).
 
 Purchase calculates each member's whole-ISK charge using the `last_service_life` value sent to the client: `share = abs(last_service_life - (maxLife - currentDamage)) / maxLife`, then `trunc(max(base, average) * quantity * estPricePercentage * share)`, the client's own order of operations, so the charge equals the window amount when both hold the same prices, and checked-adds the results. Dynamic items use their source type for price and components. Prices come from the startup-loaded server retail dataset, not a quote, cache or token supplied by the client. A client process can retain an older displayed price after the server capture changes; restart the client to refresh it. Logout or character switching does not guarantee refresh, and the server does not charge according to the stale display.
 
 Payment, debit and journal, member transitions and member jobs commit atomically; replay preserves deadlines without another charge. Abort is atomic, unpaid and before expiry only; it cannot refund paid members. Withdrawal uses the frozen home station and the persisted half-open delivery window, including a delivering member whose delivery time has passed. Its first success creates a new inventory ID and retains eligible metadata; replay sends only the withdrawal notification without inventory, sequence, wallet or job writes. Payment, delivery and withdrawal deadlines survive restart and concurrent or late execution has one winner.
 
 Disassembly requires a docked reachable source and personal or corporate take and output authority. Duplicate IDs, assembled or active items, service-life damage, exclusions, reservations and industry occupation are refused. Component yield is `floor(maxLife / restore) * quantity` with checked arithmetic, deposited as real quantities, not ore reprocessing. Refurbishment reloads native rows by ID, rejects duplicate IDs and negative or excessive counts, and allocates in damage-then-ID order; partial use is allowed and only actually used components are consumed.
+
+## Dynamic items
+
+`dynamicItemService` uses startup-loaded mutation definitions and persistent item provenance. Mutating calls require a selected character and apply consumption, state changes and queued notifications in one inventory transaction.
+
+| method and arguments | result |
+|---|---|
+| `GetDynamicItemInfo(itemID)` | KeyVal with `itemID`, `typeID`, `sourceTypeID`, `mutatorTypeID`, raw `modifiers`, effective `attributes` and Float `damaged` |
+| `CreateDynamicItem(mutatorID, sourceID)` | new item ID; ordinary definitions only |
+| `CreateRoguelikeDynamicItem(mutatorID, sourceID, inputItemIDs, ensureGoodAttributes)` | new item ID; fusion definitions only |
+| `RenewDynamicItem(targetItemID, {materialItemID: quantity})` | `None`; reactivates the existing item |
+| `EraseDynamicAttributes(targetItemID, eraserItemID)` | `None`; restores the source type on the existing item |
+
+Fusion accepts up to four additional slots. Repeated stack IDs count once per slot for both quantity and meta level; dogma meta level takes precedence over the type's meta level. The distinct guaranteed attribute list must match the definition's exact count and eligibility. Guaranteed draws stay in the favorable subinterval according to attribute polarity, including inverted endpoints. Ordinary creation cannot bypass fusion inputs. Every consumed participant contributes to the existing soul-binding inheritance.
+
+`damaged` is exactly Float `1.0` when mutation is disabled and `0.0` otherwise; it is not hull damage. Info and fitting derive effective values from the same stored raw factors and current pilot skills, with level zero when unpiloted. For raw factor `r`, favorable deviation uses `1 + (r - 1) * (1 + level * goodBonus / 100)`; unfavorable deviation uses `1 + (r - 1) * max(0, 1 - level * badBonus / 100)`. Bonuses and polarity come from startup data. Disabled mutation uses source bases while preserving independent hull, armor, shield and capacitor condition. This scaling is server policy.
+
+Loss that increases service-life damage disables retained mutation in the loss transaction. Recovery withdrawal preserves provenance, factors and disabled state under the new inventory ID; only the recovery beneficiary can read escrowed provenance. Refurbishment and normal repair do not clear disabled state. Renewal requires a docked, reachable, unequipped, service-life-pristine disabled target; positive personal-hangar material quantities must total the definition's exact renewal quantity and match its mutator type. Active repeats refuse without charging. Renewal preserves identity, raw factors and unrelated condition.
+
+Erasure consumes one clearing item, preserves the target's identity, owner, location, flag and singleton state, and restores its source type. It deletes mutation provenance, factors and mutation-owned overrides, not independent condition or binding. Fitted, online and deployed targets are refused. `OnItemChange` includes the old result type; mutation changes send `OnDynamicItemDamagedChange`, and newly inherited bindings use `OnSoulBoundChanged`, after commit.
 
 ## Crates
 
@@ -1010,20 +1622,35 @@ Disassembly requires a docked reachable source and personal or corporate take an
 | crateService | GetCrate | fixed | `crates/space-sim/src/services/crates/crate_service.rs` |
 | crateService | GetCrateLocation | handled | `crates/space-sim/src/services/crates/crate_service.rs` |
 | crateService | OpenCrate | handled | `crates/space-sim/src/services/crates/crate_service.rs` |
-| crateService | CustomOpenCrate | fixed | `crates/space-sim/src/services/crates/crate_service.rs` |
+| crateService | CustomOpenCrate | handled | `crates/space-sim/src/services/crates/crate_service.rs` |
 | crateService | ClaimLootFromCrateStack | handled | `crates/space-sim/src/services/crates/crate_service.rs` |
 | crateService | ClaimLoot | handled | `crates/space-sim/src/services/crates/crate_service.rs` |
-| crateService | ClaimSkillBundle | fixed | `crates/space-sim/src/services/crates/crate_service.rs` |
-| crateService | ClaimFitting | fixed | `crates/space-sim/src/services/crates/crate_service.rs` |
-| skillHandler | GetSkillBundleInfo | fixed | `crates/space-sim/src/services/skills/skill_handler.rs` |
+| crateService | ClaimSkillBundle | handled | `crates/space-sim/src/services/crates/crate_service.rs` |
+| crateService | ClaimFitting | handled | `crates/space-sim/src/services/crates/crate_service.rs` |
+| skillHandler | GetSkillBundleInfo | handled | `crates/space-sim/src/services/skills/skill_handler.rs` |
 | storeManager | can_purchase_offer | handled | `crates/space-sim/src/services/store/store_manager.rs` |
 | storeManager | is_offer_purchasable | handled | `crates/space-sim/src/services/store/store_manager.rs` |
 
 The three preview calls return the crate's contents as `(typeID, quantity, None)` entries and change nothing; a preview of a crate item needs the same ownership, corporation hangar role and reachability as moving it. `GetCrate` returns an empty list. `OpenCrate` opens one ordinary direct-list crate. `ClaimLootFromCrateStack` opens up to 30 from one stack, all or nothing, and returns `(opened, requested)`; a larger stack opens 30 per call. Rewards are created immediately in the opener's personal hangar at the current station when docked, or in the active ship's cargo in space; the operation is refused if the cargo lacks room. A corporation-owned crate requires hangar Take permission and its rewards go to the opener. Source consumption, reward creation and receipts commit together, followed by notifications.
 
-`GetCrateLocation(itemID)` checks the same source authorization and ordinary-crate eligibility as opening and returns the current reward destination without changing or reserving anything. Opening independently rechecks the current session and inventory.
+`GetCrateLocation(itemID)` checks the same source authorization and eligibility as opening, including complete choice catalogues, and returns the current reward destination without changing or reserving anything. Opening independently rechecks the current session and inventory.
 
-`ClaimLoot(itemID, destinationID, destinationFlagID)` confirms the receipt recorded at opening only for the character who opened the crate and the exact destination. Repeats succeed, even after the reward is used or merged; the call never creates or moves items or sends notifications. There is no request-keyed replay protection for opening: client call IDs are fresh per call. `CustomOpenCrate`, `ClaimSkillBundle` and `ClaimFitting`, as well as skill-bundle and fitting details, are refused with a message. The store checks answer no for an unknown offer, a daily gift already claimed today, or a crate.
+`CustomOpenCrate(itemID, selectedLootTypeID)` accepts exactly two positive integers and, while docked, atomically consumes one crate and immediately deposits only the selected entry from a complete, consistent `fixedCustomLootItems` catalogue. It returns `[(itemID, selectedLootTypeID, quantity)]` with the actual reward item ID and authoritative quantity. Missing, unknown or extra arguments are refused without asset changes; ordinary and batch opening cannot select choices. A bound source or soulbound selected entry produces a reward bound through the normal instance binding authority. Fibers retain those binding constraints; boosters use the existing brain path and its skill, real cutoff, slot, duration and effect rules. An expired booster can be refused on use.
+
+Opening requests are durably keyed by authenticated character, session and call. Replaying the same key and arguments returns the saved result without consuming or notifying again, even after source deletion; a reused key with different arguments is refused, and a different call consumes normally.
+
+`ClaimLoot(itemID, destinationID, destinationFlagID)` confirms the receipt recorded at opening only for the character who opened the crate and the exact destination. Repeats succeed, even after the reward is used or merged; the call never creates or moves items or sends notifications, and is not required to receive ordinary rewards. The store checks answer no for an unknown offer or a daily gift already claimed today. Complete choice crates may be offered when published, traded and backed by a retail average; purchase rechecks the definition, and the resulting redeem token delivers the physical crate before it can be opened.
+
+Special rewards follow the original caller's `GetCrateLocation` → `OpenCrate` → `ClaimFitting(crateID, fittingID)` / `ClaimSkillBundle(crateID, skillBundleID)` sequence. Opening consumes the source and retains authorized special entitlements; a claim spends one entitlement together with its real asset or skill changes. Claims return `None`, reject unauthorized or exhausted entitlements, and do not recreate the consumed source. Fitting metadata is a four-tuple `(name, icon, ship_type_id, insurance)`; skill metadata is a two-tuple `(name, icon)`. Both use explicit server-authored definitions and refuse unlisted IDs. Native decoding and original consumer execution require separate recorded validation.
+
+## In-space compression and batch loot abandonment
+
+| service | method | status | answer |
+|---|---|---|---|
+| inSpaceCompressionMgr | SetAutoCompressionEnabled(moduleItemID, enabled) | handled | Validate the current pilot's online fitted compression module; set the actor-local switch and return `None` |
+| beyonce | CmdAbandonLoot(itemIDs) | handled | Authorize the entire deduplicated mixed transient/persistent batch before any abandonment; return `None` |
+
+An enabled switch can precede module activation. Automatic compression requires an active eligible module and the input type's static compression rule. Existing mining, mining-drone delivery and Add/MultiAdd transactions carry the conversion; enabling an already-active module may also compress eligible existing cargo during that explicit request. No compression poller or independent recurring transaction is added. Departure, module removal and restart clear preferences; station/structure compression stays unsupported. Item notifications preserve the native three-argument `OnItemChange(item, change, location)` ABI. Source availability is not proof of an executed native-client scenario.
 
 ## Item compatibility
 
@@ -1101,6 +1728,21 @@ These boundaries do not implement paid services. The inactive NES state is neith
 | cloudComputingMgr | CallRemoveShipClicked | out-of-scope | no handler | Missing cloud gate; unhandled |
 | cloudComputingMgr | CallRemoveAllShipsClicked | out-of-scope | no handler | Missing cloud gate; unhandled |
 | monetizationMgr | CallUserRequested | out-of-scope | `crates/space-sim/src/services/fixed.rs` | Existing fixed compatibility ACK only; no user data response or notification |
+
+## Corporation projects
+
+The gateway serves `goal` Get, GetCapacity, Create, Close, Delete and SetCurrentProgress, and `corporationgoal` GetActive, GetInactive, GetMineWithRewards, GetMyContributorSummaryForGoal, GetContributorSummariesForGoal and RedeemMyRewards.
+
+Notices are `goal` Created, Deleted, Closed, Completed and Progressed; `corporationgoal` Expired and Redeemed; and `goal.contribution` Contributed. Progressed carries absolute public progress. Contributed preserves timestamp, contributor, goal, previous progress and current progress; Contributed and Redeemed are private to the accepted actor, and Redeemed reports contribution units. Closed, Completed and Expired also reach legitimate retained earned-right holders in addition to current corporation recipients, without duplicates. Historical private deltas are not replayed.
+
+### Freelance projects
+
+The `eve_public.freelance.project.api` request kernel handles Close, Commit, Create, GetAllBroadcasted, GetAllActiveForCorporation, GetAllActive, GetCommitLimits, GetAllCommitted, GetCreationPrices, GetCreationLimits, GetAllInactive, GetParticipationDetails, GetStats, Get, GetForManager, GetAllUnredeemed, Kick, RedeemReward and Resign. The contribution-method definition API handles GetAllLatest and GetAllLatestWithinMajor with actual retained semantic versions and 200/304/404 behavior. The itemdelivery API handles Deliver and GetStatus against real durable escrow. Content dispatch uses `gateway/freelance_projects` and the shared typed project operations.
+
+Get includes the complete stored project and the caller's separate participation state, progress and unredeemed units. GetForManager rechecks current corporation management authority before exposing ACL details. GetStats omits unauthorized records and leaves `redacted` empty. GetCommitLimits returns the per-project participant limit; the personal skill curve is enforced by Commit, not substituted into that response. Creation prices expose daily base and per-location broadcasting rates rather than total quote costs.
+
+The thirteen produced notices are project Created, Completed, Closed, Expired, Progressed, ParticipantContributed, ParticipantRewardRedeemed, ParticipantKicked, ParticipantAdded, ParticipantRemoved and AclDeleted, and itemdelivery ContributionSucceeded and ContributionFailed. Created is manager-only within the owning corporation. Contribution, claim, kick and delivery notices are character-private; public progress and participation notices use authorized managers and persisted participants. ACL deletion invalidates existing project dependencies and queues its notices with the canonical deletion transaction. Reconnect queries recover snapshots without replaying historical private updates.
+
 
 ## Corporations, alliances and owner lookup
 
@@ -1211,6 +1853,129 @@ These boundaries do not implement paid services. The inactive NES state is neith
 | lookupSvc | LookupFactions | fixed | `crates/space-sim/src/services/fixed.rs` |
 
 Alliance age queries are unbound: `GetDaysInAlliance(allianceID, corporationID)` returns integer completed days of current continuous membership, and `GetAllianceMembersOlderThan(allianceID, minDays)` returns corporation IDs meeting that age. Prior membership does not carry across a departure/rejoin. Executor support uses one current corporation per vote, not pilot population. Alliance manual bills accept `billID` and `fromAccountKey`; all authority comes from current database membership and executor identity.
+
+### Organization communications and member services
+
+| service | methods | status | implementation |
+|---|---|---|---|
+| corpRegistry, allianceRegistry | GetBulletins, AddBulletin, DeleteBulletin, UpdateBulletinOrder | handled | `crates/social/src/orgs/bulletins.rs` |
+| corpRegistry | GetCorporateContacts, AddCorporateContact, EditCorporateContact, RemoveCorporateContacts, EditContactsRelationshipID | handled | `crates/social/src/orgs/contacts.rs` |
+| allianceRegistry | GetAllianceContacts, AddAllianceContact, EditAllianceContact, RemoveAllianceContacts, EditContactsRelationshipID | handled | `crates/social/src/orgs/contacts.rs` |
+| corpRegistry, allianceRegistry | GetLabels, CreateLabel, EditLabel, DeleteLabel, AssignLabels, RemoveLabels | handled | `crates/social/src/orgs/labels.rs` |
+| corpRegistry | DoesCorpRestrictCorpMails, RegisterNewCorpMailRestrictionSettings | handled | `crates/social/src/corps/corp_registry/mail_settings.rs` |
+| mailMgr | SendMail, including corporation and alliance recipients | handled | `crates/social/src/mail/delivery.rs` |
+| calendarMgr | CreateCorporationEvent, EditCorporationEvent, CreateAllianceEvent, EditAllianceEvent, DeleteEvent | handled | `crates/social/src/calendar/calendar_mgr.rs` |
+| calendarMgr | SendEventResponse, GetResponsesForCharacter, GetResponsesToEvent | handled | `crates/social/src/calendar/calendar_mgr.rs` |
+| calendarProxy | GetEventList, GetEventDetails | handled | `crates/social/src/calendar/calendar_proxy.rs` |
+| standingMgr | GetCorpStandings, GetStandingCompositions | handled | `crates/social/src/standings/standing_mgr.rs` |
+| corporationSvc | CreateMedal, SetMedalStatus, GetAllCorpMedals, GetRecipientsOfMedal, GetMedalDetails, GiveMedalToCharacters, GetMedalsReceived | handled | `crates/social/src/corps/medals.rs` |
+| corpRecProxy | GetRecruitmentAdsForCorporation, GetRecruitmentAdsByCorpID, GetRecruitmentAd, GetRecruiters, SearchCorpAds, CreateRecruitmentAd, UpdateRecruitmentAd, DeleteRecruitmentAd | handled | `crates/social/src/corps/corp_rec_proxy.rs` |
+| corpRegistry | GetAggressionSettings, RegisterNewAggressionSettings | handled | `crates/space-sim/src/services/corps/corp_registry.rs` |
+| corpmgr | GetAggressionSettings, GetAggressionSettingsForCorps | handled | `crates/space-sim/src/services/universe/corpmgr.rs` |
+| corpStationMgr | MoveCorpHQHere | handled | `crates/social/src/corps/corp_station_mgr.rs` |
+| XMPP MUC `muc#admin` | affiliation get/set for character, corporation and alliance subjects | handled | `crates/space-sim/src/chat/` and `services/chat/` |
+| XMPP MUC `muc#owner` and join presence | room password set/change/clear and password admission | handled | `crates/space-sim/src/chat/` and `services/chat/` |
+| XmppChatMgr | GMMute, GMUnmute | handled | `crates/space-sim/src/services/chat/gm_moderation.rs` |
+| mailMgr | PokePlayerAboutChatMsgGm | handled | `crates/space-sim/src/services/mail/gm_poke.rs` |
+
+Corporation and alliance registries share one organization mechanism. Bulletin edits and ordering guard the owner and observed edit date. Label allocation is serialized per owner; deleting a label clears contact masks in the same transaction. `OnOrganizationContactsUpdated` carries real relationship and mask changes, not a fabricated label-definition invalidation event.
+
+MUC owner configuration consumes `muc#roomconfig_passwordprotectedroom` and
+`muc#roomconfig_roomsecret`; joining supplies the secret under the MUC `x/password`
+element. Missing or wrong credentials return standard `not-authorized` without
+admission. Affiliation IQs use `reason` values `character`, `corporation` or
+`alliance`; personal explicit affiliation overrides corporation, then alliance,
+then the room default. A personal voice-only `none` row inherits organization
+affiliation. Current membership changes affect the same shared authority.
+
+### Personal contact labels
+
+`charMgr` handles `GetLabels`, `CreateLabel(name, color=None)`,
+`EditLabel(labelID, name=None, color=None)`, `DeleteLabel(labelID)`,
+`AssignLabels(contactIDs, labelMask)` and `RemoveLabels(contactIDs, labelMask)`
+in `crates/social/src/character/contact_labels.rs`. The selected character is
+the owner; no caller-supplied owner can select another character's definitions
+or contacts. `GetLabels` returns `{labelID: KeyVal(labelID, name, color)}`;
+creation returns the allocated `labelID`, a power of two in bits 0 through 62.
+`GetContactList` reads actual personal `labelMask` values. Assign/remove affect
+only existing contacts of that owner, and deletion clears the deleted bit from
+that owner's contact masks in the same transaction.
+
+The shared contact-label convention trims names, refuses blank names or names
+longer than 40 UTF-16 code units, and permits at most 63 labels per owner.
+Creation rejects case-insensitive duplicate names; renaming rejects exact
+duplicate names, matching the respective client checks. A color is absent or
+an integer from 0 through 17. Unknown label bits and invalid IDs are refused.
+Omitted edit fields preserve their stored values; definitions and masks are
+durable rather than fixed empty compatibility replies.
+
+### Corporation-owned access groups
+
+`ownerGroupManager` retains its existing RPCs in
+`crates/social/src/access_groups/owner_group_manager.rs`; there is no separate
+corporation-group creation RPC. `GetMyGroups`, `GetGroup`, `GetGroupsMany`,
+`GetMembers` and `GetMembersForMultipleGroups` expose the live player's
+corporation's default group, ensuring it idempotently when needed. Its
+`creatorID` equals the corporation ID and its display name is the corporation
+name. CEO/director administration and ordinary membership come from the
+current non-deleted roster and effective roles, not stored explicit members.
+Departures and leadership changes affect the next authority check even if a
+client retains an old group cache.
+
+The server refuses `AddMembers`, `DeleteMembers`, `UpdateMembershipTypes`,
+`UpdateName`, `UpdateDescription` and `Delete` on corporation-owned groups.
+`GetGroupLogs` returns an empty list. The shared membership resolver applies
+the same live authority to shared bookmark-folder roles, Skyhook access and
+the workforce policies used by Mercenary Dens. Den storage remains owner-only;
+immutable group policy does not add structure ACLs.
+
+### Corporation dividends
+
+`corpRegistry.PayoutDividend(payShareholders, payoutAmount)` routes through
+`crates/social/src/corps/corp_registry/dispatch.rs` and
+`crates/social/src/corps/dividends.rs`. True/1 selects shareholder weights;
+false/0 selects equal weights for every current non-deleted corporation member,
+including offline members. Both modes require the active CEO and master-wallet
+Take authority, serialize against corporation governance and retain
+operation-ID receipts. Shareholder allocation excludes the issuer itself and
+keeps its established per-recipient cent-flooring semantics. Member allocation
+uses exact integer cents, floors independently per member and refuses an empty
+roster or a sub-cent allocation. Only the actual distributed sum is debited;
+the remainder stays in the master wallet.
+
+The debit, credits, recipient receipts, wallet-journal rows and dividend
+notifications are one transaction. Refusals roll back all of them, and
+replaying a completed operation does not repeat payment or notifications.
+Journal reference type 38 identifies dividends: the corporation is `ownerID1`,
+bank owner 2 is `ownerID2` for the master debit, and each recipient is
+`ownerID2` for its credit. `account.GetTransactions` exposes the journal through
+the ordinary authorized account reader. Live pushes follow commit and do not
+constitute guaranteed delivery to a disconnected client.
+
+Nonzero personal recipients receive stored notification type 23 in group 3,
+with YAML fields `isMembers` (true for equal-member payouts, false for
+shareholder payouts), `corpID` and the actual `amount`. The after-commit
+`OnNotificationReceived` uses the shared notification path. A corporation
+shareholder does not receive a character notification, and zero-cent
+shareholder allocations retain the existing no-credit/no-notification behavior.
+
+### Organization mail and member services
+
+
+Mail expands current organization membership once through the existing delivery mechanism. Alliance sending requires the sender's current member-corporation communications or director authority, not membership of the executor corporation. Corporation mail restrictions apply to both RPC and Lua sending. Leaving an organization removes future sending authority but preserves previously delivered private mailbox copies.
+
+Calendar visibility and responses follow current membership, including when a former member retains an old session or response. Alliance management uses current executor-corporation authority; corporation event management uses current chat-manager authority. Organization ACLs retain their original subjects rather than member snapshots. Membership and ACL changes refresh occupants and speaking rights; a personal ban or effective temporary mute takes precedence, and an organization grant does not transfer channel ownership.
+
+GM chat moderation requires the login's GM roles, not channel ownership. A timed GM mute independently overrides speaking rights to visitor, including the owner, without granting channel access. It covers persistent player/private rooms and active non-local system rooms; local and unknown rooms are refused. Durable expiry cannot clear a renewed mute before its new deadline. GM unmute leaves ordinary operator mutes and bans intact, and operator unmute leaves the GM mute intact. Poke requires the target to be online in the named channel and sends `OnCharacterPokedByGM(gmCharID, channelName)` only to that pilot; offline or absent targets are refused.
+
+Corporation NPC standings and their compositions use one current-member query rule. The versioned `corporation_standings` content policy selects members with seven continuous days in the corporation and averages nonzero raw NPC standings. Departed members stop contributing immediately; diplomatic contacts and skill bonuses are not inputs. No eligible contributions produce an empty result rather than an invented standing.
+
+Medals preserve ordered graphics, repeat awards and recipient-owned privacy. Creating or awarding a medal requires confirmation and charges the selected authorized corporation wallet atomically; a recipient may retain privacy control after leaving. Recruitment returns real advertisement rows and scored search pairs, honors optional and high-bit filters, charges the authorized corporation wallet, and removes departed recruiters through the existing membership transaction.
+
+Friendly-fire reads return the client's `AggressionSettings` object, including pending changes and their deadline. Changes use current corporation authority, persist the configured waiting period and refresh resident combat-law state. Actual fire admission evaluates that state without a new per-cycle database query or timer; the default waiting period is 24 hours. NPC corporations expose a real disabled object and reject changes.
+
+`MoveCorpHQHere` requires current director authority and a trusted ordinary-station location matching the station binding. It saves headquarters and queues corporation and member-session updates in the same transaction; delivery follows commit. It neither requires an office nor moves corporation assets; a stale station session after undocking cannot authorize the move.
+
 
 ## Search-word moderation
 

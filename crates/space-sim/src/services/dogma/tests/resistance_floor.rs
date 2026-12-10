@@ -48,7 +48,7 @@ async fn ship_info_reports_floored_effective_and_unchanged_base() {
         let floor = infinity_config::game().combat.resonance_floor;
         assert_eq!(floor, 0.05);
         // ShipGetInfo publishes the floored effective resonance.
-        let call = Call { service: "dogmaIM", method: "ShipGetInfo", args: &[],
+        let call = Call { request: None, service: "dogmaIM", method: "ShipGetInfo", args: &[],
             kwargs: &Value::None, bound: false, bind_params: None };
         let info = dispatch(&mut client, &call).await.unwrap();
         assert_eq!(dogma_attribute(ship_entry(&info, fixture.ship), ATTR_ARMOR_EM_DAMAGE_RESONANCE), floor);
@@ -56,7 +56,7 @@ async fn ship_info_reports_floored_effective_and_unchanged_base() {
         assert_eq!(dogma_attribute(ship_entry(&info, fixture.ship), ATTR_SHIELD_EM_DAMAGE_RESONANCE), native);
         // GetAllInfo's embedded shipInfo dict reports the same effective value.
         let args = [Value::None, Value::Int(1), Value::None];
-        let call = Call { service: "dogmaIM", method: "GetAllInfo", args: &args,
+        let call = Call { request: None, service: "dogmaIM", method: "GetAllInfo", args: &args,
             kwargs: &Value::None, bound: false, bind_params: None };
         let all = dispatch(&mut client, &call).await.unwrap();
         let Value::Instance(_, state) = all else { panic!("expected GetAllInfo KeyVal") };
@@ -64,7 +64,7 @@ async fn ship_info_reports_floored_effective_and_unchanged_base() {
         assert_eq!(dogma_attribute(ship_entry(ship_info, fixture.ship), ATTR_ARMOR_EM_DAMAGE_RESONANCE), floor);
         // ItemGetInfo keeps BASE: the same attribute reports the raw override.
         let args = [Value::Int(fixture.ship)];
-        let call = Call { service: "dogmaIM", method: "ItemGetInfo", args: &args,
+        let call = Call { request: None, service: "dogmaIM", method: "ItemGetInfo", args: &args,
             kwargs: &Value::None, bound: false, bind_params: None };
         let item = dispatch(&mut client, &call).await.unwrap();
         assert_eq!(dogma_attribute(&item, ATTR_ARMOR_EM_DAMAGE_RESONANCE), 0.01);

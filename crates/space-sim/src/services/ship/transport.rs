@@ -107,7 +107,7 @@ pub(crate) async fn relocate(c: &mut Client, destination: Destination) -> Result
                 return Err(notify_error(messages::gm::GM_TRANSPORT_CONFLICT));
             }
             super::transfer_ship(c, source_system, system, ship, identity.char_id, position, ancestry,
-                false, market, held_loaded, source, destination, None).await?;
+                false, market, held_loaded, source, destination, None, None, None).await?;
             detach(c).await;
             c.change_session(vec![
                 ("stationid", Value::None), ("solarsystemid", Value::Int(system)),

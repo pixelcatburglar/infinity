@@ -5,7 +5,7 @@
 //! with no read or write of the ordinary player's creation cooldown.
 use super::*;
 use marshal::Value;
-use {infinity_storage::dao::items::{creation, loading::ItemQuery, loot_rights::{self, LootRights}, parent_locks::{LockRequest, LockStrength}, space_items}, crate::{db::outbox::{Outbox, dispatch_world}, services::{combat::{loaded::LoadedHolds, reload_recovery::TakePreparation}, inventory::{destination::{Custody, Destination}, movement}}}}; use infinity_service::call::CallResult; use infinity_service::items::{load_items, custody as destination};
+use {infinity_storage::dao::items::{creation, loading::ItemQuery, loot_rights::{self, LootRights}, parent_locks::{LockRequest, LockStrength}, space_items}, crate::{db::outbox::Outbox, services::{combat::{loaded::LoadedHolds, reload_recovery::TakePreparation}, inventory::{destination::{Custody, Destination}, movement}}}}; use infinity_service::call::CallResult; use infinity_service::items::{load_items, custody as destination};
 
 #[derive(Clone, Copy)]
 enum Entry {
@@ -66,8 +66,10 @@ pub(in crate::services::ship) async fn drop_box(c: &Client, call: &Call<'_>, id:
 
 async fn run(c: &Client, current: Current, mut ids: Vec<i64>, physical: Option<i64>, behalf: Option<i64>, entry: Entry) -> Result<Launched, CallError> {
     let character = current.identity.char_id;
-    // Non-anchorable containers have only the client's launch-for-self menu.
-    if behalf.is_some_and(|id| id != character) { return Err(refused()); }
+    c.world.abort_safe_logoff(character, crate::space::safe_logoff::Reason::Launch);
+    let owner = behalf.unwrap_or(character);
+    if owner != character && (owner != current.identity.corp_id
+        || !infinity_service::corporation::is_player_corp(owner) || physical.is_none()) { return Err(refused()); }
     if let Entry::GmCargo { type_id, .. } = entry {
         ids = load_items(&c.db, &c.sde, ItemQuery::LocationOwnerFlags(current.ship, character, &[FLAG_CARGO])).await.map_err(db_err)?
             .into_iter().filter(|item| item.type_id == type_id).map(|item| item.item_id).collect();
@@ -137,8 +139,25 @@ async fn run(c: &Client, current: Current, mut ids: Vec<i64>, physical: Option<i
                 let mut plan = Vec::with_capacity(ids.len());
                 for id in ids {
                     if remaining == Some(0) { break; }
-                    let item = load_items(tx, &sde, ItemQuery::Id(id)).await.map_err(db_err)?.pop().ok_or_else(refused)?;
-                    if !allowed(&sde, &item, character, current.ship) { return Err(refused()); }
+                    let mut item = load_items(tx, &sde, ItemQuery::Id(id)).await.map_err(db_err)?.pop().ok_or_else(refused)?;
+                    let secure = crate::services::inventory::secure::secure_type(&sde, item.type_id);
+                    if !allowed(&sde, &item, item.owner_id, current.ship)
+                        || item.owner_id != character && (!secure || item.owner_id != current.identity.corp_id)
+                        || item.owner_id != character && owner != item.owner_id
+                        || owner != character && !secure { return Err(refused()); }
+                    if secure {
+                        crate::services::inventory::secure::administration(tx, &item, character).await?;
+                        if item.owner_id != owner {
+                            let source_owner = item.owner_id;
+                            item.owner_id = owner;
+                            crate::services::inventory::secure::administration(tx, &item, character).await?;
+                            item.owner_id = source_owner;
+                        }
+                    }
+                    if secure && item.singleton {
+                        crate::services::inventory::secure::check_open(tx, &sde, item.item_id, item.owner_id,
+                            character, Some(current.expected.session_id)).await?;
+                    }
                     if physical.is_some() && !physical_type(&sde, item.type_id) { return Err(refused()); }
                     let take = if let Entry::GmCargo { type_id, .. } = entry {
                         if item.flag_id != FLAG_CARGO || item.type_id != type_id
@@ -175,15 +194,18 @@ async fn run(c: &Client, current: Current, mut ids: Vec<i64>, physical: Option<i
                         let mut remaining = item;
                         for _ in 0..quantity {
                             let take = (remaining.quantity > 1).then_some(1);
-                            let id = movement::move_core(tx, &sde, outbox, &remaining, &Destination::owned(character, system, 0),
+                            let destination = Destination { item_owner: owner, capacity_owner: character, location: system, flag: 0 };
+                            let id = movement::move_core(tx, &sde, outbox, &remaining, &destination,
                                 take, Custody::Preserve, &locks, None, None, character).await?.ok_or_else(refused)?;
                             let unit = load_items(tx, &sde, ItemQuery::Id(id)).await.map_err(db_err)?.pop().ok_or_else(refused)?;
-                            if !infinity_storage::dao::items::sovereignty::place(tx, &unit, system, character, position).await.map_err(db_err)? { return Err(refused()); }
+                            if !infinity_storage::dao::items::sovereignty::place(tx, &unit, system, owner, position).await.map_err(db_err)? { return Err(refused()); }
                             let deployment = space_items::next_deployment_id(tx).await.map_err(db_err)?;
                             let delay = crate::services::inventory::secure::anchor_delay(&sde, unit.type_id)?;
-                            if delay > 0 {
-                                crate::services::inventory::secure::prepare_deployment(tx, id, character,
-                                    !remaining.singleton, character, current.expected.session_id).await?;
+                            if delay > 0 && !remaining.singleton {
+                                crate::services::inventory::secure::prepare_deployment(tx, id, owner,
+                                    true, character, current.expected.session_id).await?;
+                                crate::services::inventory::audit::record(tx, &sde, &unit, character,
+                                    infinity_core::consts::containers::ASSEMBLE, true, owner, i64::from(unit.type_id)).await?;
                             }
                             let expires = if delay > 0 {
                                 infinity_core::time::filetime_deadline_from_seconds_saturating(born, policy.secure.ok_or_else(refused)?.lifetime_seconds)
@@ -205,7 +227,7 @@ async fn run(c: &Client, current: Current, mut ids: Vec<i64>, physical: Option<i
                 }
                 let mut published = Vec::with_capacity(roots.len());
                 for (state, id) in roots {
-                    loot_rights::insert(tx, id, &LootRights { owner: character,
+                    loot_rights::insert(tx, id, &LootRights { owner,
                         corporation: (rights_caller.corporation != 0).then_some(rights_caller.corporation), fleet: rights_caller.fleet, abandoned: false }).await.map_err(db_err)?;
                     let item = load_items(tx, &sde, ItemQuery::Id(id)).await.map_err(db_err)?.pop().ok_or_else(refused)?;
                     outbox.notify_pilot(character, "OnItemChange", vec![infinity_service::items::item_row(&item), Value::Dict(vec![]), Value::None]);
@@ -228,7 +250,7 @@ async fn run(c: &Client, current: Current, mut ids: Vec<i64>, physical: Option<i
                     super::super::deployables::cargo::install_root(db, &world, &sde, state, item, position).await?;
                 }
                 crate::scheduler::wake();
-                dispatch_world(launched, outbox, &world)
+                crate::services::inventory::notifications::dispatch_pilot(launched, outbox, &world, character)
             }
         }).await;
         let result = holds.finish(&db, &worker_world, result, &[]).await;

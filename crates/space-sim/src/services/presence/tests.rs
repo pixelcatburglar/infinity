@@ -133,7 +133,7 @@ async fn station_presence_sends_one_record_to_correct_peers() {
     let (client, _peer) = crate::services::tests::client(db, 1).await;
     let world = &client.world;
     let chat = &client.chat;
-    let session = |id, station| OnlineSession {
+    let session = |id, station| OnlineSession { corp_account_key: None,
         character_id: id, user_id: None, session_id: 0, ship_id: None, station_id: station, system_id: None, corporation_id: Some(7),
         alliance_id: None, faction_id: Some(8), fleet_id: None, role: 0, corporation_role: 0,
     };
@@ -374,7 +374,7 @@ use crate::{db::Db, space::World}; use infinity_service::identity::Identity;
     let chat = crate::chat::Hub::new(&cfg.chat.domain, db.clone(), world.clone());
     let (notify_tx, mut notify_rx) = tokio::sync::mpsc::unbounded_channel();
     world.register_pilot(0, notify_tx);
-    world.set_online_session(0, Some(OnlineSession { character_id: 0, user_id: None, session_id: 0, ship_id: None, station_id: None, system_id: None, corporation_id: None, alliance_id: None, faction_id: None, fleet_id: None, role: 0, corporation_role: 0 }));
+    world.set_online_session(0, Some(OnlineSession { corp_account_key: None, character_id: 0, user_id: None, session_id: 0, ship_id: None, station_id: None, system_id: None, corporation_id: None, alliance_id: None, faction_id: None, fleet_id: None, role: 0, corporation_role: 0 }));
     let identity = Identity { char_id: 0, ship_id: None, corp_id: 0, station_id: None, system_id: None };
     let called = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let callback_called = called.clone();
@@ -408,7 +408,7 @@ async fn ship_only_session_change_refreshes_world_without_presence_notifications
     ]);
     let (peer_tx, mut peer_rx) = tokio::sync::mpsc::unbounded_channel();
     world.register_pilot(2, peer_tx);
-    world.set_online_session(2, Some(OnlineSession {
+    world.set_online_session(2, Some(OnlineSession { corp_account_key: None,
         character_id: 2, user_id: None, session_id: 2, ship_id: Some(200),
         station_id: Some(10), system_id: Some(20), corporation_id: Some(2),
         alliance_id: None, faction_id: None, fleet_id: None, role: 0, corporation_role: 0,
@@ -452,13 +452,13 @@ async fn stale_presence_generation_cannot_revoke_replacement_snapshot() {
     let old_sid = client.session.sid;
     let (peer_tx, mut peer_rx) = tokio::sync::mpsc::unbounded_channel();
     world.register_pilot(2, peer_tx);
-    world.set_online_session(2, Some(OnlineSession {
+    world.set_online_session(2, Some(OnlineSession { corp_account_key: None,
         character_id: 2, user_id: None, session_id: 2, ship_id: Some(200),
         station_id: Some(10), system_id: Some(20), corporation_id: None,
         alliance_id: None, faction_id: None, fleet_id: None, role: 0, corporation_role: 0,
     }));
     let (replacement_tx, _replacement_rx) = tokio::sync::mpsc::unbounded_channel();
-    super::online(&old_identity, &world, &chat, replacement_tx, None, OnlineSession {
+    super::online(&old_identity, &world, &chat, replacement_tx, None, OnlineSession { corp_account_key: None,
         character_id: 1, user_id: None, session_id: old_sid + 1, ship_id: Some(101),
         station_id: Some(10), system_id: Some(20), corporation_id: None,
         alliance_id: None, faction_id: None, fleet_id: None, role: 0, corporation_role: 0,

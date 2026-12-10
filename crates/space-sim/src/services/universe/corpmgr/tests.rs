@@ -19,7 +19,7 @@ async fn delivery_assets_return_station_rows_only_to_authorized_members() {
     }
     let kwargs = Value::Dict(vec![]);
     let args = [Value::Int(corp), Value::str("deliveries")];
-    let call = Call { service: "corpmgr", method: "GetAssetInventory", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+    let call = Call { request: None, service: "corpmgr", method: "GetAssetInventory", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
     let rows = dispatch(&mut client, &call).await.unwrap().ok().unwrap();
     assert_eq!(rows.items().unwrap().len(), 2);
     for (station, system) in &stations {

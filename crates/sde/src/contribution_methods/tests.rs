@@ -6,7 +6,7 @@ fn row(key: &str, json: &str) -> dao::Row {
 
 #[test]
 fn native_metadata_is_parsed_and_identity_checked() {
-    let json = r#"{"_key":"Example","titleID":1,"descriptionID":2,"contentTags":["ignored"],"parameters":[{"parameterKey":"item","parameterType":"type","isRequired":1}]}"#;
+    let json = r#"{"_key":"Example","titleID":1,"descriptionID":2,"icon":"example","contentTags":["example"],"parameters":[{"parameterKey":"item","parameterType":"type","isRequired":1,"title":"UI/Example/Title","info":"UI/Example/Info","icon":"example"}]}"#;
     let methods = ContributionMethods::from_rows(vec![row("Example", json)]).unwrap();
     let method = methods.get("Example").unwrap();
     assert_eq!(method.parameters[0].is_required, 1);

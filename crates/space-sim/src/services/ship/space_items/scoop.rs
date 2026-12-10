@@ -2,10 +2,12 @@
 //! The root's shared CW2 Take verdict and owned consequence apply even when
 //! a child belongs to the caller. The canonical lifecycle receipt fences cold
 //! recovery within the single collection transaction.
+//! Secure boxes require the shared owner/EquipmentConfig and general-password
+//! gate and retain root and descendant custody when recovered into a pilot hold.
 use super::*;
 use std::sync::{Arc, Mutex};
 use marshal::Value;
-use {infinity_storage::dao::items::{loading::ItemQuery, parent_locks::{LockRequest, LockStrength}, positions, space_items::{self, SpaceItem, TerminalReceipt}}, crate::{db::{Db, outbox::{Outbox, dispatch_world}}, services::{combat::{loaded::LoadedHolds, reload_recovery::TakePreparation}, crimewatch::{loot, loot_completion, safety::Consequence}, inventory::{access::Container, destination::Custody, movement, notifications::Audience, reachability::{Endpoint, Reachability}}}, space::World}}; use infinity_service::call::CallResult; use infinity_service::items::{load_items, custody as destination};
+use {infinity_storage::dao::items::{loading::ItemQuery, parent_locks::{LockRequest, LockStrength}, positions, space_items::{self, SpaceItem, TerminalReceipt}}, crate::{db::{Db, outbox::Outbox}, services::{combat::{loaded::LoadedHolds, reload_recovery::TakePreparation}, crimewatch::{loot, loot_completion, safety::Consequence}, inventory::{access::Container, destination::Custody, movement, notifications::Audience, reachability::{Endpoint, Reachability}}}, space::World}}; use infinity_service::call::CallResult; use infinity_service::items::{load_items, custody as destination};
 
 fn live(state: &SpaceItem, system: i64, item: &Item) -> bool {
     state.kind == KIND_PHYSICAL && (state.phase == super::super::deployables::PHASE_ACTIVE
@@ -95,7 +97,8 @@ async fn run(db: Db, world: Arc<World>, sde: Arc<infinity_sde::Sde>, current: Cu
         format_version: space_items::TERMINAL_FORMAT_VERSION, terminal_kind: "Scoop".into(),
         type_id: i64::from(item.type_id), source_owner_id: item.owner_id, source_location_id: system, source_flag_id: 0,
         policy_namespace: state.policy_namespace.clone(), policy_version: state.policy_version.clone(),
-        occurred_at: infinity_core::time::filetime_now(), actor_character_id: Some(character), destination_owner_id: Some(character),
+        occurred_at: infinity_core::time::filetime_now(), actor_character_id: Some(character),
+        destination_owner_id: Some(if crate::services::inventory::secure::secure_type(&sde, item.type_id) { item.owner_id } else { character }),
         destination_location_id: Some(ship), destination_flag_id: Some(i64::from(flag)), expected_expires_at: None, cargo_evidence: None,
     };
     let writes = holds.settlement();
@@ -117,6 +120,9 @@ async fn run(db: Db, world: Arc<World>, sde: Arc<infinity_sde::Sde>, current: Cu
                 let receipt = receipt.clone(); let writes = writes.clone(); let states = states.clone(); let facts = facts.clone();
                 let pending = pending.clone(); let position_version = position_version.clone(); let written = written.clone();
                 Box::pin(async move {
+                    let corporations = crate::services::projects::progress::frame_corporations(facts.as_deref());
+                    let actors = crate::services::projects::progress::frame_actors(facts.as_deref());
+                    infinity_storage::dao::projects::admission::source(tx, &corporations, &actors).await.map_err(db_err)?;
                     current.guard(tx).await?;
                     let mut requests: Vec<_> = preparation.closure().iter().chain(preparation.ancestors())
                         .map(|&item_id| LockRequest { item_id, strength: LockStrength::Update }).collect();
@@ -124,7 +130,7 @@ async fn run(db: Db, world: Arc<World>, sde: Arc<infinity_sde::Sde>, current: Cu
                     requests.extend_from_slice(preparation.refund().requests());
                     let optional: Vec<_> = preparation.refund().candidate_ids().into_iter().filter(|id|
                         !preparation.closure().contains(id) && !preparation.ancestors().contains(id) && !preparation.refund().mandatory_ids().contains(id)).collect();
-                    let locks = destination::lock_items(tx, &sde, &requests, &optional).await?;
+                    let mut locks = destination::lock_items(tx, &sde, &requests, &optional).await?;
                     preparation.revalidate(tx).await?;
                     preparation.refund().revalidate(tx, &sde, &locks).await?;
                     writes.settle_in(tx, outbox).await?;
@@ -135,15 +141,32 @@ async fn run(db: Db, world: Arc<World>, sde: Arc<infinity_sde::Sde>, current: Cu
                         || actual_state.deployment_id != state.deployment_id || actual_state.revision != state.revision
                         || actual_state.terminal_epoch != state.terminal_epoch || actual_state.expires_at != state.expires_at
                         || positions::versions(tx, &[target], system).await.map_err(db_err)?.get(&target) != Some(&position_version) { return Err(refused()); }
+                    let secure = crate::services::inventory::secure::secure_type(&sde, actual.type_id);
+                    if secure {
+                        crate::services::inventory::secure::administration(tx, &actual, character).await?;
+                        crate::services::inventory::secure::check_open(tx, &sde, actual.item_id, actual.owner_id,
+                            character, Some(current.expected.session_id)).await?;
+                    }
                     let checked = reach.inspect_mixed(tx, &sde, &[source, destination], &[true, false]).await?;
                     if checked.admitted.iter().any(|allowed| !allowed) { return Err(refused()); }
                     let owed = movement::authority::authorize_root_take(tx, &sde, &actual, system, &caller, orgs).await? == Consequence::Suspect;
                     if owed && pending.is_none() { return Err(refused()); }
-                    let destination = movement::authority::authorize_destination(tx, &sde, &current.identity, &reach,
+                    let mut destination = movement::authority::authorize_destination(tx, &sde, &current.identity, &reach,
                         &Container::Item(ship), Some(flag)).await?.ok_or_else(refused)?;
+                    if secure { destination.item_owner = actual.owner_id; }
                     let resolved = audience.resolve(tx, &sde).await?;
                     let saved = crate::space::system::boarding::transitions::checkpoint(tx, outbox, system, &states, facts.as_deref()).await?;
-                    movement::move_core(tx, &sde, outbox, &actual, &destination, None, Custody::TakeSubtree,
+                    if secure {
+                        let refunds = crate::services::combat::reload_recovery::settle_subtree(tx, &sde, outbox, target,
+                            destination.location, character, Some(&resolved), &locks, &mut preparation).await?;
+                        let created: Vec<_> = refunds.iter().filter_map(|receipt| receipt.created.as_ref().map(|row| row.item.item_id)).collect();
+                        if !created.is_empty() {
+                            requests.extend(created.into_iter().map(|item_id| LockRequest { item_id, strength: LockStrength::Update }));
+                            locks = destination::lock_items(tx, &sde, &requests, &optional).await?;
+                        }
+                    }
+                    movement::move_core(tx, &sde, outbox, &actual, &destination, None,
+                        if secure { Custody::Preserve } else { Custody::TakeSubtree },
                         &locks, Some(&mut preparation), Some(&resolved), character).await?.ok_or_else(refused)?;
                     if !space_items::collect(tx, &actual_state, &receipt).await.map_err(db_err)? { return Err(refused()); }
                     infinity_storage::dao::jobs::cancel(tx, &super::super::deployables::jobs::expiry_id(deployment, expires)).await.map_err(db_err)?;
@@ -160,7 +183,7 @@ async fn run(db: Db, world: Arc<World>, sde: Arc<infinity_sde::Sde>, current: Cu
                 let pending = pending.clone();
                 async move {
                     if let Some(pending) = pending { loot_completion::committed(world, &pending, Some(target)).await; }
-                    dispatch_world((), outbox, world)
+                    crate::services::inventory::notifications::dispatch_pilot((), outbox, world, character)
                 }
             }).await
         };

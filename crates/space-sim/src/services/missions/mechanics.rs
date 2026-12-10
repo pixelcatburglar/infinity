@@ -17,9 +17,20 @@ fn mission_site_position(c: &Client, system: i64) -> V3 {
     super::off_surface(base, radius, infinity_config::game().missions.site_distance_m)
 }
 pub(super) async fn offer(c: &Client, agent: &Agent, fit: &infinity_dogma::Evaluator, at: i64) -> Result<(), CallError> {
-    business::offer(&c.db, &c.sde, c.session.int("charid").unwrap_or(0), c.login.user_id, agent,
-        || business::reward_quote(fit, agent.division_id, business::rewards(agent.level)), at,
-        || mission_site_position(c, agent.system_id), rand01).await
+    let me = c.session.int("charid").unwrap_or(0);
+    let quote = business::reward_quote(fit, agent.division_id, business::rewards(agent.level))?;
+    let position = mission_site_position(c, agent.system_id);
+    let roll = rand01();
+    let sde = c.sde.clone();
+    let agent = *agent;
+    let user = c.login.user_id;
+    c.db.transaction(|tx, outbox: &mut Outbox| {
+        let sde = sde.clone();
+        Box::pin(async move {
+            business::offer(tx, outbox, &sde, me, user, &agent,
+                || Ok(quote), at, || position, || roll).await
+        })
+    }, |(), outbox| std::future::ready(crate::db::outbox::dispatch_world((), outbox, &c.world))).await
 }
 pub(super) async fn is_arc_agent(c: &Client, agent_id: i64) -> Result<bool, CallError> {
     business::is_arc_agent(&c.sde, agent_id).await
@@ -28,7 +39,18 @@ pub(super) async fn next_arc_step(c: &Client, agent_id: i64) -> Result<Option<i3
     business::next_arc_step(&c.db, &c.sde, c.session.int("charid").unwrap_or(0), agent_id).await
 }
 pub(super) async fn offer_arc(c: &Client, agent: &Agent, mission_id: i32, fit: &infinity_dogma::Evaluator, at: i64) -> Result<(), CallError> {
-    business::offer_arc(&c.db, &c.sde, c.session.int("charid").unwrap_or(0), c.login.user_id, agent, mission_id, fit, at, || mission_site_position(c, agent.system_id)).await
+    let me = c.session.int("charid").unwrap_or(0);
+    let Some(quote) = business::arc_reward_quote(&c.sde, fit, agent.division_id, mission_id)? else { return Ok(()) };
+    let position = mission_site_position(c, agent.system_id);
+    let sde = c.sde.clone();
+    let agent = *agent;
+    let user = c.login.user_id;
+    c.db.transaction(|tx, outbox: &mut Outbox| {
+        let sde = sde.clone();
+        Box::pin(async move {
+            business::offer_arc(tx, outbox, &sde, me, user, &agent, mission_id, quote, at, || position).await
+        })
+    }, |(), outbox| std::future::ready(crate::db::outbox::dispatch_world((), outbox, &c.world))).await
 }
 pub(super) async fn epic_arc_status(c: &Client) -> CallResult {
     business::epic_arc_status(&c.db, &c.sde, c.session.int("charid").unwrap_or(0)).await
@@ -44,7 +66,8 @@ pub(super) async fn finish(c: &mut Client, m: &Mission, agent: &Agent, choice: O
     let identity = Identity::from_session(&c.session);
     let gain_db = &db;
     let gain_sde = &sde;
-    business::finish(&db, &sde, identity, m, agent, choice,
+    let issuer = super::agent(m.agent_id).ok_or_else(|| CallError::Internal(anyhow::anyhow!("missing mission agent {}", m.agent_id)))?;
+    business::finish(&db, &sde, identity, m, agent, issuer, choice,
         |stamp| async move { Ok(standings::mutation::mission_gain_multiplier(&Fit::load_character_at(gain_db, gain_sde.clone(), me, stamp).await?.dogma)) },
         |(), outbox: Outbox<()>| std::future::ready(dispatch_mission_outbox(c, me, m.agent_id, outbox)),
     ).await?;

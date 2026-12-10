@@ -130,7 +130,7 @@ mod inventory {
 
     async fn bound_params(client: &mut Client, method: &str, args: &[Value]) -> Value {
         let kwargs = Value::Dict(vec![]);
-        let bound = dispatch(client, &Call { service: "invbroker", method, args, kwargs: &kwargs, bound: false, bind_params: None }).await.unwrap();
+        let bound = dispatch(client, &Call { request: None, service: "invbroker", method, args, kwargs: &kwargs, bound: false, bind_params: None }).await.unwrap();
         let Value::Callback(callback) = bound else { panic!("expected bound moniker") };
         let oid = marshal::loads(callback.as_bytes().unwrap()).unwrap().items().unwrap()[0].as_text().unwrap().into_owned();
         client.bound.get(&oid).expect("registered bind").1.clone()
@@ -138,7 +138,7 @@ mod inventory {
 
     /// A bound call on an already-registered moniker.
     async fn call(client: &mut Client, method: &str, params: &Value, args: &[Value], kwargs: &Value) -> Result<Value, CallError> {
-        dispatch(client, &Call { service: crate::services::inventory::INVENTORY, method, args, kwargs, bound: true, bind_params: Some(params) }).await
+        dispatch(client, &Call { request: None, service: crate::services::inventory::INVENTORY, method, args, kwargs, bound: true, bind_params: Some(params) }).await
     }
 
     fn field(row: &Value, name: &str) -> Option<Value> { infinity_service::values::item_descriptor().get(row, name) }
@@ -217,20 +217,20 @@ mod inventory {
             let Value::Dict(_) = state.as_ref() else { panic!("capacity keyval state") };
             assert!(state.get("capacity").and_then(|v| v.as_float()).is_some()
                 && state.get("used").and_then(|v| v.as_float()).is_some_and(|u| u > 0.0));
-            assert_eq!(call(&mut f.client, "ListSoulBound", &params, &[], &none).await.unwrap(), Value::Dict(vec![]));
+            assert_eq!(call(&mut f.client, "ListSoulBound", &params, &[], &none).await.unwrap(), Value::list([]));
             assert_eq!(call(&mut f.client, "ListServiceLifeDamage", &params, &[], &none).await.unwrap(), Value::Dict(vec![]));
             assert_eq!(call(&mut f.client, "GetAvailableTurretSlots", &params, &[], &none).await.unwrap(), Value::list([]));
             // Bound broker reads keep their shape: contents rows and an evelocations row.
             let sys_params = Value::Tuple(vec![Value::Int(f.system), Value::Int(i64::from(infinity_core::consts::GROUP_SOLAR_SYSTEM))]);
             let kwargs = Value::Dict(vec![]);
-            let contents = dispatch(&mut f.client, &Call { service: "invbroker", method: "GetContainerContents",
+            let contents = dispatch(&mut f.client, &Call { request: None, service: "invbroker", method: "GetContainerContents",
                 args: &[Value::Int(root_n), Value::Int(f.system)], kwargs: &kwargs, bound: true, bind_params: Some(&sys_params) }).await.unwrap();
             let contents_ids: Vec<i64> = contents.items().unwrap().iter().filter_map(|row| field(row, "itemID").and_then(|v| v.as_int())).collect();
             assert_eq!(contents_ids, npc_ids);
-            let invalid = dispatch(&mut f.client, &Call { service: "invbroker", method: "ValidateItemListCanBeOpened",
+            let invalid = dispatch(&mut f.client, &Call { request: None, service: "invbroker", method: "ValidateItemListCanBeOpened",
                 args: &[Value::List(vec![item.clone()])], kwargs: &kwargs, bound: true, bind_params: Some(&sys_params) }).await.unwrap();
             assert_eq!(invalid.items().unwrap().to_vec(), vec![Value::Int(root_n)]);
-            let locations = dispatch(&mut f.client, &Call { service: "config", method: "GetLocationsEx",
+            let locations = dispatch(&mut f.client, &Call { request: None, service: "config", method: "GetLocationsEx",
                 args: &[Value::List(vec![Value::Int(root_n)])], kwargs: &Value::None, bound: false, bind_params: None }).await.unwrap();
             let loc = locations.items().unwrap()[1].items().unwrap().iter().find(|row| row.items().unwrap()[0] == Value::Int(root_n)).expect("location row");
             assert_eq!(loc.items().unwrap()[1], Value::unicode(f.sde.types.get(f.wreck_type).and_then(|t| t.name.clone()).unwrap_or_default()));
@@ -246,7 +246,7 @@ mod inventory {
             let (notice_tx, mut notices) = tokio::sync::mpsc::unbounded_channel();
             f.world.register_pilot(other_char, notice_tx);
             // Own in-place split and folds: new id, flag kept, no row, quantity conserved.
-            let created = dispatch(&mut f.client, &Call { service: "invbroker", method: "SplitStack",
+            let created = dispatch(&mut f.client, &Call { request: None, service: "invbroker", method: "SplitStack",
                 args: &[Value::Int(root_own), Value::Int(own_ids[0]), Value::Int(2)], kwargs: &kwargs, bound: false, bind_params: None }).await.unwrap();
             let created = created.as_int().expect("split returns the new stack id");
             assert!(f.db.query_opt("SELECT 1 FROM game.items WHERE item_id=$1", &[&created]).await.unwrap().is_none());
@@ -359,7 +359,7 @@ mod inventory {
             crate::services::inventory::trashing::trash_items(&mut f.client, &[root_own2], f.system).await.unwrap();
             assert!(view(&f, root_own2).await.is_none());
             f.world.add_ship(f.system, ball(other_id, f.ship_type, other_char, Some(other_char), [1e9, 0.0, 0.0])).await.unwrap();
-            assert!(dispatch(&mut foreign, &Call { service: "invbroker", method: "GetInventoryFromId",
+            assert!(dispatch(&mut foreign, &Call { request: None, service: "invbroker", method: "GetInventoryFromId",
                 args: &[Value::Int(root_n)], kwargs: &kwargs, bound: false, bind_params: None }).await.is_err(), "a far pilot is denied");
             // A real held guard keeps the claim Claimed: the read stays busy
             // until the same guard finishes, never through a leaked Arc.

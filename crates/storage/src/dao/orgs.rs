@@ -33,8 +33,8 @@ pub async fn bulletins(ex: &(impl Executor + ?Sized), owner: i64) -> Result<Vec<
 pub async fn edit_date(ex: &(impl Executor + ?Sized), id: i64, owner: i64) -> Result<Option<i64>, Error> {
     Ok(ex.query_opt("SELECT edit_date FROM game.org_bulletins WHERE bulletin_id = $1 AND owner_id = $2", &[&id, &owner]).await?.map(|r| EditDate::from_row(&r).value))
 }
-pub async fn update_bulletin(ex: &(impl Executor + ?Sized), id: i64, title: &str, body: &str, me: i64, now: i64) -> Result<u64, Error> {
-    ex.execute("UPDATE game.org_bulletins SET title = $2, body = $3, edit_char_id = $4, edit_date = $5 WHERE bulletin_id = $1", &[&id, &title, &body, &me, &now]).await
+pub async fn update_bulletin(ex: &(impl Executor + ?Sized), id: i64, owner: i64, seen: i64, title: &str, body: &str, me: i64, now: i64) -> Result<u64, Error> {
+    ex.execute("UPDATE game.org_bulletins SET title = $4, body = $5, edit_char_id = $6, edit_date = $7 WHERE bulletin_id = $1 AND owner_id = $2 AND edit_date = $3", &[&id, &owner, &seen, &title, &body, &me, &now]).await
 }
 pub async fn bulletin_count(ex: &(impl Executor + ?Sized), owner: i64) -> Result<i64, Error> {
     Ok(BulletinCount::from_row(&ex.query_one("SELECT count(*) AS count FROM game.org_bulletins WHERE owner_id = $1", &[&owner]).await?).value)
@@ -44,11 +44,8 @@ pub async fn insert_bulletin(ex: &(impl Executor + ?Sized), owner: i64, title: &
                      VALUES ($1, $2, $3, $4, $5, (SELECT COALESCE(max(sort_order) + 1, 0) FROM game.org_bulletins WHERE owner_id = $1))", &[&owner, &title, &body, &me, &now]).await
 }
 pub async fn delete_bulletin(ex: &(impl Executor + ?Sized), id: i64, owner: i64) -> Result<u64, Error> { ex.execute("DELETE FROM game.org_bulletins WHERE bulletin_id = $1 AND owner_id = $2", &[&id, &owner]).await }
-pub async fn order_bulletins(ex: &(impl Executor + ?Sized), owner: i64, ids: &[i64]) -> Result<(), Error> {
-    for (i, id) in ids.iter().enumerate() {
-        ex.execute("UPDATE game.org_bulletins SET sort_order = $3 WHERE bulletin_id = $1 AND owner_id = $2", &[id, &owner, &(i as i32)]).await?;
-    }
-    Ok(())
+pub async fn order_bulletin(ex: &(impl Executor + ?Sized), owner: i64, id: i64, seen: i64, position: i32, actor: i64, now: i64) -> Result<bool, Error> {
+    Ok(ex.execute("UPDATE game.org_bulletins SET sort_order = $4, edit_char_id = $5, edit_date = $6 WHERE bulletin_id = $1 AND owner_id = $2 AND edit_date = $3", &[&id, &owner, &seen, &position, &actor, &now]).await? == 1)
 }
 pub async fn contacts(ex: &(impl Executor + ?Sized), owner: i64) -> Result<Vec<Contact>, Error> { Ok(ex.query("SELECT contact_id, relationship_id, label_mask FROM game.org_contacts WHERE owner_id = $1", &[&owner]).await?.iter().map(Contact::from_row).collect()) }
 pub async fn upsert_contact(ex: &(impl Executor + ?Sized), owner: i64, id: i64, rel: f64) -> Result<u64, Error> { ex.execute("INSERT INTO game.org_contacts (owner_id, contact_id, relationship_id) VALUES ($1, $2, $3)
@@ -58,14 +55,14 @@ pub async fn update_relationship(ex: &(impl Executor + ?Sized), owner: i64, ids:
 pub async fn labels(ex: &(impl Executor + ?Sized), owner: i64) -> Result<Vec<Label>, Error> { Ok(ex.query("SELECT label_id, name, color FROM game.org_labels WHERE owner_id = $1", &[&owner]).await?.iter().map(Label::from_row).collect()) }
 pub async fn label_ids(ex: &(impl Executor + ?Sized), owner: i64) -> Result<Vec<i64>, Error> { Ok(ex.query("SELECT label_id FROM game.org_labels WHERE owner_id = $1", &[&owner]).await?.iter().map(|r| LabelId::from_row(r).value).collect()) }
 pub async fn insert_label(ex: &(impl Executor + ?Sized), owner: i64, id: i64, name: &str, color: Option<i32>) -> Result<u64, Error> { ex.execute("INSERT INTO game.org_labels (owner_id, label_id, name, color) VALUES ($1, $2, $3, $4)", &[&owner, &id, &name, &color]).await }
-pub async fn clear_label(ex: &(impl Executor + ?Sized), owner: i64, id: i64) -> Result<u64, Error> { ex.execute("UPDATE game.org_contacts SET label_mask = label_mask & ~$2 WHERE owner_id = $1", &[&owner, &id]).await }
+pub async fn clear_label(ex: &(impl Executor + ?Sized), owner: i64, id: i64) -> Result<u64, Error> { ex.execute("UPDATE game.org_contacts SET label_mask = label_mask & ~$2::bigint WHERE owner_id = $1", &[&owner, &id]).await }
 pub async fn delete_label(ex: &(impl Executor + ?Sized), id: i64, owner: i64) -> Result<u64, Error> { ex.execute("DELETE FROM game.org_labels WHERE label_id = $1 AND owner_id = $2", &[&id, &owner]).await }
 pub async fn edit_label(ex: &(impl Executor + ?Sized), id: i64, owner: i64, name: Option<String>, color: Option<i32>) -> Result<u64, Error> { ex.execute("UPDATE game.org_labels SET name = COALESCE($3, name), color = COALESCE($4, color) WHERE label_id = $1 AND owner_id = $2", &[&id, &owner, &name, &color]).await }
 pub enum LabelChange { Assign, Remove }
 pub async fn change_labels(ex: &(impl Executor + ?Sized), owner: i64, ids: &[i64], mask: i64, change: LabelChange) -> Result<u64, Error> {
     let sql = match change {
         LabelChange::Assign => "UPDATE game.org_contacts SET label_mask = label_mask | $3 WHERE owner_id = $1 AND contact_id = ANY($2)",
-        LabelChange::Remove => "UPDATE game.org_contacts SET label_mask = label_mask & ~$3 WHERE owner_id = $1 AND contact_id = ANY($2)",
+        LabelChange::Remove => "UPDATE game.org_contacts SET label_mask = label_mask & ~$3::bigint WHERE owner_id = $1 AND contact_id = ANY($2)",
     };
     ex.execute(sql, &[&owner, &ids, &mask]).await
 }

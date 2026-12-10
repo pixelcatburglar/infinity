@@ -10,7 +10,7 @@ use marshal::Value;
 async fn rpc(client: &mut Client, method: &str, args: &[Value], bind: i64) -> CallResult {
     let kwargs = Value::Dict(vec![]);
     let binding = Value::Int(bind);
-    let call = Call { service: "corpRegistry", method, args, kwargs: &kwargs, bound: true, bind_params: Some(&binding) };
+    let call = Call { request: None, service: "corpRegistry", method, args, kwargs: &kwargs, bound: true, bind_params: Some(&binding) };
     super::super::dispatch(client, &call).await.expect("corporation method routed")
 }
 
@@ -412,7 +412,7 @@ async fn legacy_capacity_read_is_transient_and_full_admission_saves_snapshot() {
         let (mut client, _peer) = tests::client(test_db.clone(), applicant.character).await;
         let args = [Value::Int(corp)];
         let kwargs = Value::Dict(vec![]);
-        let call = Call { service: "corpmgr", method: "GetPublicInfo", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+        let call = Call { request: None, service: "corpmgr", method: "GetPublicInfo", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
         let projected = crate::services::dispatch(&mut client, &call).await.unwrap();
         let Value::Instance(_, row) = projected else { panic!("expected corporation row") };
         let header = row.get("header").unwrap().items().unwrap();

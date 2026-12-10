@@ -58,6 +58,15 @@ fn supported_numeric_effects_and_unknown() {
     assert_eq!(classify(EFFECT_SIEGE_MODE, true), None);
     assert_eq!(classify(EFFECT_EXCLUDED_6474, false), None);
     assert_eq!(classify(EFFECT_EXCLUDED_6474, true), None);
+    assert_eq!(classify(EFFECT_SNOWBALL_LAUNCHING, false), None);
+    assert_eq!(classify(EFFECT_SNOWBALL_LAUNCHING, true), None);
+    for effect in [
+        auxiliary::EFFECT_WARP_CORE_STABILIZER, auxiliary::EFFECT_NETWORKED_SENSOR_ARRAY,
+        auxiliary::EFFECT_INTEGRATED_SENSOR_ARRAY, auxiliary::EFFECT_ZERO_POINT_MASS_ENTANGLER,
+        auxiliary::EFFECT_POWER_SYSTEM_POLARIZATION,
+    ] {
+        assert_eq!(classify(effect, true), Some(Modifiers), "auxiliary SDE modifiers use the shared fallback");
+    }
 }
 
 #[test]

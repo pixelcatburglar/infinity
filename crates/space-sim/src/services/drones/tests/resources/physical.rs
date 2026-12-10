@@ -131,7 +131,7 @@ async fn physical_drone_mining_and_laser_share_extraction() -> Result<()> {
         ensure!(motion.free && motion.mass == DRONE_FALLBACK_MASS && f64::from(motion.agility) == DRONE_FALLBACK_AGILITY,
             "launched drone inertia differs from fitted policy: type={ty} mass={} agility={} free={} last_ms={}", motion.mass, motion.agility, motion.free, motion.last_ms);
         let args = [Value::Int(rock)]; let kwargs = Value::None;
-        let lock = Call { service: "dogmaIM", method: "AddTarget", args: &args, kwargs: &kwargs, bound: true, bind_params: None };
+        let lock = Call { request: None, service: "dogmaIM", method: "AddTarget", args: &args, kwargs: &kwargs, bound: true, bind_params: None };
         crate::services::dogma::dispatch(&mut f.client, &lock).await.map_err(|e| anyhow!("target lock: {e:?}"))?;
         let mut locked = false;
         for _ in 0..300 { if crate::services::combat::targeting_charges::targets_of(f.owner).contains(&rock) { locked = true; break; } tick(&f).await?; }

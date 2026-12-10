@@ -7,7 +7,7 @@ use crate::services::tests::{self, fixture};
 async fn rpc(c: &mut Client, method: &str, text: &str, exact: Value) -> CallResult {
     let args = [Value::unicode(text), exact];
     let kwargs = Value::Dict(vec![]);
-    crate::services::dispatch(c, &Call { service: "lookupSvc", method, args: &args, kwargs: &kwargs, bound: false, bind_params: None }).await
+    crate::services::dispatch(c, &Call { request: None, service: "lookupSvc", method, args: &args, kwargs: &kwargs, bound: false, bind_params: None }).await
 }
 
 fn field(row: &Value, key: &str) -> Option<Value> {
@@ -71,7 +71,7 @@ async fn lookup_dispatch_searches_active_owners_and_preserves_war_contract() {
         assert_eq!(rpc(&mut c, "LookupPCOwners", &base, Value::Bool(true)).await.unwrap(), Value::list([]));
         let invalid_args = [Value::Int(1), Value::Int(0)];
         let kwargs = Value::Dict(vec![]);
-        let invalid = Call { service: "lookupSvc", method: "LookupOwners", args: &invalid_args, kwargs: &kwargs, bound: false, bind_params: None };
+        let invalid = Call { request: None, service: "lookupSvc", method: "LookupOwners", args: &invalid_args, kwargs: &kwargs, bound: false, bind_params: None };
         let infinity_service::call::CallError::User { msg, dict } = crate::services::dispatch(&mut c, &invalid).await.unwrap_err() else { panic!("expected lookup refusal") };
         assert_eq!(msg, infinity_core::messages::MSG_CUSTOM_NOTIFY);
         assert_eq!(dict, vec![("notify".into(), Value::unicode(infinity_core::messages::lookup::INVALID))]);

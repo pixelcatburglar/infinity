@@ -6,6 +6,9 @@
 //! Processing. Each quote re-reads the current state, so a removed implant or an
 //! expired booster changes later requests.
 //! Successful reprocessing tax debits emit wallet events after transaction commit.
+//! A nonempty committed consumption emits one ItemsReprocessed fact, retaining
+//! consumed input units grouped by type, not material output units. Ore is
+//! classified by the input's SDE asteroid category; quotes and empty calls emit none.
 //! Material quantities sent on the wire project to the client display limit;
 //! stored amounts and stored tax debits stay exact.
 //! Reprocess takes the economy lock, consumes sources under their item locks and
@@ -13,6 +16,7 @@
 //! goes to the pilot's hangar, the source's own location and flag or a division
 //! of the character's corporation office, authorized once inside the transaction;
 //! corporate inputs and structures are unsupported.
+//! Outputs partition by source binding owner; personal bindings cannot enter corporate custody.
 use super::*;
 use infinity_dogma::PERCENT_SCALE;
 use crate::services::inventory;
@@ -158,6 +162,7 @@ async fn reprocessing(c: &mut Client, call: &Call<'_>) -> CallResult {
             let fit = Fit::load_character_at(&c.db, Arc::clone(&c.sde), char_id, at).await?;
             let mut sources = Vec::new();
             let mut output = BTreeMap::<i32, i64>::new();
+            let mut source_outputs = BTreeMap::new();
             let mut tax = 0.0;
             for item in items {
                 let Some(q) = quote(&c.sde, &fit.dogma, &item)? else { continue };
@@ -166,6 +171,7 @@ async fn reprocessing(c: &mut Client, call: &Call<'_>) -> CallResult {
                     *total = add_output(*total, *received)?;
                     tax += isk;
                 }
+                source_outputs.insert(item.item_id, q.materials.iter().map(|(type_id, received, _, _)| (*type_id, *received)).collect::<Vec<_>>());
                 sources.push((item, q.leftover));
             }
             let identity = infinity_service::identity::Identity::from_session(&c.session);
@@ -192,7 +198,8 @@ async fn reprocessing(c: &mut Client, call: &Call<'_>) -> CallResult {
             // An economy mutation: the market guard serializes order writers and
             // is held until the post-commit dispatch has run.
             let _trading = infinity_economy::market::lock().await;
-            let plan = Arc::new((sources, output));
+            let plan = Arc::new((sources, output, source_outputs));
+            let operation_id = infinity_storage::dao::map_telemetry::next_occurrence(&c.db).await.map_err(db_err)?;
             let db = c.db.clone();
             let sde = Arc::clone(&c.sde);
             let plan = db.transaction(
@@ -235,13 +242,31 @@ async fn reprocessing(c: &mut Client, call: &Call<'_>) -> CallResult {
                     if destination.location != out_location || destination.flag != out_flag || destination.item_owner != expected_owner {
                         return Err(refuse());
                     }
+                    if !infinity_service::soul_bound::transfer_allowed(tx, &source_ids, destination.item_owner).await? {
+                        return Err(notify_error(messages::soul_bound::TRANSFER_FORBIDDEN));
+                    }
+                    let bindings = infinity_storage::dao::items::soul_bound::bindings(tx, &source_ids).await.map_err(db_err)?;
+                    if bindings.values().any(|owner| *owner != char_id || *owner != destination.item_owner) {
+                        return Err(notify_error(messages::soul_bound::TRANSFER_FORBIDDEN));
+                    }
+                    let mut outputs = BTreeMap::<(i32, Option<i64>), i64>::new();
+                    for (id, materials) in &plan.2 {
+                        for &(type_id, quantity) in materials {
+                            let total = outputs.entry((type_id, bindings.get(id).copied())).or_default();
+                            *total = add_output(*total, quantity)?;
+                        }
+                    }
                     let blueprints = infinity_social::corps::item_locks::locked_blueprints(&sde, &locks, &source_ids)?;
                     infinity_social::corps::item_locks::ensure_mutable(tx, &blueprints).await?;
                     crate::services::clones::carrier::destroy_carried_tx(tx, outbox, &sde, &carriers, &locks, crate::services::clones::carrier::CarrierCloneLoss::Consumed { destroyer: char_id }, at).await?;
                     use infinity_storage::dao::items::quantities::{apply, QuantityChange};
                     let mut changes = BTreeMap::new();
+                    let mut inputs = BTreeMap::<i32, i64>::new();
                     for (item, leftover) in &plan.0 {
                         changes.insert(item.item_id, QuantityChange::new(item, (*leftover > 0).then_some(*leftover)));
+                        let consumed = (if item.singleton { 1 } else { item.quantity }) - *leftover;
+                        let total = inputs.entry(item.type_id).or_default();
+                        *total = add_output(*total, consumed)?;
                     }
                     if !apply(tx, &changes).await.map_err(db_err)? { return Err(notify_error(messages::INSUFFICIENT_ITEM_QUANTITY)); }
                     for (&id, change) in &changes {
@@ -252,13 +277,13 @@ async fn reprocessing(c: &mut Client, call: &Call<'_>) -> CallResult {
                             infinity_service::items::notify_item_removed(outbox, item.0.clone());
                         }
                     }
-                    for (&type_id, &quantity) in &plan.1 {
+                    for (&(type_id, binding_owner), &quantity) in &outputs {
                         if quantity <= 0 { continue; }
                         if held_hull {
                             crate::services::items::deposit_held(tx, &sde, outbox, &destination, type_id, quantity, 0,
-                                Some(&locks), inventory::hold_storage::CapacitySource::Current).await?;
+                                Some(&locks), inventory::hold_storage::CapacitySource::Current, binding_owner).await?;
                         } else {
-                            crate::services::items::deposit(tx, &sde, outbox, &destination, type_id, quantity, 0).await?;
+                            crate::services::items::deposit(tx, &sde, outbox, &destination, type_id, quantity, 0, binding_owner).await?;
                         }
                     }
                     if tax > 0.0 {
@@ -267,6 +292,15 @@ async fn reprocessing(c: &mut Client, call: &Call<'_>) -> CallResult {
                             CallError::User { ref msg, .. } if msg == messages::MSG_NOT_ENOUGH_MONEY => notify_error(messages::INSUFFICIENT_ISK_FOR_REPROCESSING_TAX),
                             error => error,
                         })?;
+                    }
+                    if !plan.0.is_empty() {
+                        outbox.event_from(crate::db::outbox::SourceKey::new("ItemsReprocessed", operation_id),
+                            crate::lua::events::GameEvent::ItemsReprocessed {
+                                char_id, operation_id,
+                                had_ore: plan.0.iter().any(|(item, _)| item.category_id == i64::from(infinity_core::consts::CATEGORY_ASTEROID)),
+                                inputs: inputs.into_iter().map(|(type_id, quantity)| infinity_service::facts::ReprocessedInput { type_id, quantity }).collect(),
+                                occurred_at: at,
+                            });
                     }
                     Ok::<_, CallError>(Arc::clone(&plan))
                 })

@@ -136,7 +136,7 @@ pub(super) async fn spend_fuel(tx: &(impl infinity_storage::Executor + ?Sized), 
     let mut items = infinity_service::items::load_items(tx, sde,
         ItemQuery::LocationFlags(ship, &infinity_service::inventory::CYCLE_CARGO_FLAGS)).await.map_err(db_err)?;
     let ids: Vec<_> = items.iter().map(|item| item.item_id).collect();
-    let reserved = infinity_storage::dao::trades::reserved(tx, &ids).await.map_err(db_err)?;
+    let reserved = infinity_storage::dao::items::reservations::reserved(tx, &ids).await.map_err(db_err)?;
     let requirements = if fuel.1 == 0 { &[][..] } else { std::slice::from_ref(&fuel) };
     let changes = super::super::inventory::fuel::plan(requirements, &items, &reserved, sde, character,
         super::super::inventory::fuel::HoldOrder::ClientDefault).map_err(|_| space::combat::cargo::refusal())?;
@@ -247,7 +247,7 @@ pub(super) async fn jump(c: &mut Client, deployable: bool, args: [i64; 3]) -> Ca
     let held = space::system::boarding::quiesce_ship_loaded(&c.world, system, &[ship]).await
         .map_err(|refusal| refusal.into_call_error(notify_error(messages::fitting::CHARGES_SETTLING)))?;
     let market = infinity_economy::market::lock().await;
-    let until = transfer_ship(c, system, dest, ship, character, position, ancestry, true, market, held, source, Some(destination), Some(cost)).await?
+    let until = transfer_ship(c, system, dest, ship, character, position, ancestry, true, market, held, source, Some(destination), Some(cost), None, None).await?
         .ok_or_else(|| CallError::Internal(anyhow::anyhow!("jump cloak missing")))?;
     finish_jump(c, character, ship, dest, ancestry, until);
     c.world.post(dest, move |s| s.publish_destiny(ship, |stamp| vec![special_fx(stamp, ship, None, None, None,

@@ -17,6 +17,7 @@ fn ball(id: i64, pilot: Option<i64>, x: f64) -> Ball {
 
 fn spec() -> DroneSpec {
     DroneSpec { type_id: 1, bandwidth: 5.0, scan_resolution: 100.0, control_range: 1000.0,
+        cruise_speed: 0.0, chase_distance: 0.0,
         max_target_range: 1000.0, optimal_range: 100.0, orbit_range: 50.0, duration_ms: 1000.0, effect_id: Some(1) }
 }
 
@@ -132,6 +133,7 @@ fn install_combat(s: &mut System, id: i64) {
     let fit = fixture_fit();
     let stats = crate::services::combat::groups_health::ShipStats {
         max: [100.0; 3], resonance: [[1.0; 4]; 3], shield_tau_ms: 1e30,
+        shield_uniformity: 1.0,
     };
     s.install_condition(id, crate::services::combat::groups_health::Condition {
         now: [99.0; 3], stats, shield_at: infinity_core::time::filetime_now() + infinity_core::consts::FILETIME_SECOND,
@@ -246,7 +248,9 @@ fn native_remote_repair_captures_capped_layers_and_local_is_not_a_fact() {
         let at = s.combat_fact_time();
         let batch = s.combat_facts.as_mut().unwrap().capture(at).unwrap().unwrap();
         let events = batch.events();
-        assert_eq!(events.len(), 1);
+        assert_eq!(events.len(), 2);
+        assert!(matches!(&events[1].event, GameEvent::CombatActionsApplied { actions, .. }
+            if actions.len() == 1 && actions[0].amounts[layer] == BinaryAmount::from_f64(0.75).unwrap()));
         match &events[0].event {
             GameEvent::RemoteRepairApplied { char_id, source: physical, target, layer, slices, .. } => {
                 assert_eq!(*char_id, Some(base + 1));
@@ -273,7 +277,8 @@ fn native_repair_full_refuses_before_mutation_but_local_still_repairs() {
     npc(&mut s, base + 41, 20.0);
     s.actor_combat.get_mut(&(base + 40)).unwrap().health.single_mut().unwrap().now[1] = 90.0;
     s.actor_combat.get_mut(&(base + 41)).unwrap().health.single_mut().unwrap().now[1] = 90.0;
-    s.combat_facts = Some(CombatFacts::new(7, 1, 1, 4));
+    // A controlled remote repair needs one aggregate key and one action slot.
+    s.combat_facts = Some(CombatFacts::new(7, 1, 2, 4));
     let first = s.prepare_body_combat_source(base + 10, None, Some(1), None, FactOrigin::Natural, |_| true).unwrap();
     assert_eq!(s.repair_condition(base + 40, 1, 1.0, RepairSource::Remote(first)).unwrap(), crate::space::combat::RepairOutcome::Accepted { changed: true });
     let second = s.prepare_body_combat_source(base + 10, None, Some(1), None, FactOrigin::Natural, |_| true).unwrap();

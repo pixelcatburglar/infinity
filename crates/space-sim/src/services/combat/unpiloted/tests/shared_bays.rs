@@ -10,7 +10,7 @@ async fn item(db: &Db, id: i64) -> Option<(i32, i64, i64, i32, i64, bool)> {
 }
 
 async fn get_killmail(client: &mut crate::client::Client, kill: i64) -> marshal::Value {
-    crate::services::dispatch(client, &infinity_service::call::Call {
+    crate::services::dispatch(client, &infinity_service::call::Call { request: None,
         service: "warStatisticMgr", method: "GetKillMail", args: &[marshal::Value::Int(kill)],
         kwargs: &marshal::Value::None, bound: false, bind_params: None,
     }).await.unwrap()
@@ -68,15 +68,15 @@ async fn mixed_owner_unpiloted_loss_preserves_drops_and_recovery() {
     let outside_module = creation::rookie_ship(&db, module_type, guest, outside, FLAG_FITTING_FIRST).await.unwrap();
     let outside_stack = transfers::insert(&db, charge_type, guest, outside, FLAG_CARGO, 11).await.unwrap();
     for (ship, master, bank_slave) in [(host, root_module, root_slave), (nested, module, slave)] {
-        combat::apply_loads(&db, ship, &[(master, FLAG_FITTING_FIRST, charge_type, 4, 0)]).await.unwrap();
+        assert!(combat::apply_loads(&db, ship, &[(master, FLAG_FITTING_FIRST, charge_type, 4, 0, None)]).await.unwrap());
         combat::move_bank(&db, ship, master, bank_slave).await.unwrap();
     }
     insurance::insure(&db, host, owner, host_type, 1.0, 1, i64::MAX).await.unwrap();
     insurance::insure(&db, nested, guest, nested_type, 0.5, 1, i64::MAX).await.unwrap();
-    let root_reload = pending_reloads::insert(&db, owner, host, root_module, FLAG_FITTING_FIRST, charge_type, 2, FLAG_CARGO, container).await.unwrap();
-    let nested_reload = pending_reloads::insert(&db, guest, nested, module, FLAG_FITTING_FIRST, charge_type, 3, FLAG_CARGO, container).await.unwrap();
-    let outside_reload = pending_reloads::insert(&db, guest, outside, outside_module, FLAG_FITTING_FIRST, charge_type, 5, FLAG_CARGO, container).await.unwrap();
-    let survivor_reload = pending_reloads::insert(&db, guest, outside, outside_module, FLAG_FITTING_FIRST, charge_type, 1, FLAG_CARGO, outside).await.unwrap();
+    let root_reload = pending_reloads::insert(&db, owner, host, root_module, FLAG_FITTING_FIRST, charge_type, 2, FLAG_CARGO, container, None).await.unwrap();
+    let nested_reload = pending_reloads::insert(&db, guest, nested, module, FLAG_FITTING_FIRST, charge_type, 3, FLAG_CARGO, container, None).await.unwrap();
+    let outside_reload = pending_reloads::insert(&db, guest, outside, outside_module, FLAG_FITTING_FIRST, charge_type, 5, FLAG_CARGO, container, None).await.unwrap();
+    let survivor_reload = pending_reloads::insert(&db, guest, outside, outside_module, FLAG_FITTING_FIRST, charge_type, 1, FLAG_CARGO, outside, None).await.unwrap();
     let before_outside = item(&db, outside).await;
     let before_stack = item(&db, outside_stack).await;
     let before_outside_module = item(&db, outside_module).await;

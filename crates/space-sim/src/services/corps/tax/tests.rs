@@ -5,6 +5,16 @@ use crate::db::outbox::Outbox;
 use infinity_core::consts::ACCOUNT_CASH;
 use crate::{db::Db, services::{tests::fixture}}; use infinity_economy::wallets;
 
+/// Client appConst.refAgentMissionReward and refCorporationTaxAgentRewards.
+const REF_REWARD: i32 = 33;
+const REF_TAX: i32 = 93;
+fn entry(recipient: i64, issuer: i64) -> infinity_storage::dao::wallets::journal::Entry<'static> {
+    infinity_storage::dao::wallets::journal::Entry {
+        actor_id: recipient, entry_type_id: REF_REWARD, owner_id1: issuer, owner_id2: recipient,
+        reference_id: issuer, created_at: infinity_core::time::filetime_now(), description: "Mission reward",
+        market_transaction_id: None, order_id: None, side: 1,
+    }
+}
 fn mutation(reason: infinity_service::facts::LoyaltyReason, origin: infinity_service::facts::FactOrigin) -> infinity_social::standings::LoyaltyMutation {
     infinity_social::standings::LoyaltyMutation {
         reason, occurred_at: infinity_core::time::filetime_now(),
@@ -14,7 +24,7 @@ fn mutation(reason: infinity_service::facts::LoyaltyReason, origin: infinity_ser
 
 async fn settle(db: &Db, recipient: i64, gross: infinity_core::isk::IskAmount, lp: i64, issuer: i64) -> Result<Outbox<()>, CallError> {
     db.transaction(|tx, outbox: &mut Outbox<()>| Box::pin(async move {
-        settle_reward(tx, outbox, recipient, gross, Some(LoyaltyReward { issuer, amount: lp, mutation: mutation(infinity_service::facts::LoyaltyReason::MissionReward, infinity_service::facts::FactOrigin::Natural) })).await
+        settle_reward(tx, outbox, recipient, gross, Some(LoyaltyReward { issuer, amount: lp, mutation: mutation(infinity_service::facts::LoyaltyReason::MissionReward, infinity_service::facts::FactOrigin::Natural) }), &entry(recipient, issuer), REF_TAX).await
     }), |_, outbox| async move { Ok(outbox) }).await
 }
 async fn reset(db: &Db, member: i64, corp: i64, issuer: i64) {
@@ -55,7 +65,7 @@ async fn taxable_reward_boundaries_exact_lp_and_rollback() {
         reset(&db, member.character, corp, issuer).await;
         db.execute("UPDATE game.corporations SET tax_rate=0 WHERE corporation_id=$1", &[&corp]).await.unwrap();
         db.transaction(|tx, outbox: &mut Outbox<()>| Box::pin(async move {
-            settle_reward(tx, outbox, member.character, infinity_core::isk::IskAmount::from_whole_isk(9_007_199_254_740_993_i128).unwrap(), None).await
+            settle_reward(tx, outbox, member.character, infinity_core::isk::IskAmount::from_whole_isk(9_007_199_254_740_993_i128).unwrap(), None, &entry(member.character, issuer), REF_TAX).await
         }), |_, _| async { Ok(()) }).await.unwrap();
         assert_eq!(cash(&db, member.character, corp).await, (cents(900_719_925_474_099_300), cents(0)));
         for rate in [0.0f64, 0.1] {
@@ -101,7 +111,7 @@ async fn taxable_reward_boundaries_exact_lp_and_rollback() {
         let dispatched = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let flag = dispatched.clone();
         let error = db.transaction(|tx, outbox: &mut Outbox<()>| Box::pin(async move {
-            settle_reward(tx, outbox, member.character, cents(20_000_000), Some(LoyaltyReward { issuer, amount: 10, mutation: mutation(infinity_service::facts::LoyaltyReason::MissionReward, infinity_service::facts::FactOrigin::Natural) })).await
+            settle_reward(tx, outbox, member.character, cents(20_000_000), Some(LoyaltyReward { issuer, amount: 10, mutation: mutation(infinity_service::facts::LoyaltyReason::MissionReward, infinity_service::facts::FactOrigin::Natural) }), &entry(member.character, issuer), REF_TAX).await
         }), move |_, _| async move { flag.store(true, std::sync::atomic::Ordering::SeqCst); Ok(()) }).await;
         assert!(error.is_err());
         assert!(!dispatched.load(std::sync::atomic::Ordering::SeqCst));

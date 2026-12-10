@@ -35,7 +35,7 @@ async fn main() -> Result<()> {
     infinity_config::init_game(cfg.game_config())?;
     gateway::validate()?;
     let db = db::Db::connect(&cfg.database).await?
-        .with_progress_registry(progress::Registry::new(vec![progress::lua_observer], vec![services::skill_plans::progress::registration(), services::daily_goals::progress::registration(), services::sovereignty::indices::progress::registration()])?);
+        .with_progress_registry(progress::Registry::new(vec![progress::lua_observer], vec![services::skill_plans::progress::registration(), services::daily_goals::progress::registration(), services::projects::progress::registration(), services::sovereignty::indices::progress::registration(), services::legacy_achievements::progress::registration(), services::achievements::progress::registration()])?);
     progress::migration::migrate(&db).await?;
     let db = progress::reconcile(db).await?;
     infinity_social::corps::shares::seed(&db).await.map_err(startup_call_error)?;
@@ -54,6 +54,7 @@ async fn main() -> Result<()> {
     let hub = chat::Hub::new(&cfg.chat.domain, db.clone(), world.clone());
     services::trade::recover(&db, &world, sde.clone()).await.map_err(startup_call_error)?;
     lua::initialize_content(&cfg.lua, &db, &sde).await?;
+    services::abyssal::evacuation::startup(&db, &world).await.map_err(startup_call_error)?;
     lua::start(&cfg, &db, &sde, &world, &hub).await?;
     if cfg.lua.enabled {
         lua::content_policy("sovereignty").map_err(startup_call_error)?;
@@ -74,6 +75,8 @@ async fn main() -> Result<()> {
     space::sovereignty::indices::install_policy(&world, capability);
     let sovereignty_resources = services::sovereignty::Resources { db: db.clone(), sde: sde.clone(), world: world.clone() };
     services::sovereignty::recovery::recover(&sovereignty_resources).await.map_err(startup_call_error)?;
+    services::skyhooks::recovery::restore(&db, &sde, &world).await?;
+    services::mercenary_dens::recovery::recover_all(&db, &sde, &world).await?;
     space::sovereignty::open(&world);
     let restored = services::bounty::restore_activations(&db, &world).await.map_err(startup_call_error)?;
     info!(restored, "restored active kill rights");
@@ -86,6 +89,7 @@ async fn main() -> Result<()> {
     let (scheduler_stop, scheduler_shutdown) = tokio::sync::watch::channel(false);
     let mut registrations = services::scheduler_registrations();
     registrations.push(services::sovereignty::jobs::registration());
+    registrations.push(services::sovereignty::campaigns::registration());
     registrations.push(services::sovereignty::indices::jobs::registration());
     registrations.push(scheduler::periodic(progress::DRAIN_KIND, progress::drain, cfg.scheduler.poll_secs));
     registrations.push(scheduler::periodic(infinity_social::daily_goals::rollover::KIND, services::daily_goals::rollover::run, cfg.scheduler.poll_secs));
@@ -182,6 +186,7 @@ async fn main() -> Result<()> {
             }
         });
     }
+    services::abyssal::evacuation::shutdown(&db, &world).await.map_err(startup_call_error)?;
     drop(listener);
     gateway_task.abort();
     chat_task.abort();

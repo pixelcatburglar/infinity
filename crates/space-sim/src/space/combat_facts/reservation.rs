@@ -13,10 +13,11 @@ pub(crate) struct ReservedTarget<T = ()> {
     pub payload: T,
     slots: [usize; 3],
     applied: bool,
+    action: Option<usize>,
 }
 impl<T> ReservedTarget<T> {
     pub fn new(target: CombatEntity, amounts: [f64; 3], payload: T) -> Self {
-        Self { target, amounts, payload, slots: [NONE; 3], applied: false }
+        Self { target, amounts, payload, slots: [NONE; 3], applied: false, action: None }
     }
 }
 enum Targets<'a, T> { Single(ReservedTarget<T>), Union(&'a mut [ReservedTarget<T>]) }
@@ -86,7 +87,10 @@ impl CombatFacts {
                 } else { missing = missing.checked_add(1).ok_or(Refusal::Overflow)?; }
             }
         }
-        if self.live_key_count.checked_add(missing).is_none_or(|n| n > self.key_capacity) { return Err(Refusal::Full); }
+        let record_actions = source.actual_actor_character.is_some();
+        let action_count = if record_actions { targets.len() } else { 0 };
+        let required = missing.checked_add(action_count).ok_or(Refusal::Overflow)?;
+        if self.live_key_count.checked_add(required).is_none_or(|n| n > self.key_capacity) { return Err(Refusal::Full); }
         let generation = generation(source.activation);
         if !self.replay.matches_subject(source.activation, source.actual_actor_character) { return Err(Refusal::Invalid); }
         self.replay.claim(source.activation, generation, source.sequence)?;
@@ -105,6 +109,7 @@ impl CombatFacts {
                 };
                 target.slots[layer_index(layer)] = index;
             }
+            target.action = record_actions.then(|| self.reserve_action(source, target.target, kind, at));
         }
         Ok(())
     }
@@ -126,6 +131,11 @@ impl CombatFacts {
         let entry = reservation.targets().iter().find(|entry| entry.target == *target).ok_or(Refusal::Invalid)?;
         if entry.applied { return Err(Refusal::Replay); }
         let indices = entry.slots;
+        let action_index = entry.action;
+        if let Some(action_index) = action_index {
+            let action = self.action_slots.get(action_index).and_then(Option::as_ref).ok_or(Refusal::Invalid)?;
+            if action.accepted || action.batch.is_some() { return Err(Refusal::Replay); }
+        }
         let mut sums: [ExactBinarySum; 3] = std::array::from_fn(|_| ExactBinarySum::default());
         for layer in 0..3 {
             if indices[layer] == NONE { if amounts[layer] > 0.0 { return Err(Refusal::Invalid); } continue; }
@@ -140,6 +150,12 @@ impl CombatFacts {
             let slot = self.slots[indices[layer]].as_mut().expect("reserved slot");
             if slot.sum.occurrences() == 0 { slot.first = reservation.at; self.dirty_unsealed_keys += 1; }
             slot.last = reservation.at; slot.sum = sums[layer].clone();
+        }
+        if let Some(action_index) = action_index.filter(|_| any && !lethal) {
+            let action = self.action_slots[action_index].as_mut().expect("reserved action");
+            action.amount_bits = amounts.map(f64::to_bits);
+            action.accepted = true;
+            self.dirty_unsealed_keys += 1;
         }
         reservation.targets_mut().iter_mut().find(|entry| entry.target == *target).expect("selected target").applied = true;
         if lethal && any {
@@ -160,6 +176,11 @@ impl CombatFacts {
                     self.index.remove(&slot.key); self.slots[index] = None;
                     self.free_slots.push(index); self.live_key_count -= 1;
                 }
+            }
+            if let Some(index) = entry.action {
+                if self.action_slots[index].as_ref().is_some_and(|action| action.accepted) {
+                    self.action_slots[index].as_mut().expect("accepted action").released = true;
+                } else { self.release_action(index); }
             }
         }
         self.scope_cleanup_needed |= self.replay.finish(reservation.source.activation, generation(reservation.source.activation), reservation.source.sequence, true);

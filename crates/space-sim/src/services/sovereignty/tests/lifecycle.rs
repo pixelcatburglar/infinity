@@ -9,7 +9,7 @@ async fn placement_guards_the_source_and_preserves_position_on_transfer() {
     tokio::spawn(async move { connection.await.unwrap(); });
     let tx = client.transaction().await.unwrap();
     let id: i64 = tx.query_one("INSERT INTO game.items (type_id,owner_id,location_id,flag_id,quantity,singleton) VALUES (1,2,3,4,1,false) RETURNING item_id", &[]).await.unwrap().get("item_id");
-    let item = Item { item_id: id, type_id: 1, owner_id: 2, location_id: 3, flag_id: 4, quantity: 1, singleton: false, group_id: 0, category_id: 0, custom_info: None };
+    let item = Item { item_id: id, type_id: 1, owner_id: 2, location_id: 3, flag_id: 4, quantity: 1, singleton: false, group_id: 0, category_id: 0, custom_info: None, binding_owner: None };
     let mut stale = item.clone();
     stale.owner_id = 8;
     assert!(!sovereignty::place(&tx, &stale, 5, 6, [1.0, 2.0, 3.0]).await.unwrap());
@@ -27,11 +27,11 @@ async fn placement_guards_the_source_and_preserves_position_on_transfer() {
 fn transfer_projection_preserves_current_capital_without_change() {
     use {infinity_storage::dao::sovereignty::{policy::PolicyRow, structures::{HubRow, StructureRow}, systems::SystemRow}, crate::services::sovereignty::{CapitalPublication, CommittedPublication, HubPublication}};
     let system = SystemRow { system_id: 42, hub_item_id: Some(1), claim_corporation_id: Some(8), alliance_id: Some(9), claim_time: Some(1), ownership_epoch: 1, revision: 2 };
-    let policy = PolicyRow { alliance_id: 9, current_capital_system: Some(42), last_capital_changed_at: Some(1), capital_lost_at: None, capital_change_not_before: None, revision: 1 };
+    let policy = PolicyRow { alliance_id: 9, current_capital_system: Some(42), last_capital_changed_at: Some(1), capital_lost_at: None, capital_change_not_before: None, revision: 1, ..Default::default() };
     let hub = HubRow { system: system.clone(), structure: StructureRow { item_id: 1, system_id: 42, source_item_id: 2, deployer_character_id: 3, deployer_corporation_id: 8, deployed_at: 1, content_namespace: "test".into(), content_version: "test".into(), self_destruct_due_at: None, self_destruct_actor: None }, type_id: 1, owner_id: 8, x: None, y: None, z: None };
     let publication = CommittedPublication {
         hubs: vec![HubPublication { system, hub: Some(hub), capture: None }],
-        capitals: vec![CapitalPublication::new(policy, Some(42))],
+        capitals: vec![CapitalPublication::new(policy.clone(), &policy)],
         ..Default::default()
     };
     let hub = &publication.hubs[0];

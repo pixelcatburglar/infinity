@@ -27,7 +27,7 @@ pub(in crate::services) async fn take_to_deployable(world: &Arc<World>, system: 
             drop(locks);
             let locks = infinity_service::items::custody::lock_items(tx, &sde, &requests, &[]).await?;
             let destination = Destination { item_owner: slice.owner_id, capacity_owner: owner, location: source, flag: infinity_core::consts::FLAG_CARGO };
-            move_taken(tx, &sde, outbox, &slice, &destination, &locks, None, owner, &claim).await?.ok_or_else(denied)?;
+            move_taken(tx, &sde, outbox, &slice, &destination, &locks, None, owner, &claim, false).await?.ok_or_else(denied)?;
             Ok(())
         })
     }, |value, outbox| async move {

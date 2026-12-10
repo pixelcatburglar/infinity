@@ -1,10 +1,11 @@
 //! `mailingListsMgr`, mirroring mailingListsSvc.py and its membership, settings and welcome views.
-//! List state is persisted by the mailing-list service and DAO; paid lists are unsupported.
+//! List settings include persisted exact mailing charges; ownership transfer has no client RPC.
 
 use super::mailing_lists::{self, MemberAction};
 use super::{text_argument, ACCESS_ALLOWED, ACCESS_BLOCKED, MAX_MEMBER_BATCH, ROLE_MUTED, ROLE_OPERATOR, ROLE_OWNER};
 use infinity_service::values::keyval; use infinity_service::call::{notify_error, Call, CallError, CallResult};
 use infinity_core::messages;
+use infinity_core::isk::{IskAmount, personal_client_cap};
 use infinity_storage::{dao::mailing_lists::List, transaction::TransactionContext};
 use super::runtime::{Context, CommunicationRuntime};
 use marshal::Value;
@@ -25,9 +26,14 @@ fn access(v: &Value) -> Result<i16, CallError> {
         _ => Err(invalid()),
     }
 }
-fn fee(v: &Value) -> Result<i64, CallError> {
-    let n = integer(v)?;
-    if n == 0 { Ok(n) } else { Err(notify_error(messages::mail::FEES_UNSUPPORTED)) }
+fn fee(v: &Value) -> Result<IskAmount, CallError> {
+    let amount = match v {
+        Value::Int(n) => IskAmount::from_whole_isk(i128::from(*n)).ok_or_else(invalid)?,
+        Value::Float(n) if *n >= 0.0 => IskAmount::from_isk(*n).map_err(|_| invalid())?,
+        _ => return Err(invalid()),
+    };
+    if amount.is_negative() || amount > personal_client_cap() { return Err(invalid()); }
+    Ok(amount)
 }
 fn batch(v: &Value) -> Result<Vec<i64>, CallError> {
     let values = match v { Value::List(v) | Value::Tuple(v) => v, _ => return Err(invalid()) };
@@ -100,6 +106,7 @@ async fn handle<C: TransactionContext<R::Outbox>, R: CommunicationRuntime>(c: &C
             Ok(keyval([
                 ("defaultAccess", Value::Int(i64::from(list.default_access))),
                 ("defaultMemberAccess", Value::Int(i64::from(list.default_member_access))),
+                ("cost", Value::Float(IskAmount::parse_decimal(&list.cost)?.wire_isk())),
                 ("access", Value::Dict(entries.into_iter().map(|e| (Value::Int(e.entity_id), Value::Int(i64::from(e.access)))).collect())),
             ]))
         }

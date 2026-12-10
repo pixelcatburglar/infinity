@@ -9,7 +9,7 @@ use crate::gateway::{daily_goals, message::pool};
 const MAX_TEXT_BYTES: usize = 1024 * 1024;
 
 pub(crate) fn descriptors(name: &str) -> Result<(MessageDescriptor, MessageDescriptor)> {
-    ensure!(daily_goals::supported(name), "unsupported gateway request {name}");
+    ensure!(daily_goals::supported(name) || crate::gateway::freelance_projects::supported(name) || crate::gateway::corporation_projects::supported(name) || crate::gateway::sov_resources::supported(name) || crate::gateway::skyhooks::supported(name) || crate::gateway::mercenary_dens::supported(name) || crate::gateway::workforce::supported(name) || crate::gateway::sov_upgrades::supported(name) || crate::gateway::sov_fuel::supported(name), "unsupported gateway request {name}");
     let request = pool().get_message_by_name(name).with_context(|| format!("missing request descriptor {name}"))?;
     let response_name = format!("{}Response", name.strip_suffix("Request").context("invalid request name")?);
     let response = pool().get_message_by_name(&response_name).with_context(|| format!("missing response descriptor {response_name}"))?;

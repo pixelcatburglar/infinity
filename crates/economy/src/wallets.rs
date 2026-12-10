@@ -26,12 +26,16 @@ pub async fn corp_balance(db: &(impl Executor + ?Sized), corp: i64, key: i32) ->
     corporations::balance(db, corp, key).await.map_err(db_err)
 }
 pub fn not_enough_money(have: IskAmount, amount: IskAmount) -> CallError {
-    user_error(messages::MSG_NOT_ENOUGH_MONEY, vec![("balance".into(), Value::Float(have.client_isk(personal_client_cap()))), ("amount".into(), Value::Float(amount.client_isk(personal_client_cap())))])
+    not_enough_money_with_cap(have, amount, personal_client_cap())
+}
+/// The refusal displays values using the same owner-specific cap as balances.
+pub fn not_enough_money_with_cap(have: IskAmount, amount: IskAmount, cap: IskAmount) -> CallError {
+    user_error(messages::MSG_NOT_ENOUGH_MONEY, vec![("balance".into(), Value::Float(have.client_isk(cap))), ("amount".into(), Value::Float(amount.client_isk(cap)))])
 }
 fn outcome(result: WalletMutation, amount: IskAmount, cap: IskAmount) -> Result<IskAmount, CallError> {
     match result {
         WalletMutation::Applied(balance) => Ok(balance),
-        WalletMutation::Insufficient(have) => Err(user_error(messages::MSG_NOT_ENOUGH_MONEY, vec![("balance".into(), Value::Float(have.client_isk(cap))), ("amount".into(), Value::Float(amount.client_isk(cap)))])),
+        WalletMutation::Insufficient(have) => Err(not_enough_money_with_cap(have, amount, cap)),
         WalletMutation::Overflow => Err(notify_error(messages::wallets::AMOUNT_TOO_LARGE)),
         WalletMutation::Missing => Err(db_err(anyhow::anyhow!("wallet owner missing"))),
     }

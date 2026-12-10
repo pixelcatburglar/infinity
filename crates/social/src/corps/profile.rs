@@ -3,6 +3,8 @@ use super::*;
 use infinity_storage::dao::corporations::dispatch as dao;
 /// `appConst.py:314` corpLogoChangeCost; `corp_dlg_editcorpdetails.py:356` confirms it.
 const LOGO_CHANGE_COST: i128 = 100;
+/// Client appConst.refCorporationLogoChangeCost.
+const REF_LOGO_CHANGE: i32 = 40;
 
 
 fn tax(value: Option<&Value>) -> Result<f64, CallError> {
@@ -80,7 +82,11 @@ where C: TransactionContext<O>, O: Default + Notifications + infinity_economy::w
                 }
                 if let Update::Logo(values) = &update {
                     if old.logo == values.map(|value| value.map(i64::from)) { return Ok(Value::None); }
-                    infinity_economy::wallets::corp_debit(tx, outbox, corp, ACCOUNT_CASH, infinity_core::isk::IskAmount::from_whole_isk(LOGO_CHANGE_COST).ok_or(infinity_core::isk::AmountError)?).await?;
+                    infinity_economy::wallets::journal::debit(tx, outbox, infinity_economy::wallets::ownership::FinancialOwner::cash(corp), infinity_core::isk::IskAmount::from_whole_isk(LOGO_CHANGE_COST).ok_or(infinity_core::isk::AmountError)?, &infinity_storage::dao::wallets::journal::Entry {
+                        actor_id: me, entry_type_id: REF_LOGO_CHANGE, owner_id1: corp, owner_id2: infinity_core::consts::OWNER_SCC,
+                        reference_id: me, created_at: filetime_now(), description: "Corporation logo change",
+                        market_transaction_id: None, order_id: None, side: 0,
+                    }).await?;
                 }
                 let changed = match update {
                     Update::Profile { description, url, tax, recruiting, lp_tax } => dao::update_corporation(tx, corp, &description, &url, tax, recruiting, lp_tax).await,

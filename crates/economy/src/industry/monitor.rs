@@ -1,5 +1,6 @@
 //! Authorized station-industry material and job read projections.
 //! Mirrors industryMonitor and industryManager with game jobs/items and immutable facility data.
+//! Material availability shares installation's personal-only, preference-gated binding filter.
 use super::*;
 use crate::contracts::field;
 use infinity_service::{call::CallResult, items::cap_client_quantity};
@@ -33,7 +34,8 @@ pub async fn connect_job(db: &(impl Executor + ?Sized), sde: &Sde, me: i64, requ
             }
         }
         let input = authorization::select_location(request.get("inputLocation"), &locations, true)?;
-        industry_dao::available(db, owner, input.item_id, input.flag_id).await.map_err(db_err)
+        let allowed_binding_owner = if owner == me && infinity_storage::dao::characters::soul_bound::industry_filter(db, me).await.map_err(db_err)? { Some(me) } else { None };
+        industry_dao::available(db, owner, input.item_id, input.flag_id, allowed_binding_owner).await.map_err(db_err)
     }.await?;
     Ok(Value::tuple([Value::Int(1), Value::Dict(have.into_iter().map(|(t, q)| (Value::Int(i64::from(t)), Value::Int(cap_client_quantity(q)))).collect())]))
 }

@@ -15,7 +15,7 @@ async fn announce_targets_current_online_pilots_without_backfill() {
         let (mut c, _peer) = client(db.clone(), fixtures[0].character).await;
         c.login.role = GM_ROLES;
         assert_eq!(wire(rpc(&mut c, "/announce nobody").await), marshal::dumps(&Value::unicode(messages::gm::gm_announce_queued(0))));
-        let session = |id| OnlineSession { character_id: id, user_id: None, session_id: id, ship_id: None, station_id: None, system_id: None, corporation_id: None, alliance_id: None, faction_id: None, fleet_id: None, role: 0, corporation_role: 0 };
+        let session = |id| OnlineSession { corp_account_key: None, character_id: id, user_id: None, session_id: id, ship_id: None, station_id: None, system_id: None, corporation_id: None, alliance_id: None, faction_id: None, fleet_id: None, role: 0, corporation_role: 0 };
         let (first, second) = (fixtures[0].character, fixtures[1].character);
         let mut old = register_online(&c.world, session(first));
         let mut a = register_online(&c.world, session(first));

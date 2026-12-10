@@ -133,7 +133,7 @@ async fn recover_after_stop(operation: Operation, disconnected: bool, replaced: 
                                 item_id, strength: infinity_storage::dao::items::parent_locks::LockStrength::Update,
                             }).collect();
                             let locks = infinity_service::items::custody::lock_items(tx, &sde, &requests, &[]).await?;
-                            transfers::hand_over(tx, &[transfer], &closure, &locks, &[]).await.map_err(infinity_service::call::db_err)?;
+                            assert!(transfers::hand_over(tx, &[transfer], &closure, &locks, &[]).await.map_err(infinity_service::call::db_err)?);
                             if matches!(operation, Operation::BoardStored) {
                                 assert!(boarding::position_moved(tx, target, owner, system, target_pos).await.map_err(infinity_service::call::db_err)?);
                             }
@@ -209,7 +209,7 @@ async fn recover_after_stop(operation: Operation, disconnected: bool, replaced: 
                         item_id, strength: infinity_storage::dao::items::parent_locks::LockStrength::Update,
                     }).collect();
                     let locks = infinity_service::items::custody::lock_items(tx, &sde, &requests, &[]).await?;
-                    transfers::hand_over(tx, &[transfer], &closure, &locks, &[]).await.map_err(infinity_service::call::db_err)?;
+                    assert!(transfers::hand_over(tx, &[transfer], &closure, &locks, &[]).await.map_err(infinity_service::call::db_err)?);
                     if matches!(operation, Operation::BoardStored) {
                         assert!(boarding::position_moved(tx, target, owner, system, target_pos).await.map_err(infinity_service::call::db_err)?);
                     }

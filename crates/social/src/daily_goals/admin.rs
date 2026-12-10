@@ -1,6 +1,7 @@
-//! Persisted QA authority and idempotent audited daily mutation.
+//! Persisted QA authority and audited daily mutation.
 //! Account roles, ownership and audit receipts remain authoritative; online-session
 //! identity and Lua content admission are checked by the upper caller.
+pub mod closure;
 use infinity_core::consts::ROLE_QA;
 use infinity_config::game::daily_goals::DailyGoalsConfig;
 use infinity_storage::{Executor, transaction::TransactionError, dao::{accounts::authentication, characters::persistence, daily_goals::receipts::{self, AuditRow}}};

@@ -19,7 +19,7 @@
 //! Private listings pay only the minimum broker fee. Deposits are refunded when taken, not
 //! on deletion or later courier completion or failure. Auction tax rate and cap and the paid
 //! deposit are persisted; legacy listings default to zero. Corporate payments and refunds use
-//! the captured wallet division. Wallet journals and faction-warfare fee upgrades are unsupported;
+//! the captured wallet division. Wallet journals are atomic with every money leg; faction-warfare fee upgrades are unsupported;
 //! corporation custody uses authorized office divisions or station Deliveries.
 //! Corporation-assigned contracts are available to current members acting personally;
 //! corporate courier completion requires current membership and actual package custody.
@@ -39,6 +39,7 @@
 
 pub mod custody;
 pub mod fees;
+mod money;
 pub mod ownership;
 pub mod lifecycle;
 pub mod lists;
@@ -46,7 +47,7 @@ pub mod runtime;
 use runtime::{Context, ContractRuntime};
 use infinity_storage::{Executor, transaction::TransactionContext, dao::{contracts::{Contract, query::{self, Filter}, shared}, items::{loading::ItemQuery, transfers}}};
 use infinity_service::{call::{db_err, notify_error, user_error, value_text, Call, CallError, CallResult}, values::keyval, items::{load_items, cap_client_quantity}, corporation};
-use crate::market::{lock, round2, station};
+use crate::market::{lock, station};
 use infinity_core::{consts::{ACCOUNT_CASH, FILETIME_DAY, FILETIME_MINUTE, FLAG_HANGAR, IX_LOCATION_ID, IX_STACK_SIZE, LOCATION_JUNKYARD, TYPE_PLASTIC_WRAP}, messages};
 use infinity_sde::Sde;
 use marshal::{DbRowDescriptor, DbType, Value};
@@ -159,9 +160,9 @@ pub fn contract_keyval(contract: &Contract, sde: &Sde) -> Value {
         ("endStationID", int(contract.end)),
         ("endSolarSystemID", int(end.and_then(|s| s.solar_system_id).unwrap_or(0))),
         ("endRegionID", int(end.and_then(|s| s.region_id).unwrap_or(0))),
-        ("price", Value::Float(contract.price)),
-        ("reward", Value::Float(contract.reward)),
-        ("collateral", Value::Float(contract.collateral)),
+        ("price", Value::Float(infinity_core::isk::IskAmount::client_cents(contract.price, infinity_core::isk::personal_client_cap()))),
+        ("reward", Value::Float(infinity_core::isk::IskAmount::client_cents(contract.reward, infinity_core::isk::personal_client_cap()))),
+        ("collateral", Value::Float(infinity_core::isk::IskAmount::client_cents(contract.collateral, infinity_core::isk::personal_client_cap()))),
         ("title", Value::unicode(contract.title.as_str())),
         ("description", Value::unicode(contract.description.as_str())),
         ("status", int(contract.status as i64)),
@@ -218,7 +219,7 @@ async fn bids_of(db: &(impl Executor + ?Sized), ids: &[i64]) -> Result<HashMap<i
             ("bidID", Value::Int(r.bid_id)),
             ("contractID", Value::Int(contract_id)),
             ("bidderID", Value::Int(r.bidder_id)),
-            ("amount", Value::Float(r.amount)),
+            ("amount", Value::Float(infinity_core::isk::IskAmount::client_cents(r.amount, infinity_core::isk::personal_client_cap()))),
             ("dateBid", Value::Int(r.date)),
         ]));
     }

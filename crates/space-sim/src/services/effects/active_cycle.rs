@@ -1,7 +1,8 @@
 //! Tracked activations: the duration-bounded pure-modifier consumers:
 //! assault damage control (SDE effect `moduleBonusAssaultDamageControl`),
 //! emergency hull energizer (`emergencyHullEnergizer`), signature radius
-//! suppressor (`targetSpectrumBreakerBonus`) and interdiction nullifier
+//! suppressor (`targetSpectrumBreakerBonus`), warp core stabilizer
+//! (`warpCoreStabilizerActive`) and interdiction nullifier
 //! (`interdictionNullifierBonus`), the repeating ship modes
 //! (`moduleBonusBastionModule`, `moduleBonusSacribisBastion`,
 //! `moduleBonusSiegeModule`, `industrialCoreEffect2`,
@@ -13,6 +14,8 @@
 //!
 //! Ship cynos retain their physical field and portals their remote target in
 //! the same Running generation and generic paid-cycle scheduler and terminal.
+//! The Defender launcher's paid single cycle uses this same cooldown, without
+//! treating ordinary missile launchers as tracked or publishing a second launch.
 //! One module-item keyed record in the shared combat state tracks each
 //! activation: an admitted activation is `Pending` until its actor accepts it
 //! (no bonus, effect animation or cooldown), then `Running` until the frozen
@@ -39,6 +42,7 @@
 //! by the existing burnt validation, and while that same Running generation is
 //! burned the ordinary burnt-out reconcile must not offline it early.
 use crate::services::effects::projection::ProjectionSource;
+use infinity_core::consts::dogma::auxiliary::EFFECT_WARP_CORE_STABILIZER;
 use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
 use infinity_core::consts::dogma::{ATTR_BUFF_DURATION, ATTR_DISALLOW_EARLY_DEACTIVATION, ATTR_MAX_RANGE, ATTR_REACTIVATION_DELAY, ATTR_STRUCTURE_HP,
     EFFECT_ASSAULT_DAMAGE_CONTROL, EFFECT_BASTION, EFFECT_EMERGENCY_HULL_ENERGIZER, EFFECT_INDUSTRIAL_COMPACT_CORE,
@@ -48,7 +52,7 @@ use infinity_core::messages;
 use marshal::Value;
 use infinity_core::time::filetime_from_unix_ms;
 use infinity_core::time::filetime_now;
-use infinity_service::call::{user_error, CallError};
+use infinity_service::call::{notify_error, user_error, CallError};
 use crate::services::combat::{self, ActiveCycle, Ctx};
 use crate::lua::events::ModuleCycleOutcome;
 use crate::space::{System};
@@ -59,7 +63,7 @@ use super::fx::weapon_fx;
 use super::notify::{self, ship_effect};
 use super::parameters::{ActiveCycleInputs, MasterPacket};
 
-/// The four duration-bounded consumers, identified by SDE effect ID: each
+/// The duration-bounded consumers, identified by SDE effect ID: each
 /// runs its accepted duration once through `finish_current` and cools for
 /// its fitted reactivation delay. Everything else keeps the generic effect
 /// lifecycle.
@@ -69,6 +73,7 @@ pub(super) fn duration_bounded(effect: i64) -> bool {
         || effect == i64::from(EFFECT_TARGET_SPECTRUM_BREAKER_BONUS)
         || effect == i64::from(EFFECT_INTERDICTION_NULLIFIER_BONUS)
         || effect == i64::from(EFFECT_INDUSTRIAL_INVULNERABILITY)
+        || effect == i64::from(EFFECT_WARP_CORE_STABILIZER)
 }
 
 /// Ship modes identified by SDE effect ID: Bastion, Sacribis, siege, the
@@ -100,13 +105,16 @@ pub(super) fn mode_source_current(s: &mut System, ship: i64, owner: i64, members
         && !s.has_module_cloak(ship)
 }
 
-/// Every effect whose activation owns a tracked record: the duration-bounded
-/// consumers, the ship modes and the micro jump consumers. Modes
-/// and micro jumps share pending registration, cooldown admission and forced
-/// terminals but keep the generic cycle scheduler; they are different
-/// questions, not aliases.
-pub(super) fn tracked(effect: i64) -> bool {
-    duration_bounded(effect) || ship_mode(effect) || micro_jump(effect) || super::cyno::effect(effect) || super::bridge::effect(effect)
+/// Duration-bounded consumers, ship modes, micro jumps, fields and portals
+/// share the same pending/running/cooling authority. The Defender launcher
+/// uses ordinary `useMissiles`, so its type group, not that shared effect
+/// alone, selects its reactivation cooldown.
+pub(super) fn tracked(sde: &infinity_sde::Sde, type_id: i32, effect: i64) -> bool {
+    duration_bounded(effect) || ship_mode(effect) || micro_jump(effect)
+        || super::cyno::effect(effect) || super::bridge::effect(effect)
+        || effect == i64::from(infinity_core::consts::dogma::EFFECT_USE_MISSILES)
+            && sde.types.get(type_id).is_some_and(|ty|
+                ty.group_id == Some(super::defenders::GROUP_MISSILE_LAUNCHER_DEFENDER))
 }
 /// Drop expired cooling records at the front of the ordered deadline index.
 fn expire(st: &mut combat::State, now: i64) {
@@ -232,6 +240,9 @@ pub(super) fn accept(s: &mut System, cycle: &mut Cycle, panic_batch: Option<Vec<
             return Ok(None);
         }
     }
+    if micro_jump(cycle.effect.id) && s.micro_jump_spools.contains_key(&cycle.cx.ship_id) {
+        return Err(notify_error(messages::effects::MICRO_JUMP_BLOCKED));
+    }
     if super::cyno::effect(cycle.effect.id) { super::cyno::ready(s, cycle)?; }
     if super::bridge::effect(cycle.effect.id) { super::bridge::ready(s, cycle)?; }
     let start = s.now_ms();
@@ -307,11 +318,11 @@ fn publish_accepted(s: &mut System, cycle: &mut Cycle, start: i64) {
             vec![crate::space::event(stamp, "Stop", vec![Value::Int(ship)])]
         });
     } else if !micro_jump(cycle.effect.id) {
-        // A micro jump publishes no Current weapon FX: the field generator's
-        // transient spool animation is emitted once by the begin path and the
-        // drive has none.
-        weapon_fx(&cycle.cx, &cycle.modules, &cycle.effect, cycle.target, None,
-            true, cycle.duration_ms, cycle.repeat, master, &cycle.stop, FxRetention::Current, Value::None);
+        // Micro jumps publish their spool animation in begin. A Defender
+        // keeps the ordinary missile family's transient module animation.
+        let retention = if cycle.effect.kind == super::EffectKind::Missile { FxRetention::Transient } else { FxRetention::Current };
+        weapon_fx(&cycle.cx, &cycle.modules, &cycle.effect, cycle.target, cycle.charge_type,
+            true, cycle.duration_ms, cycle.repeat, master, &cycle.stop, retention, Value::None);
     }
 
 }
@@ -517,6 +528,10 @@ pub(super) fn running_generation(module: i64, generation: &Arc<AtomicBool>) -> b
 /// action holds the ship's ball.
 pub(crate) fn mode_locked(s: &System, ship: i64) -> bool {
     mode_locked_except(s, ship, None)
+}
+/// Mobile component admission shares the fitted module's one running spool.
+pub(crate) fn micro_jump_running(s: &System, ship: i64) -> bool {
+    running_mode(s, ship, micro_jump)
 }
 
 /// Capital field passengers may ride in siege, but no other mode is exempt.

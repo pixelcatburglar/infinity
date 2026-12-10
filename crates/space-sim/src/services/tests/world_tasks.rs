@@ -25,11 +25,11 @@ async fn world_catalogue_dispatch_preserves_state_and_queues_local_responses() {
         let pilots = client.world.online_pilots();
         let kwargs = Value::Dict(vec![]);
         for (service, method) in [("other", "RequestAllTask"), ("worldTaskMgr", "Unknown")] {
-            let call = Call { service, method, args: &[], kwargs: &kwargs, bound: false, bind_params: None };
+            let call = Call { request: None, service, method, args: &[], kwargs: &kwargs, bound: false, bind_params: None };
             assert!(super::super::world_tasks::dispatch(&mut client, &call).is_none());
         }
         for (service, method) in [("taleMgr", "Unknown"), ("custom_agency_provider", "Unknown"), ("worldTaskContentMgr", "Unknown"), ("other", "warp_to_content")] {
-            let call = Call { service, method, args: &[], kwargs: &kwargs, bound: false, bind_params: None };
+            let call = Call { request: None, service, method, args: &[], kwargs: &kwargs, bound: false, bind_params: None };
             assert!(super::super::fixed::root(&call).is_none());
             assert!(super::super::fixed::universe(&call).is_none());
         }
@@ -48,7 +48,7 @@ async fn world_catalogue_dispatch_preserves_state_and_queues_local_responses() {
                 ("custom_agency_provider", "get_content_data", vec![], true),
             ];
             for (service, method, args, empty) in cases {
-                let call = Call { service, method, args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+                let call = Call { request: None, service, method, args: &args, kwargs: &kwargs, bound: false, bind_params: None };
                 if empty {
                     let value = dispatch(&mut client, &call).await.unwrap();
                     assert_eq!(value, Value::list([]));
@@ -68,7 +68,7 @@ async fn world_catalogue_dispatch_preserves_state_and_queues_local_responses() {
                 ("RequestAllTask", "OnWorldTaskResponded", ""),
                 ("RequestUserData", "OnWorldTaskUserDataResponded", "rest_scan_count: 0\nmax_scan_count: 0\nnext_scan_count_add_time { seconds: 0 nanos: 0 }\nunlock_fight_mission_level: 0\nunlock_support_mission_level: 0\n"),
             ] {
-                let call = Call { service: "worldTaskMgr", method, args: &[], kwargs: &kwargs, bound: false, bind_params: None };
+                let call = Call { request: None, service: "worldTaskMgr", method, args: &[], kwargs: &kwargs, bound: false, bind_params: None };
                 let value = dispatch(&mut client, &call).await.unwrap();
                 assert_eq!(marshal::loads(&marshal::dumps(&value)).unwrap(), Value::None);
                 assert_eq!(client.outbox.len(), 1);

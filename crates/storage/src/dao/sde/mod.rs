@@ -11,6 +11,11 @@
 //! Other SDE tables remain with their existing consumers until migrated.
 //! Command-burst modifier collections come from `sde_native.dbuffcollections`.
 //! The retail price and LP offer snapshots are the exceptions: they project `game.retail_prices` and `game.lp_offers` once at startup, the former after the startup upsert.
+//! Rapid licences and Alpha clone caps are startup-only native skill catalogues.
+//! Space-agent type and scene metadata come from `sde_native.agentsinspace`.
+pub mod agents_in_space;
+pub mod rapid_licences;
+pub mod clone_grades;
 pub mod crates;
 pub mod corporation_roles;
 pub mod characters;
@@ -27,6 +32,7 @@ pub mod factions;
 pub mod graphic_locations;
 pub mod industry;
 pub mod localization;
+pub mod legacy_achievements;
 pub mod lp_offers;
 pub mod map;
 pub mod missions;
@@ -37,6 +43,8 @@ pub mod skill_plans;
 pub mod crimewatch;
 pub mod space_components;
 pub mod store;
+pub mod sov_resources;
+pub mod soul_bound;
 pub mod types;
 pub mod typelists;
 pub mod wrecks;

@@ -42,9 +42,9 @@ async fn real_prepared_receipts_preserve_cascades_and_replay() {
     let version = format!("prepared-test-{nonce}");
     let root = std::env::temp_dir().join(format!("daily-prepared-{nonce}"));
     std::fs::create_dir_all(root.join("content/daily_goals/data")).unwrap();
-    let script = include_str!("../../../../../lua/daily_goals.lua").replace("content_version = \"1\"", &format!("content_version = \"{version}\""));
+    let script = include_str!("../../../../../lua/daily_goals.lua").replace("content_version = \"2\"", &format!("content_version = \"{version}\""));
     let data = include_str!("../../../../../lua/content/daily_goals/data/daily_goals.json")
-        .replacen("\"version\": \"1\"", &format!("\"version\": \"{version}\""), 1)
+        .replacen("\"version\": \"2\"", &format!("\"version\": \"{version}\""), 1)
         .replace("[\"npc\",\"damage\",\"loyalty\"]", "[\"damage\"]")
         .replace("[\"scan\",\"jump\"]", "[\"jump\"]")
         .replace("\"key\":\"jump\",\"target\":5", "\"key\":\"jump\",\"target\":1")
@@ -53,7 +53,7 @@ async fn real_prepared_receipts_preserve_cascades_and_replay() {
     std::fs::write(root.join("content/daily_goals/policy.lua"), include_bytes!("../../../../../lua/content/daily_goals/policy.lua")).unwrap();
     std::fs::write(root.join("content/daily_goals/data/daily_goals.json"), data).unwrap();
     crate::services::tests::fixture::install_required_killmark_content(&root);
-    let mut config = infinity_config::Config::default();
+    let mut config = infinity_config::Config::load(std::mem::size_of::<crate::dao::mining_ledger::progress::ProgressLog>()).unwrap();
     config.lua.enabled = true;
     config.lua.scripts_dir = root.to_string_lossy().into_owned();
     crate::lua::initialize_content(&config.lua, &db, &sde).await.unwrap();
@@ -113,7 +113,7 @@ async fn real_prepared_receipts_preserve_cascades_and_replay() {
     let plan = match super::super::prepare::delivery(resources.clone(), jump_key.clone()).await.unwrap() { PrepareOutcome::Ready(plan) => plan, PrepareOutcome::AlreadyApplied => panic!("receipt unexpectedly applied") };
     let (sender, _receiver) = tokio::sync::mpsc::unbounded_channel();
     world.register_pilot(fixture.character, sender);
-    world.set_online_session(fixture.character, Some(infinity_core::session::OnlineSession {
+    world.set_online_session(fixture.character, Some(infinity_core::session::OnlineSession { corp_account_key: None,
         character_id: fixture.character, user_id: Some(fixture.account), session_id: 1, ship_id: None, station_id: None,
         system_id: None, corporation_id: None, alliance_id: None, faction_id: None, fleet_id: None, role: 0, corporation_role: 0,
     }));
@@ -307,5 +307,61 @@ async fn retained_completion_matchers_filter_real_virtual_cascades() {
     db.execute("DELETE FROM game.daily_goal_periods WHERE character_id=$1", &[&fixture.character]).await.unwrap();
     db.execute("DELETE FROM game.characters WHERE character_id=$1", &[&fixture.character]).await.unwrap();
     db.execute("DELETE FROM game.accounts WHERE user_id=$1", &[&fixture.account]).await.unwrap();
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires dedicated INFINITY_TEST_DATABASE_URL with SDE and external flock; run this exact test in its own process"]
+async fn deployment_stop_acknowledges_facts_without_progress_or_assignment() {
+    const CHILD: &str = "INFINITY_DAILY_STOPPED_PROGRESS_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "services::daily_goals::progress::tests::prepared::deployment_stop_acknowledges_facts_without_progress_or_assignment", "--ignored", "--nocapture"])
+            .env(CHILD, "1").status().unwrap();
+        assert!(status.success());
+        return;
+    }
+    let mut config = infinity_config::game::GameConfig::default();
+    config.daily_goals.enabled = false;
+    crate::tests::init_config_with(config);
+    let nonce = crate::handshake::random_u64();
+    let root = std::env::temp_dir().join(format!("daily-stop-{nonce}"));
+    crate::lua::tests::daily_goals::source(&root, &format!("stopped-{nonce}"), false);
+    let registration = super::super::registration();
+    let (db, mut daily) = crate::lua::tests::daily_goals::environment(&root, progress::Registry::new(vec![], vec![registration]).unwrap()).await;
+    let owner = crate::services::tests::fixture::create(&db).await.unwrap();
+    let now = infinity_core::time::filetime_now();
+    // Issue the pre-stop state through the actual assignment operation.
+    daily.config.enabled = true;
+    let assigned = crate::services::daily_goals::assignment::ensure_at(&daily, owner.account, owner.character, now, false).await.unwrap();
+    let bounds = assigned.bounds;
+    let before = infinity_storage::dao::daily_goals::instances::period(&db, owner.character, "day", bounds.day_start).await.unwrap();
+    daily.config.enabled = false;
+    let future = crate::services::daily_goals::assignment::ensure_at(&daily, owner.account, owner.character, bounds.day_end, false).await.unwrap();
+    assert!(!future.created && future.day.is_none());
+    let event = GameEvent::Jumped { char_id: owner.character, ship_id: 2, from_system_id: 3, to_system_id: 4 };
+    let row = JournalEvent { source_namespace: "business".into(), source_key: format!("Jumped:daily-stop-{nonce}"), schema_version: progress::codec::SCHEMA_VERSION, kind: event.kind().into(), occurred_at: now, recorded_at: now, payload: progress::codec::encode(&event).unwrap(), context: "{}".into(), origin: "server".into(), ordinal: 0, subject_character_id: Some(owner.character) };
+    let (consumers, kinds) = db.progress_registry().subscription_arrays();
+    let inserted = journal::insert_batch(&db, &[row], consumers, kinds).await.unwrap();
+    let key = DeliveryKey { consumer_key: registration.consumer_key.into(), event_id: inserted[0].1.clone() };
+    let resources = ContentProgressResources { db: db.clone(), sde: daily.sde.clone(), world: daily.world.clone(), policies: daily.policies.clone() };
+    let plan = match super::super::prepare::delivery(resources, key.clone()).await.unwrap() { PrepareOutcome::Ready(plan) => plan, PrepareOutcome::AlreadyApplied => panic!("new receipt already applied") };
+    let sde = daily.sde.clone();
+    db.transaction::<_, _, progress::ApplyError, Outbox, _, _, _>(|tx, outbox| {
+        let plan = plan.clone(); let key = key.clone(); let sde = sde.clone();
+        Box::pin(async move {
+            assert!(matches!(progress::apply_once_tx(tx, outbox, &sde, &registration, key, Some(plan.as_ref()), ClaimMode::Blocking).await?, ApplyOutcome::Applied));
+            Ok(())
+        })
+    }, |(), outbox| std::future::ready(crate::db::outbox::dispatch_world((), outbox, &daily.world).map_err(progress::ApplyError::from))).await.unwrap();
+    assert!(matches!(journal::delivery(&db, &key).await.unwrap(), journal::DeliveryState::Applied));
+    assert_eq!(infinity_storage::dao::daily_goals::instances::period(&db, owner.character, "day", bounds.day_start).await.unwrap(), before);
+    assert!(infinity_storage::dao::daily_goals::periods::get(&db, owner.character, "day", bounds.day_end).await.unwrap().is_none());
+    for sql in [
+        "DELETE FROM game.daily_goal_rewards WHERE goal_id IN (SELECT goal_id FROM game.daily_goal_instances WHERE character_id=$1)",
+        "DELETE FROM game.daily_goal_instances WHERE character_id=$1",
+        "DELETE FROM game.daily_goal_periods WHERE character_id=$1",
+    ] { db.execute(sql, &[&owner.character]).await.unwrap(); }
+    crate::services::tests::fixture::cleanup(&db, owner).await.unwrap();
     std::fs::remove_dir_all(root).unwrap();
 }

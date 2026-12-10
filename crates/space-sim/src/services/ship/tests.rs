@@ -4,6 +4,7 @@ use super::*;
 use infinity_core::consts::{FLAG_HANGAR, TYPE_CAPSULE};
 use crate::space::{MODE_GOTO, MODE_STOP, MODE_WARP};
 use super::transition_fixture::{approach_station, APPROACH_CLEARANCE};
+use crate::services::tests::fixture::travel::{admit_fixture_ship, gate_pair};
 mod navigation;
 mod configuration;
 mod cleaning;
@@ -42,27 +43,6 @@ fn missile(id: i64, pos: infinity_core::vector::V3, vel: infinity_core::vector::
     b
 }
 
-async fn admit_fixture_ship(db: &crate::db::Db, world: &std::sync::Arc<space::World>,
-    system: i64, character: i64, hull: i64, piloted: bool) {
-    world.system(system).await.unwrap();
-    let item = infinity_storage::dao::items::loading::load_items(db,
-        infinity_storage::dao::items::loading::ItemQuery::Id(hull)).await.unwrap()
-        .into_iter().next().expect("persisted fixture hull");
-    let row = infinity_storage::dao::items::space_ships::FreeShip {
-        item_id: hull, type_id: item.type_id, owner_id: character, corporation_id: 1,
-        alliance_id: -1, pos: [0.0; 3],
-    };
-    let mut prepared = if piloted {
-        balls::piloted(db, world.sde().clone(), &row, character, 0.0).await.ok().unwrap()
-    } else {
-        balls::unpiloted(db, world.sde().clone(), &row).await.ok().unwrap()
-    };
-    prepared.ball.radius = 50.0;
-    world.remove_ball(system, hull).await;
-    world.with(system, move |s| prepared.install(s, |s, ball| {
-        if piloted { s.add_ship(ball); } else { s.add_persistent_ship(ball); }
-    })).await.unwrap();
-}
 
 
 #[test]
@@ -165,7 +145,7 @@ async fn docking_checks_surface_range_before_accepting() {
     }).await.unwrap();
     for target in [999, 456] {
         let args = [Value::Int(target)];
-        let call = Call { service: "beyonce", method: "CmdDock", args: &args, kwargs: &Value::None, bound: false, bind_params: None };
+        let call = Call { request: None, service: "beyonce", method: "CmdDock", args: &args, kwargs: &Value::None, bound: false, bind_params: None };
         assert!(matches!(crate::services::dispatch(&mut client, &call).await, Err(CallError::User { msg, .. }) if msg == messages::MSG_DOCKING_REQUEST_DENIED));
     }
     assert!(in_rx.try_recv().is_err());
@@ -176,7 +156,7 @@ async fn docking_checks_surface_range_before_accepting() {
         s.insert(station);
     }).await.unwrap();
     let args = [Value::Int(456)];
-    let call = Call { service: "beyonce", method: "CmdDock", args: &args, kwargs: &Value::None, bound: false, bind_params: None };
+    let call = Call { request: None, service: "beyonce", method: "CmdDock", args: &args, kwargs: &Value::None, bound: false, bind_params: None };
     let docking = crate::services::dispatch(&mut client, &call);
     tokio::pin!(docking);
     let frame = tokio::select! {
@@ -198,16 +178,7 @@ async fn completed_jumps_record_only_destination_arrivals_and_gate_scramble_stat
     crate::tests::init_config();
     let db = crate::db::Db::connect(&infinity_config::deployment::DatabaseConfig { schema_on_start: false, ..crate::tests::database::test_database() }).await.unwrap();
     let sde = Arc::new(crate::sde::load(&db).await.unwrap());
-    let has_geometry = |sde: &infinity_sde::Sde, id: i64| sde.map.celestial(id)
-        .is_some_and(|c| c.x.is_some() && c.y.is_some() && c.z.is_some());
-    let (from_gate, to_gate, origin, destination) = sde.map.all_celestials().find_map(|celestial| {
-        let gate = sde.map.stargate(celestial.item_id)?;
-        let (to, origin, destination) = (gate.dest_stargate_id?, gate.solar_system_id?, gate.dest_solar_system_id?);
-        let ancestry = |system| sde.map.system(system)
-            .is_some_and(|s| s.constellation_id.is_some() && s.region_id.is_some());
-        (has_geometry(&sde, celestial.item_id) && has_geometry(&sde, to) && ancestry(origin) && ancestry(destination))
-            .then_some((celestial.item_id, to, origin, destination))
-    }).expect("SDE stargate pair with coordinates and ancestry");
+    let (from_gate, to_gate, origin, destination) = gate_pair(&sde);
     let marker = map_telemetry::next_occurrence(&db).await.unwrap();
     let start = infinity_core::time::filetime_now();
     let (account, character, hull) = db.transaction(|tx, _: &mut ()| Box::pin(async move {
@@ -254,7 +225,7 @@ async fn completed_jumps_record_only_destination_arrivals_and_gate_scramble_stat
             s.launch_missile(missile(12, [0.0; 3], [0.0; 3]), 89, hull, 60_000.0,
                 move |_, hit| { out_tx.send(hit.is_some()).ok(); });
         }).await.unwrap();
-        let jump = |dest_system| Jump { through: 1, guid: "effects.JumpOut", other_type: None, dest_system, pos: [0.0; 3] };
+        let jump = |dest_system| Jump { through: 1, source_gate: None, guid: "effects.JumpOut", other_type: None, dest_system, pos: [0.0; 3] };
         assert!(jump_out_and_arrive(&mut client, origin, hull, character, jump(-1)).await.is_err());
         assert!(in_rx.try_recv().is_err());
         w.system(destination).await.unwrap();
@@ -273,6 +244,9 @@ async fn completed_jumps_record_only_destination_arrivals_and_gate_scramble_stat
         assert!(w.with(origin, move |s| s.with_combat_fit(hull, |fit, _, _|
             fit.dogma.value(infinity_dogma::Key::Ship, ATTR_GATE_SCRAMBLE_STATUS))).await.flatten().unwrap() <= 0.0);
         stargate_jump(&mut client, from_gate, to_gate).await.unwrap();
+        assert!(matches!(&crate::db::outbox::tests::events(&d, "StargateJumped", character).await[..],
+            [crate::lua::events::GameEvent::StargateJumped { gate_id: Some(gate), from_system_id, to_system_id, .. }]
+                if *gate == from_gate && *from_system_id == origin && *to_system_id == destination));
         let arrived = w.with(destination, move |s| s.combat_health_scalars(hull).unwrap()).await.unwrap();
         assert!((arrived.1[1] - old.1[1]).abs() < 1e-8);
         assert!((arrived.1[2] - old.1[2]).abs() < 1e-8);
@@ -304,11 +278,17 @@ async fn completed_jumps_record_only_destination_arrivals_and_gate_scramble_stat
             Err(CallError::User { msg, dict }) if msg == messages::MSG_GATE_SCRAMBLED && dict.is_empty()));
         assert_eq!(client.session.int("solarsystemid"), Some(origin));
         assert_eq!(map_telemetry::visits(&d, character).await.unwrap()[0].visits, 1);
+        assert_eq!(crate::db::outbox::tests::events(&d, "StargateJumped", character).await.len(), 1,
+            "GM transport and refused gate requests emit no stargate fact");
         let generation = w.with(origin, move |s| s.persistent_generation(hull)).await.flatten().unwrap();
         assert!(w.with(origin, move |s| s.publish_fitting(hull, character, generation,
             crate::services::fit::attributes::CommittedFitting::overridden_attributes(
                 vec![(infinity_dogma::Key::Ship, ATTR_GATE_SCRAMBLE_STATUS, Some(0.0))]), vec![])).await.unwrap());
         stargate_jump(&mut client, from_gate, to_gate).await.unwrap();
+        let gate_events = crate::db::outbox::tests::events(&d, "StargateJumped", character).await;
+        assert_eq!(gate_events.len(), 2);
+        assert!(gate_events.iter().all(|event| matches!(event,
+            crate::lua::events::GameEvent::StargateJumped { gate_id: Some(gate), .. } if *gate == from_gate)));
         assert_eq!(client.session.int("solarsystemid"), Some(destination));
         let visits = map_telemetry::visits(&d, character).await.unwrap();
         assert_eq!(visits.len(), 1);
@@ -417,7 +397,7 @@ async fn headless_docking_returns_session_and_event() {
         let mut client = Client::new(infinity_wire::conn::Conn::new(stream, address), cfg, d.clone(), sde, chat, w.clone(), login);
         client.session.apply(vec![("charid", Value::Int(character)), ("shipid", Value::Int(hull)), ("solarsystemid", Value::Int(system))]);
         let args = [Value::Int(station_id)];
-        let call = Call { service: "beyonce", method: "CmdDock", args: &args, kwargs: &Value::None, bound: false, bind_params: None };
+        let call = Call { request: None, service: "beyonce", method: "CmdDock", args: &args, kwargs: &Value::None, bound: false, bind_params: None };
         {
             let docking = crate::services::dispatch(&mut client, &call);
             tokio::pin!(docking);
@@ -520,7 +500,7 @@ async fn undock_headless_and_rpc_preserve_departure_and_economy_lock() {
         let login = crate::handshake::Login { user_id: account, user_name: account.to_string(), role: 0, client_id: character, session_id: character, language_id: "EN".into() };
         let mut client = Client::new(infinity_wire::conn::Conn::new(stream, address), cfg, d.clone(), sde.clone(), chat, w.clone(), login);
         client.session.apply(vec![("charid", Value::Int(character)), ("corpid", Value::Int(1)), ("shipid", Value::Int(hull)), ("stationid", Value::Int(station_id)), ("solarsystemid2", Value::Int(system)), ("solarsystemid", Value::Int(system))]);
-        let call = Call { service: "ship", method: "Undock", args: &[], kwargs: &Value::None, bound: false, bind_params: None };
+        let call = Call { request: None, service: "ship", method: "Undock", args: &[], kwargs: &Value::None, bound: false, bind_params: None };
         crate::services::dispatch(&mut client, &call).await.expect("dispatch undock RPC");
         assert_eq!(client.session.int("stationid"), None);
         assert_eq!(client.session.int("solarsystemid"), Some(system));
@@ -612,7 +592,7 @@ async fn movement_dispatch_and_headless_guards() {
         ("CmdFollowBall", space::MODE_FOLLOW, 200.0),
     ] {
         let args = [Value::Int(456), Value::Float(range)];
-        let call = Call { service: "beyonce", method, args: &args, kwargs: &Value::None, bound: false, bind_params: None };
+        let call = Call { request: None, service: "beyonce", method, args: &args, kwargs: &Value::None, bound: false, bind_params: None };
         assert!(matches!(crate::services::dispatch(&mut client, &call).await, Ok(Value::None)));
         assert!(world.after(system, 1100).await);
         let ball = world.ball(system, 123).await.unwrap();
@@ -677,7 +657,7 @@ async fn warp_dispatch_and_identity_guards() {
         let mut client = Client::new(infinity_wire::conn::Conn::new(stream, address), cfg, d.clone(), sde, chat, w.clone(), login);
         client.session.apply(vec![("charid", Value::Int(character)), ("shipid", Value::Int(hull)), ("solarsystemid", Value::Int(system)), ("solarsystemid2", Value::Int(system))]);
         let args = [Value::str("item"), Value::Int(target_id)];
-        let call = Call { service: "beyonce", method: "CmdWarpToStuff", args: &args, kwargs: &Value::None, bound: false, bind_params: None };
+        let call = Call { request: None, service: "beyonce", method: "CmdWarpToStuff", args: &args, kwargs: &Value::None, bound: false, bind_params: None };
         assert!(matches!(crate::services::dispatch(&mut client, &call).await, Ok(Value::None)));
         assert!(w.after(system, 1100).await);
         let ball = w.ball(system, hull).await.unwrap();

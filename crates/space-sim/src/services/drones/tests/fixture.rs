@@ -89,7 +89,7 @@ impl Fixture {
     pub(in crate::services) async fn call(&mut self, service: &str, method: &str, args: &[Value]) -> CallResult {
         let params = if service == "ship" { Value::tuple([Value::Int(self.system), Value::Int(5)]) } else { Value::Int(self.system) };
         let kwargs = Value::None;
-        let call = Call { service, method, args, kwargs: &kwargs, bound: true, bind_params: Some(&params) };
+        let call = Call { request: None, service, method, args, kwargs: &kwargs, bound: true, bind_params: Some(&params) };
         if service == "ship" { crate::services::ship::dispatch(&mut self.client, &call).await.unwrap() }
         else { crate::services::drones::dispatch(&mut self.client, &call).await.unwrap() }
     }
@@ -156,6 +156,15 @@ impl Fixture {
         Self::create(true, false, attributes).await
     }
 
+    /// Use the same real-system admission and custody fixture with a supplied
+    /// published hull; no dogma overrides make an unsuitable hull fit.
+    #[cfg(all(feature = "tests-content", feature = "tests-ships", feature = "tests-combat"))]
+    pub(in crate::services) async fn real_system_with_ship_type(ship_type: i32) -> Self {
+        crate::tests::init_config();
+        Self::create_with_database(true, false, &[], crate::tests::database::test_database(),
+            false, &[], None, false, None, Some(ship_type)).await
+    }
+
     #[cfg(feature = "tests-combat")]
     pub(in crate::services) async fn low_security_system() -> Self {
         Self::create(true, true, &[]).await
@@ -163,14 +172,14 @@ impl Fixture {
     #[cfg(feature = "tests-combat")]
     pub(in crate::services) async fn real_system_with_station(excluded_groups: &[i32], maintenance_host: Option<fn(&Sde) -> (i32, f64)>, require_gate: bool) -> Self {
         crate::tests::init_config();
-        Self::create_with_database(true, false, &[], crate::tests::database::test_database(), true, excluded_groups, maintenance_host, require_gate, None).await
+        Self::create_with_database(true, false, &[], crate::tests::database::test_database(), true, excluded_groups, maintenance_host, require_gate, None, None).await
     }
 
     /// Hand off allocated fixture identities before the owning transaction can commit.
     #[cfg(feature = "tests-ships")]
     pub(in crate::services) async fn real_system_with_keys(keys: std::sync::mpsc::Sender<(i64, i64, i64)>) -> Self {
         crate::tests::init_config();
-        Self::create_with_database(true, false, &[], crate::tests::database::test_database(), false, &[], None, false, Some(keys)).await
+        Self::create_with_database(true, false, &[], crate::tests::database::test_database(), false, &[], None, false, Some(keys), None).await
     }
 
 
@@ -214,7 +223,7 @@ impl Fixture {
     #[cfg(feature = "tests-effects")]
     pub(in crate::services) async fn with_database_config(config: infinity_config::deployment::DatabaseConfig) -> Self {
         crate::tests::init_config();
-        Self::create_with_database(false, false, &[], config, false, &[], None, false, None).await
+        Self::create_with_database(false, false, &[], config, false, &[], None, false, None, None).await
     }
 
 
@@ -222,13 +231,13 @@ impl Fixture {
     async fn create(real_system: bool, low_security: bool, required_hold_attributes: &[i32]) -> Self {
         crate::tests::init_config();
         let config = crate::tests::database::test_database();
-        Self::create_with_database(real_system, low_security, required_hold_attributes, config, false, &[], None, false, None).await
+        Box::pin(Self::create_with_database(real_system, low_security, required_hold_attributes, config, false, &[], None, false, None, None)).await
     }
 
     #[cfg(any(feature = "tests-combat", feature = "tests-social", feature = "tests-economy", feature = "tests-effects", feature = "tests-ships", feature = "tests-space", feature = "tests-slash", feature = "tests-services"))]
-    async fn create_with_database(real_system: bool, low_security: bool, required_hold_attributes: &[i32], config: infinity_config::deployment::DatabaseConfig, require_station: bool, excluded_groups: &[i32], maintenance_host: Option<fn(&Sde) -> (i32, f64)>, require_gate: bool, keys: Option<std::sync::mpsc::Sender<(i64, i64, i64)>>) -> Self {
+    async fn create_with_database(real_system: bool, low_security: bool, required_hold_attributes: &[i32], config: infinity_config::deployment::DatabaseConfig, require_station: bool, excluded_groups: &[i32], maintenance_host: Option<fn(&Sde) -> (i32, f64)>, require_gate: bool, keys: Option<std::sync::mpsc::Sender<(i64, i64, i64)>>, requested_hull: Option<i32>) -> Self {
         let db = Db::connect(&config).await.unwrap();
-        let sde = Arc::new(crate::sde::load(&db).await.unwrap());
+        let sde = Arc::new(Box::pin(crate::sde::load(&db)).await.unwrap());
         let maintenance_host = maintenance_host.map(|select| select(&sde));
         let gate_systems = require_gate.then(|| gate_pairs(&sde).map(|(_, _, source, _)| source).collect::<HashSet<_>>());
         let home = sde.map.stations().find(|s| s.solar_system_id.is_some() && s.constellation_id.is_some() && s.region_id.is_some()).unwrap().station_id;
@@ -254,6 +263,7 @@ impl Fixture {
                 .expect("SDE system in the requested security class").solar_system_id)
         };
         let ship_type = sde.types.iter().find(|t| t.published == Some(true) && t.category_id == Some(CATEGORY_SHIP)
+            && requested_hull.is_none_or(|type_id| t.type_id == type_id)
             && t.group_id.is_some_and(|group| sde.repairable_ship.enters_recovery(t.type_id, group, CATEGORY_SHIP)
                 && !sde.repairable_ship.unrepairable(CATEGORY_SHIP, group, t.type_id))
             && (!require_station || t.group_id.is_some_and(|group| !excluded_groups.contains(&group)))

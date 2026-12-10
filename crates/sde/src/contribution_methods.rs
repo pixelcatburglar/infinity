@@ -3,10 +3,10 @@
 //! Reads `sde_native.contributionmethods` once; goal progress is not implemented here.
 use std::collections::HashMap;
 use anyhow::{ensure, Context};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use crate::rows::contribution_methods as dao;
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Method {
     #[serde(rename = "_key")]
@@ -22,17 +22,23 @@ pub struct Method {
     #[serde(rename = "targetValueDescriptionID")]
     pub target_value_description_id: Option<i64>,
     pub unit: Option<i64>,
+    pub icon: String,
+    #[serde(default)]
+    pub content_tags: Vec<String>,
     #[serde(default)]
     pub parameters: Vec<Parameter>,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Parameter {
     pub parameter_key: String,
     pub parameter_type: String,
     pub is_required: u8,
     pub max_entries: Option<u32>,
+    pub title: String,
+    pub info: String,
+    pub icon: String,
 }
 
 pub struct ContributionMethods { methods: HashMap<String, Method> }

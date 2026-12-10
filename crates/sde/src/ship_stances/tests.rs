@@ -26,7 +26,7 @@ fn switch_time_uses_type_value_before_dogma_default() {
         type_id: 1, attribute_id: ATTR_STANCE_SWITCH_TIME, value: 0.0,
     }], vec![], vec![]);
     let dogma = Dogma::from_rows(vec![crate::rows::dogma::AttributeRow {
-        attribute_id: ATTR_STANCE_SWITCH_TIME, name: None, default_value: Some(5.0), stackable: None,
+        attribute_id: ATTR_STANCE_SWITCH_TIME, name: None, default_value: Some(5.0), stackable: None, high_is_good: None,
     }], vec![], vec![]);
     assert_eq!(switch_time_ms(&types, &dogma, 1), Some(0.0));
     assert_eq!(switch_time_ms(&types, &dogma, 2), Some(5.0));

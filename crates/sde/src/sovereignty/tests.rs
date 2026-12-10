@@ -1,5 +1,6 @@
 use super::*;
 use serde_json::{json, Value};
+mod command_nodes;
 
 fn row() -> dao::ComponentRow {
     dao::ComponentRow { key: Some(TYPE_SOVEREIGNTY_HUB.to_string()), data: json!({

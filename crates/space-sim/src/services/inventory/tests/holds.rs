@@ -121,8 +121,8 @@ async fn reload_reservations_occupy_only_their_source_hold() {
     let ship = infinity_storage::dao::items::transfers::insert(&tx, ship_type, 1, 1, FLAG_HANGAR, 1).await.unwrap();
     tx.execute("UPDATE game.items SET singleton = true WHERE item_id = $1", &[&ship]).await.unwrap();
     let source = infinity_storage::dao::items::transfers::insert(&tx, charge, 1, 1, FLAG_HANGAR, 1).await.unwrap();
-    let cargo = pending_reloads::insert(&tx, 1, ship, 1, 1, charge, 1, FLAG_CARGO, ship).await.unwrap();
-    let ammo = pending_reloads::insert(&tx, 1, ship, 1, 1, charge, 1, FLAG_SPECIALIZED_AMMO_HOLD, ship).await.unwrap();
+    let cargo = pending_reloads::insert(&tx, 1, ship, 1, 1, charge, 1, FLAG_CARGO, ship, None).await.unwrap();
+    let ammo = pending_reloads::insert(&tx, 1, ship, 1, 1, charge, 1, FLAG_SPECIALIZED_AMMO_HOLD, ship, None).await.unwrap();
     infinity_storage::dao::items::dogma::set_override(&tx, ship, ATTR_CAPACITY, unit).await.unwrap();
     let (_, cargo_used, _) = hold_storage::capacity(&tx, &sde, 1, ship, FLAG_CARGO).await.unwrap().unwrap();
     assert_eq!(cargo_used, unit);

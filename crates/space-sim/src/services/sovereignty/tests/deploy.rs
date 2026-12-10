@@ -49,7 +49,7 @@ async fn real_hub_item_placement_is_guarded_and_transactional() {
     tokio::spawn(async move { let _ = connection.await; });
     let tx = client.transaction().await.unwrap();
     let id: i64 = tx.query_one("INSERT INTO game.items (type_id,owner_id,location_id,flag_id,quantity,singleton) VALUES ($1,2,3,4,1,false) RETURNING item_id", &[&TYPE_SOVEREIGNTY_HUB]).await.unwrap().get("item_id");
-    let item = Item { item_id: id, type_id: TYPE_SOVEREIGNTY_HUB, owner_id: 2, location_id: 3, flag_id: 4, quantity: 1, singleton: false, group_id: 0, category_id: 0, custom_info: None };
+    let item = Item { item_id: id, type_id: TYPE_SOVEREIGNTY_HUB, owner_id: 2, location_id: 3, flag_id: 4, quantity: 1, singleton: false, group_id: 0, category_id: 0, custom_info: None, binding_owner: None };
     let mut stale = item.clone();
     stale.quantity = 2;
     assert!(!sovereignty::place(&tx, &stale, 5, 6, [1.0, 2.0, 3.0]).await.unwrap());

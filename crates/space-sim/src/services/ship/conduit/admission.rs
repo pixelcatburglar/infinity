@@ -1,6 +1,8 @@
 //! Actor admission and ordered resource preparation for the Conduit consumer.
-//! All selected owners are Ready before this module acquires game locks. Fleet
-//! consent and actor eligibility linearize together immediately before transition.
+//! Client sessionChecker.py authorizes jump-capable hulls by their passenger
+//! selector; only hulls without one fall back to an online ship portal module.
+//! Resident SDE dogma supplies selectors and costs. All selected owners are Ready
+//! before game locks; fleet consent and actor eligibility linearize at transition.
 use super::*;
 use infinity_dogma::Key;
 use crate::space::system::boarding::{self, TransitionShipHold};
@@ -10,13 +12,18 @@ pub(super) fn price(s: &mut space::System, ship: i64, character: i64, family: i3
     let expected = s.pilot_ball(character).filter(|b| b.id == ship && b.cloak == 0 && !b.is_warping()).ok_or_else(refusal)?;
     if expected.type_id == infinity_core::consts::TYPE_CAPSULE || blocked(s, ship) { return Err(refusal()); }
     s.with_combat_fit(ship, |fit, key, _| {
-        let module = fit.dogma.nodes().iter().filter_map(|(key, node)| match key {
-            Key::Module(id) if node.online && PORTALS.iter().skip(1).any(|&(ty, _, _, _)| ty == node.type_id) => Some(*id),
-            _ => None,
-        }).min().ok_or_else(refusal)?;
         let hull_selector = fit.dogma.value(key, ATTR_CONDUIT_PASSENGER_ATTRIBUTE);
-        let selector = if hull_selector == 0.0 { fit.dogma.value(Key::Module(module), ATTR_CONDUIT_PASSENGER_ATTRIBUTE) }
-            else { hull_selector };
+        let selector = if hull_selector == 0.0 {
+            let module = fit.dogma.nodes().iter().filter_map(|(key, node)| match key {
+                Key::Module(id) if node.online && PORTALS.iter().skip(1).any(|&(ty, _, _, _)| ty == node.type_id) => Some(*id),
+                _ => None,
+            }).min().ok_or_else(refusal)?;
+            fit.dogma.value(Key::Module(module), ATTR_CONDUIT_PASSENGER_ATTRIBUTE)
+        } else {
+            let can_jump = fit.dogma.value(key, ATTR_CAN_JUMP);
+            if !can_jump.is_finite() || can_jump <= 0.0 { return Err(refusal()); }
+            hull_selector
+        };
         let list = fit.dogma.value(key, ATTR_JUMP_TARGET_BEACON_LIST);
         let ty = fit.dogma.sde.types.get(family).ok_or_else(refusal)?;
         if !list.is_finite() || list <= 0.0 || list.fract() != 0.0 || list >= i64::MAX as f64
@@ -30,7 +37,7 @@ pub(super) fn price(s: &mut space::System, ship: i64, character: i64, family: i3
         let fraction = fit.dogma.value(key, ATTR_JUMP_CAPACITOR_NEED);
         let raw = distance * rate;
         if !selector.is_finite() || selector.fract() != 0.0
-            || ![ATTR_BLACK_OPS_CONDUIT_ELIGIBLE, ATTR_INDUSTRIAL_CONDUIT_ELIGIBLE].contains(&(selector as i32))
+            || ![ATTR_BLACK_OPS_CONDUIT_ELIGIBLE, ATTR_INDUSTRIAL_CONDUIT_ELIGIBLE, ATTR_CARRIER_CONDUIT_ELIGIBLE].contains(&(selector as i32))
             || !limit.is_finite() || limit <= 0.0 || limit.fract() != 0.0 || limit >= usize::MAX as f64
             || !rate.is_finite() || rate <= 0.0 || !raw.is_finite() || raw >= i64::MAX as f64
             || !fuel.is_finite() || fuel <= 0.0 || fuel.fract() != 0.0 || fuel > f64::from(i32::MAX)

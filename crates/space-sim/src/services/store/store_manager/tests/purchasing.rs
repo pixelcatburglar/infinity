@@ -33,7 +33,7 @@ fn ordinary(client: &Client) -> (i64, i32, i64, i64) {
 }
 
 async fn buy(client: &mut Client, args: &[Value], kwargs: Value) -> Value {
-    let call = Call { service: "storeManager", method: "buy_offer", args, kwargs: &kwargs, bound: false, bind_params: None };
+    let call = Call { request: None, service: "storeManager", method: "buy_offer", args, kwargs: &kwargs, bound: false, bind_params: None };
     crate::services::dispatch(client, &call).await.unwrap()
 }
 

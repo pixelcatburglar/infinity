@@ -78,3 +78,35 @@ fn project_output_is_sorted_by_type_id() {
     let ids: Vec<_> = snapshot.iter().map(|(type_id, _)| type_id).collect();
     assert_eq!(ids, [10, 20, 30]);
 }
+
+#[test]
+fn alpha_caps_training_preserves_dormant_rows_and_expert_override() {
+    let mut sde = infinity_sde::testing::empty(b"", r#"{"arc_path_half_angle_proxy":1,"weapons":[{"type_id":1,"classification":"cylinder","mode":"point","guid_family":"SWDamageBeam"}]}"#);
+    sde.clone_grades = infinity_sde::clone_grades::CloneGrades::from_rows(
+        infinity_sde::clone_grades::ALPHA_RACES.into_iter().map(|race|
+            format!(r#"{{"_key":{race},"skills":[{{"typeID":10,"level":3}}]}}"#)).collect(),
+        |id| id == 10).unwrap();
+    sde.expert_systems = infinity_sde::expert_systems::ExpertSystems::from_rows(
+        vec![infinity_sde::rows::expert_systems::ExpertSystemRow {
+            key: Some("900".into()),
+            data: r#"{"_key":900,"durationDays":1,"skillsGranted":{"10":4,"11":2},"esHidden":false,"esRetired":false}"#.into(),
+        }],
+        |id| match id { 900 => Some(2100), 10 | 11 => Some(infinity_core::consts::CATEGORY_SKILL), _ => None },
+    ).unwrap();
+    let trained = [skill(10, 5, 256000), skill(11, 5, 256000)];
+    let installations = [installation(900, 10, 30)];
+    let grace = CloneState { race_id: 1, clone_grade: crate::subscriptions::OMEGA, grace_until: Some(20) };
+    let omega = project_for_grade(&trained, &installations, &sde, CloneState::default(), 20);
+    assert_eq!((omega.level(10), omega.level(11)), (5, 5));
+    assert_eq!(project_for_grade(&trained, &installations, &sde, grace, 19).level(10), 5);
+    let alpha = project_for_grade(&trained, &installations, &sde, grace, 20);
+    assert_eq!((alpha.level(10), alpha.level(11)), (4, 2));
+    assert_eq!(alpha.get(10).unwrap().trained_level, 3);
+    assert_eq!(alpha.get(10).unwrap().trained.as_ref().unwrap().level, 5);
+    assert_eq!(alpha.get(10).unwrap().trained.as_ref().unwrap().skill_points, 256000);
+    let expired = project_for_grade(&trained, &installations, &sde, grace, 30);
+    assert_eq!((expired.level(10), expired.level(11)), (3, 0));
+    let restored = project_for_grade(&trained, &installations, &sde, CloneState::default(), 30);
+    assert_eq!((restored.level(10), restored.level(11)), (5, 5));
+    assert_eq!((trained[0].level, trained[0].skill_points), (5, 256000));
+}

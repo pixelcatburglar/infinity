@@ -37,21 +37,21 @@ async fn current_membership_role_matrix_and_denied_dispatch() {
             crate::services::tests::fixture::assign_corporation(&db, member.character, corp, ROLE_ACCOUNT_CAN_TAKE_1 << i).await.unwrap();
             let key = ACCOUNT_CASH + i;
             let args = [Value::Int(1), Value::Int(key.into())];
-            let call = Call { service: "account", method: "GetCashBalance", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+            let call = Call { request: None, service: "account", method: "GetCashBalance", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
             assert_eq!(crate::services::dispatch(&mut c, &call).await.unwrap(), Value::Float(100.0 + f64::from(i)));
             for bad in [Value::None, Value::Int((ACCOUNT_CASH + (i + 1) % DIVISIONS).into())] {
                 let args = [Value::Int(1), bad.clone()];
                 assert_denied(crate::services::dispatch(&mut c, &Call { args: &args, ..call }).await.unwrap_err());
                 let args = [bad, Value::None, Value::None, Value::Bool(true)];
-                let call = Call { service: "account", method: "GetTransactions", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+                let call = Call { request: None, service: "account", method: "GetTransactions", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
                 assert_denied(crate::services::dispatch(&mut c, &call).await.unwrap_err());
             }
             let args = [Value::Int(key.into()), Value::None, Value::None, Value::Bool(true)];
-            let call = Call { service: "account", method: "GetTransactions", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+            let call = Call { request: None, service: "account", method: "GetTransactions", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
             let rows = crate::services::dispatch(&mut c, &call).await.unwrap();
             assert_eq!(rows.items().unwrap().len(), if i < 2 { 1 } else { 0 });
             if i < 2 { assert_eq!(infinity_service::values::value_field(&rows.items().unwrap()[0], "referenceID"), Some(&Value::Int(i.into()))); }
-            let call = Call { service: "account", method: "GetWalletDivisionsInfo", args: &[], kwargs: &kwargs, bound: false, bind_params: None };
+            let call = Call { request: None, service: "account", method: "GetWalletDivisionsInfo", args: &[], kwargs: &kwargs, bound: false, bind_params: None };
             let rows = crate::services::dispatch(&mut c, &call).await.unwrap();
             assert_eq!(rows.items().unwrap().len(), DIVISIONS as usize);
             for (j, row) in rows.items().unwrap().iter().enumerate() {
@@ -62,7 +62,7 @@ async fn current_membership_role_matrix_and_denied_dispatch() {
             crate::services::tests::fixture::assign_corporation(&db, member.character, corp, role).await.unwrap();
             if role == ROLE_ACCOUNTANT {
                 let args = [Value::Int(1), Value::None];
-                let call = Call { service: "account", method: "GetCashBalance", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+                let call = Call { request: None, service: "account", method: "GetCashBalance", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
                 assert_eq!(crate::services::dispatch(&mut c, &call).await.unwrap(), Value::Float(101.0));
                 for key in [i64::from(ACCOUNT_CASH + DIVISIONS), i64::MAX] {
                     c.session.apply(vec![("corpAccountKey", Value::Int(key))]);
@@ -73,10 +73,10 @@ async fn current_membership_role_matrix_and_denied_dispatch() {
             for key in std::iter::once(None).chain((ACCOUNT_CASH..ACCOUNT_CASH + DIVISIONS).map(Some)) {
                 let key = key.map_or(Value::None, |k| Value::Int(k.into()));
                 let args = [Value::Int(1), key.clone()];
-                let call = Call { service: "account", method: "GetCashBalance", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+                let call = Call { request: None, service: "account", method: "GetCashBalance", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
                 assert!(crate::services::dispatch(&mut c, &call).await.unwrap().as_float().unwrap() >= 100.0);
                 let args = [key.clone(), Value::None, Value::None, Value::Bool(true)];
-                let call = Call { service: "account", method: "GetTransactions", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+                let call = Call { request: None, service: "account", method: "GetTransactions", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
                 let rows = crate::services::dispatch(&mut c, &call).await.unwrap();
                 assert_eq!(rows.items().unwrap().len(), if key == Value::None { 2 } else if key == Value::Int(ACCOUNT_CASH.into()) || key == Value::Int((ACCOUNT_CASH + 1).into()) { 1 } else { 0 });
             }
@@ -84,27 +84,27 @@ async fn current_membership_role_matrix_and_denied_dispatch() {
         let (mut ceo_client, _peer) = crate::services::tests::client(db.clone(), ceo.character).await;
         ceo_client.session.apply(vec![("corpid", Value::Int(corp))]);
         let args = [Value::None, Value::None, Value::None, Value::Bool(true)];
-        let call = Call { service: "account", method: "GetTransactions", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+        let call = Call { request: None, service: "account", method: "GetTransactions", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
         assert_eq!(crate::services::dispatch(&mut ceo_client, &call).await.unwrap().items().unwrap().len(), 2);
         for roles in [0, ROLE_DIRECTOR] {
             crate::services::tests::fixture::assign_corporation(&db, member.character, 1, roles).await.unwrap();
             let args = [Value::Int(1), Value::Int(ACCOUNT_CASH.into())];
-            let call = Call { service: "account", method: "GetCashBalance", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+            let call = Call { request: None, service: "account", method: "GetCashBalance", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
             assert_denied(crate::services::dispatch(&mut c, &call).await.unwrap_err());
             let args = [Value::None, Value::None, Value::None, Value::Bool(true)];
-            let call = Call { service: "account", method: "GetTransactions", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+            let call = Call { request: None, service: "account", method: "GetTransactions", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
             assert_denied(crate::services::dispatch(&mut c, &call).await.unwrap_err());
-            let call = Call { service: "account", method: "GetWalletDivisionsInfo", args: &[], kwargs: &kwargs, bound: false, bind_params: None };
+            let call = Call { request: None, service: "account", method: "GetWalletDivisionsInfo", args: &[], kwargs: &kwargs, bound: false, bind_params: None };
             let rows = crate::services::dispatch(&mut c, &call).await.unwrap();
             for row in rows.items().unwrap() { assert_eq!(infinity_service::values::value_field(row, "balance"), Some(&Value::Float(0.0))); }
         }
         for key in ACCOUNT_CASH..ACCOUNT_CASH + DIVISIONS {
             let args = [Value::Int(1), Value::Int(key.into())];
-            let call = Call { service: "account", method: "GetCashBalance", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+            let call = Call { request: None, service: "account", method: "GetCashBalance", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
             assert_eq!(crate::services::dispatch(&mut ceo_client, &call).await.unwrap(), Value::Float(100.0 + f64::from(key - ACCOUNT_CASH)));
         }
         let args = [Value::Int(1), Value::None];
-        let call = Call { service: "account", method: "GetCashBalance", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+        let call = Call { request: None, service: "account", method: "GetCashBalance", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
         assert!(crate::services::dispatch(&mut ceo_client, &call).await.unwrap().as_float().unwrap() >= 100.0);
     }).await;
     db.execute("DELETE FROM game.wallet_journal WHERE account_id IN (SELECT account_id FROM game.wallet_accounts WHERE owner_id=$1)", &[&corp]).await.unwrap();
@@ -266,7 +266,7 @@ async fn real_corporate_withdrawal_waits_for_revocation_and_refuses() {
             payer.world.register_pilot(member.character, notify);
             let args = [Value::Int(recipient.character), Value::Float(10.0), Value::Int(ACCOUNT_CASH.into())];
             let kwargs = Value::Dict(vec![]);
-            let transfer = Call { service: "account", method: "GiveCashFromCorpAccount", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+            let transfer = Call { request: None, service: "account", method: "GiveCashFromCorpAccount", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
             let positive = crate::services::dispatch(&mut payer, &transfer).await.map_err(|e| anyhow!("positive transfer: {e:?}"))?;
             ensure!(positive == Value::None, "positive transfer not accepted");
             ensure!(corp_balance(&db, corp, ACCOUNT_CASH).await.map_err(|e| anyhow!("{e:?}"))? == IskAmount::from_cents(9000).unwrap(), "positive transfer did not debit");
@@ -286,7 +286,7 @@ async fn real_corporate_withdrawal_waits_for_revocation_and_refuses() {
                 let mut update = vec![Value::None; 15]; update[0] = Value::Int(member.character); update[4] = Value::Int(0);
                 tasks.spawn(async move {
                     let kwargs = Value::Dict(vec![]); let binding = Value::Int(corp);
-                    let call = Call { service: "corpRegistry", method: "UpdateMember", args: &update, kwargs: &kwargs, bound: true, bind_params: Some(&binding) };
+                    let call = Call { request: None, service: "corpRegistry", method: "UpdateMember", args: &update, kwargs: &kwargs, bound: true, bind_params: Some(&binding) };
                     ("revocation", crate::services::dispatch(&mut chief, &call).await)
                 });
                 tokio::time::timeout(Duration::from_secs(30), async {
@@ -298,7 +298,7 @@ async fn real_corporate_withdrawal_waits_for_revocation_and_refuses() {
                 }).await.map_err(|_| anyhow!("revoker did not block on member row"))??;
                 tasks.spawn(async move {
                     let args = [Value::Int(recipient.character), Value::Float(10.0), Value::Int(ACCOUNT_CASH.into())]; let kwargs = Value::Dict(vec![]);
-                    let call = Call { service: "account", method: "GiveCashFromCorpAccount", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+                    let call = Call { request: None, service: "account", method: "GiveCashFromCorpAccount", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
                     ("withdrawal", crate::services::dispatch(&mut payer, &call).await)
                 });
                 tokio::time::timeout(Duration::from_secs(30), async {

@@ -8,16 +8,16 @@ use infinity_storage::dao::items::loading::ItemQuery;
 
 async fn rpc(c: &mut Client, method: &str, args: &[Value]) -> CallResult {
     let system = Value::Int(c.session.int("solarsystemid").unwrap());
-    super::super::beyonce::dispatch(c, &Call { service: "beyonce", method, args, kwargs: &Value::None, bound: true, bind_params: Some(&system) }).await.unwrap()
+    super::super::beyonce::dispatch(c, &Call { request: None, service: "beyonce", method, args, kwargs: &Value::None, bound: true, bind_params: Some(&system) }).await.unwrap()
 }
 
 async fn join(leader: &mut Client, member: &mut Client, fleet: i64, kind: i32) {
     let bind = Value::Int(fleet);
     let args = [Value::Int(member.session.int("charid").unwrap()), Value::None, Value::None, Value::None];
-    crate::services::fleets::dispatch(leader, &Call { service: "fleetObjectHandler", method: "Invite", args: &args,
+    crate::services::fleets::dispatch(leader, &Call { request: None, service: "fleetObjectHandler", method: "Invite", args: &args,
         kwargs: &Value::None, bound: true, bind_params: Some(&bind) }).await.unwrap().unwrap();
     let args = [Value::Int(i64::from(kind))];
-    crate::services::fleets::dispatch(member, &Call { service: "fleetObjectHandler", method: "AcceptInvite", args: &args,
+    crate::services::fleets::dispatch(member, &Call { request: None, service: "fleetObjectHandler", method: "AcceptInvite", args: &args,
         kwargs: &Value::None, bound: true, bind_params: Some(&bind) }).await.unwrap().unwrap();
 }
 
@@ -64,7 +64,7 @@ async fn scenario(portal: usize, mobile: bool, short: bool, denied: bool) {
         ShipItemSpec { type_id: 34, flag_id: FLAG_CARGO, quantity: 17, singleton: false, online: false, attributes: &[] },
     ]).await.unwrap();
     if short { infinity_storage::dao::items::dogma::set_override(&db, traveler.ship, ATTR_MASS, 1e15).await.unwrap(); }
-    infinity_storage::dao::items::combat::apply_loads(&db, traveler.ship, &[(traveler.items[0], FLAG_FITTING_FIRST, 210, 3, 0)]).await.unwrap();
+    assert!(infinity_storage::dao::items::combat::apply_loads(&db, traveler.ship, &[(traveler.items[0], FLAG_FITTING_FIRST, 210, 3, 0, None)]).await.unwrap());
     effects_fixture::admit(&db, &world, origin, effects_fixture::ball(traveler.ship, hull, traveler.character, Some(traveler.character), 0.0)).await;
     let login = crate::handshake::Login { user_id: traveler.account, user_name: "test".into(), role: 0, client_id: traveler.character,
         session_id: traveler.character, language_id: "EN".into() };
@@ -77,13 +77,13 @@ async fn scenario(portal: usize, mobile: bool, short: bool, denied: bool) {
     world.set_online_session(traveler.character, infinity_core::session::OnlineSession::from_session(&c.session));
     let mut deployed = None;
     let result = crate::tests::catch_scenario(async {
-        fleets::dispatch(&mut provider.client, &Call { service: "fleetObjectHandler", method: "CreateFleet", args: &[],
+        fleets::dispatch(&mut provider.client, &Call { request: None, service: "fleetObjectHandler", method: "CreateFleet", args: &[],
             kwargs: &Value::None, bound: false, bind_params: None }).await.unwrap().unwrap();
         let fleet = provider.client.bound.values().find_map(|(service, value)| (service == "fleetObjectHandler").then(|| value.as_int()).flatten()).unwrap();
         let bind = Value::Int(fleet);
         let provider_kind = world.ball(origin, provider.fixture.ship).await.unwrap().type_id;
         let init = [Value::Int(i64::from(provider_kind)), Value::None, Value::None];
-        fleets::dispatch(&mut provider.client, &Call { service: "fleetObjectHandler", method: "Init", args: &init,
+        fleets::dispatch(&mut provider.client, &Call { request: None, service: "fleetObjectHandler", method: "Init", args: &init,
             kwargs: &Value::None, bound: true, bind_params: Some(&bind) }).await.unwrap().unwrap();
         join(&mut provider.client, &mut c, fleet, hull).await;
         let source_kind = world.ball(origin, source.fixture.ship).await.unwrap().type_id;
@@ -128,11 +128,11 @@ async fn scenario(portal: usize, mobile: bool, short: bool, denied: bool) {
         if portal == 0 && !short {
             let bind = Value::Int(fleet);
             let leader_args = [Value::Int(traveler.character)];
-            crate::services::fleets::dispatch(&mut provider.client, &Call { service: "fleetObjectHandler", method: "MakeLeader", args: &leader_args,
+            crate::services::fleets::dispatch(&mut provider.client, &Call { request: None, service: "fleetObjectHandler", method: "MakeLeader", args: &leader_args,
                 kwargs: &Value::None, bound: true, bind_params: Some(&bind) }).await.unwrap().unwrap();
             let (outcome, ()) = tokio::join!(rpc(&mut c, "CmdJumpThroughFleet", &args), async {
                 assert!(world.after(origin, 1000).await);
-                crate::services::fleets::dispatch(&mut provider.client, &Call { service: "fleetObjectHandler", method: "LeaveFleet", args: &[],
+                crate::services::fleets::dispatch(&mut provider.client, &Call { request: None, service: "fleetObjectHandler", method: "LeaveFleet", args: &[],
                     kwargs: &Value::None, bound: true, bind_params: Some(&bind) }).await.unwrap().unwrap();
             });
             assert!(outcome.is_err(), "captured generation cannot consume after its seat leaves");

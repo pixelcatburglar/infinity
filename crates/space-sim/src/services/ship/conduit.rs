@@ -1,7 +1,7 @@
 //! Real fleet Conduit travel for cynoTravelSvc.py's module/deployable commands.
 //! Original request children retain their Clients through one owned cohort
-//! settlement. Resident dogma, fleet consent and game jump timers authorize the
-//! operation; carrier and structure conduits are not supported.
+//! settlement. Resident SDE dogma, fleet consent and game jump timers authorize
+//! hull-native carrier and module-backed Conduits; structure conduits are unsupported.
 use super::*;
 use infinity_core::{consts::dogma::{jump_drive::*, ATTR_CAPACITOR_CAPACITY, ATTR_RECHARGE_RATE}, session::OnlineSession, time::filetime_now};
 use infinity_storage::dao::{characters::jump_timers, items::loading::Item};

@@ -356,7 +356,7 @@ async fn begin_cycle(mut cycle: Cycle) -> Option<(Ctx, Cycle, Option<i64>)> {
         match cx.world.with(cx.system_id, move |s| {
             let (mode, bounded) = (super::super::active_cycle::ship_mode(cycle.effect.id),
                 super::super::active_cycle::duration_bounded(cycle.effect.id));
-            let deadline = if super::super::active_cycle::tracked(cycle.effect.id) {
+            let deadline = if super::super::active_cycle::tracked(cycle.cx.world.sde(), cycle.modules[0].type_id, cycle.effect.id) {
                 if let Err(error) = heat::connect_cycle(s, &cycle) {
                     let mut st = state();
                     let terminal = super::super::active_cycle::terminate(&mut st, master, &cycle.stop);
@@ -424,7 +424,7 @@ async fn begin_cycle(mut cycle: Cycle) -> Option<(Ctx, Cycle, Option<i64>)> {
             // same actor turn once the authority check and the heat connection
             // have both succeeded; a refused admission stops the activation
             // rather than cycling silently without the mechanic.
-            let connection = match if super::super::active_cycle::tracked(cycle.effect.id) { Ok(()) } else { heat::connect_cycle(s, &cycle) } {
+            let connection = match if super::super::active_cycle::tracked(cycle.cx.world.sde(), cycle.modules[0].type_id, cycle.effect.id) { Ok(()) } else { heat::connect_cycle(s, &cycle) } {
                 Err(error) => Err(error),
                 Ok(()) if cycle.effect.id == i64::from(EFFECT_ADAPTIVE_ARMOR_HARDENER) => {
                     let seed = match cycle.inputs.frame.as_ref().map(|frame| &frame.packet) {

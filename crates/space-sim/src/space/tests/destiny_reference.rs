@@ -52,7 +52,7 @@ pub(in crate::space) fn launch_native(system: &mut System, ball: Ball, target: i
     });
 }
 
-fn fixture(name: &str, fixture: &str, ids: &BTreeSet<i64>, stream_ticks: &[i64]) -> BTreeMap<(i64, i64), serde_json::Value> {
+pub(super) fn fixture(name: &str, fixture: &str, ids: &BTreeSet<i64>, stream_ticks: &[i64]) -> BTreeMap<(i64, i64), serde_json::Value> {
     let mut lines = fixture.lines();
     assert_eq!(lines.next(), Some(format!("# {name}: carbonengine destiny reference trajectory").as_str()), "{name}: invalid fixture header");
     let mut rows = BTreeMap::new();
@@ -82,6 +82,14 @@ fn fixture(name: &str, fixture: &str, ids: &BTreeSet<i64>, stream_ticks: &[i64])
         }
     }
     rows
+}
+
+pub(super) fn stream_hex(ball: &Ball) -> String {
+    let mut bytes = Vec::new();
+    ball.write(&mut bytes, true);
+    let mut encoded = String::with_capacity(bytes.len() * 2);
+    for byte in bytes { write!(&mut encoded, "{byte:02x}").unwrap(); }
+    encoded
 }
 
 fn start_direction(system: &mut System) {
@@ -115,10 +123,7 @@ pub(super) fn replay(name: &str, fixture_data: &str, balls: Vec<Ball>, stream_ti
             if streams {
                 if let Some(expected) = row.get("stream") {
                     let expected = expected.as_str().unwrap();
-                    let mut bytes = Vec::new();
-                    ball.write(&mut bytes, true);
-                    let mut actual = String::with_capacity(bytes.len() * 2);
-                    for byte in bytes { write!(&mut actual, "{byte:02x}").unwrap(); }
+                    let actual = stream_hex(ball);
                     if actual != expected {
                         let first = actual.as_bytes().chunks(2).zip(expected.as_bytes().chunks(2)).position(|(a, b)| a != b).unwrap_or(actual.len().min(expected.len()) / 2);
                         panic!("{name} tick {tick} ball {id}: stream differs at byte {first}; actual {actual}, expected {expected}");

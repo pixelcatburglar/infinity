@@ -7,6 +7,12 @@ mod skill_queue_diagnostics;
 pub(crate) mod panic_containment;
 mod actor_containment;
 mod batch_transport;
+mod safe_logoff;
+mod packet_capture;
+#[cfg(feature = "tests-ships")]
+mod self_destruct;
+#[cfg(all(feature = "tests-space", feature = "tests-effects", feature = "tests-ships"))]
+mod shield_active;
 
 
 #[tokio::test]

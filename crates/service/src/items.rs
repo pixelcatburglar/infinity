@@ -60,6 +60,7 @@ pub fn enrich_item(sde: &Sde, row: loading::GameItem) -> Option<Item> {
         location_id: row.location_id, flag_id: row.flag_id, quantity: row.quantity,
         singleton: row.singleton, group_id: i64::from(data.group_id.unwrap_or(0)),
         category_id: i64::from(data.category_id.unwrap_or(0)), custom_info: row.custom_info,
+        binding_owner: row.binding_owner,
     })
 }
 

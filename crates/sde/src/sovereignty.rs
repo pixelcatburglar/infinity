@@ -2,13 +2,14 @@
 //! Client readers include `spacecomponents/client/components/deploy.py`,
 //! `entosis/spacecomponents/client/entosisCaptureTarget.py` and
 //! `spacecomponents/common/helper.py` (absence of activate means active).
-//! Deployment and capture state, command nodes and campaigns are not implemented here.
+//! Deployment and campaign state remain runtime-owned; this only validates static definitions.
 use anyhow::{bail, ensure, Context};
 use serde_json::Value;
 use infinity_core::{consts::{GROUP_SOVEREIGNTY_HUB, TYPE_SOVEREIGNTY_HUB}};
+use infinity_core::consts::sovereignty::{TYPE_SOVEREIGNTY_COMMAND_NODE, GROUP_SOVEREIGNTY_COMMAND_NODE};
 use crate::rows::space_components as dao;
 
-pub struct Sovereignty { hub: HubDefinition }
+pub struct Sovereignty { hub: HubDefinition, command_node: Option<CommandNodeDefinition> }
 
 pub struct HubDefinition {
     pub type_id: i32,
@@ -16,6 +17,7 @@ pub struct HubDefinition {
     pub is_always_global: bool,
     pub deploy: DeployDefinition,
     pub capture: CaptureDefinition,
+    pub campaign_event_type: i64,
 }
 
 pub struct DeployDefinition {
@@ -43,8 +45,33 @@ pub struct CaptureDefinition {
     pub defensive_regen_rate: f64,
 }
 
+pub struct CommandNodeDefinition {
+    pub type_id: i32,
+    pub capture: CaptureDefinition,
+}
+
 impl Sovereignty {
     pub fn hub(&self) -> &HubDefinition { &self.hub }
+    pub fn command_node(&self) -> Option<&CommandNodeDefinition> { self.command_node.as_ref() }
+
+    /// Extend a Hub dataset with the server-spawned node; publication requires both.
+    /// Publication status is deliberately not a filter for internal space entities.
+    pub fn with_command_node(mut self, rows: Vec<dao::ComponentRow>, group: Option<Option<i32>>) -> anyhow::Result<Self> {
+        ensure!(group == Some(Some(GROUP_SOVEREIGNTY_COMMAND_NODE)), "command node type/group reference mismatch");
+        ensure!(rows.len() == 1, "spacecomponentsbytype command node requires exactly one row");
+        let row = rows.into_iter().next().context("command node component row missing")?;
+        ensure!(row.key.as_deref() == Some(TYPE_SOVEREIGNTY_COMMAND_NODE.to_string().as_str()), "command node component key mismatch");
+        let data: Value = serde_json::from_str(&row.data).context("command node component invalid JSON")?;
+        ensure!(integer(&data, "_key")? == i64::from(TYPE_SOVEREIGNTY_COMMAND_NODE), "command node embedded key mismatch");
+        let capture = object(&data, "entosisCommandNode")?;
+        let duration = number(capture, "captureTimeSeconds")?;
+        ensure!(duration > 0.0, "command node capture time must be positive");
+        self.command_node = Some(CommandNodeDefinition {
+            type_id: TYPE_SOVEREIGNTY_COMMAND_NODE,
+            capture: CaptureDefinition { capture_time_seconds: duration, defensive_regen_rate: distance(capture, "defensiveRegenRate")? },
+        });
+        Ok(self)
+    }
 
     pub fn from_rows(rows: Vec<dao::ComponentRow>, group: Option<Option<i32>>) -> anyhow::Result<Self> {
         ensure!(group.is_some(), "Hub type reference missing: {TYPE_SOVEREIGNTY_HUB}");
@@ -85,8 +112,9 @@ impl Sovereignty {
                 min_distance_from_wormhole_m: optional_distance(d, "minDistanceFromWormhole")?, max_distance_from_control_tower_m: optional_distance(d, "maxDistanceFromControlTower")?,
             },
             capture: CaptureDefinition { capture_time_seconds: duration, defensive_regen_rate: distance(c, "defensiveRegenRate")? },
+            campaign_event_type: nonnegative_integer(c, "campaignEventType")?,
         };
-        Ok(Self { hub })
+        Ok(Self { hub, command_node: None })
     }
 }
 

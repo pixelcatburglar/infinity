@@ -7,4 +7,5 @@ pub mod instances;
 pub mod periods;
 pub mod rewards;
 pub mod receipts;
+pub mod admin;
 

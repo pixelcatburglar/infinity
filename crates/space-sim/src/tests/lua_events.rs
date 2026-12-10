@@ -5,7 +5,7 @@ mod target_warp;
 mod damage;
 mod cycles;
 
-use std::{future::Future, path::PathBuf, sync::Arc, time::Duration};
+use std::{path::PathBuf, sync::Arc, time::Duration};
 use crate::lua::{self, events::GameEvent, host::{self, Resources}};
 use crate::{client::Client, services::{self}}; use infinity_service::call::Call;
 use marshal::Value;
@@ -57,11 +57,17 @@ pub(super) struct Context {
 impl Context {
     pub(super) async fn new() -> Self {
         crate::tests::init_config();
-        let db = crate::db::Db::connect(&crate::tests::database::test_database()).await.unwrap()
-            .with_progress_registry(crate::progress::Registry::new(vec![crate::progress::lua_observer], vec![]).unwrap());
+        let db = crate::db::Db::connect(&crate::tests::database::test_database()).await.unwrap();
+        let registry = crate::progress::Registry::new(vec![crate::progress::lua_observer],
+            vec![crate::services::legacy_achievements::progress::registration()]).unwrap();
+        let registry = crate::progress::tests::fixture_registry(&db, registry).await;
+        let db = db.with_progress_registry(registry);
         let sde = Arc::new(crate::sde::load(&db).await.unwrap());
         let world = crate::space::World::new(db.clone(), sde.clone(), 1);
+        let deployment = infinity_config::Config::load(std::mem::size_of::<crate::dao::mining_ledger::progress::ProgressLog>()).unwrap();
         let mut config = infinity_config::Config::default();
+        config.lua.content_pack_dir = deployment.lua.content_pack_dir;
+        config.lua.mod_dirs = deployment.lua.mod_dirs;
         let unique = format!("{}_{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos());
         let observer = format!("event_observer_{unique}");
         let driver = format!("event_driver_{unique}");
@@ -100,7 +106,7 @@ impl Context {
         tokio::time::timeout(Duration::from_secs(15), async {
             loop {
                 let kwargs = Value::Dict(vec![]);
-                let call = Call { service: "lua_pilot_event_observer", method: "snapshot", args: &[], kwargs: &kwargs, bound: false, bind_params: None };
+                let call = Call { request: None, service: "lua_pilot_event_observer", method: "snapshot", args: &[], kwargs: &kwargs, bound: false, bind_params: None };
                 let snapshot = services::dispatch(&mut client, &call).await.expect("event observer snapshot failed");
                 if infinity_service::values::value_field(&snapshot, "barrier").and_then(Value::as_int) == Some(n) {
                     let Some(Value::List(events)) = infinity_service::values::value_field(&snapshot, "events") else {
@@ -149,16 +155,26 @@ impl Context {
 #[tokio::test]
 #[ignore = "requires INFINITY_TEST_DATABASE_URL pointing to an initialized dedicated test database with SDE; run this exact test in its own process"]
 async fn real_pilot_event_producers() {
+    run_scenario(false).await;
+}
+
+#[tokio::test]
+#[ignore = "requires INFINITY_TEST_DATABASE_URL pointing to an initialized dedicated test database with SDE; run this exact test in its own process"]
+async fn first_successful_warp_is_durable_after_relog() {
+    run_scenario(true).await;
+}
+
+async fn run_scenario(legacy_only: bool) {
     tracing_subscriber::fmt().with_max_level(tracing::Level::WARN).with_test_writer().init();
     let ctx = Context::new().await;
-    let mut phases = std::pin::pin!(async {
-        target_warp::run(&ctx).await;
-        damage::run(&ctx).await;
-        cycles::run(&ctx).await;
-    });
-    let result = std::future::poll_fn(|cx| match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| phases.as_mut().poll(cx))) {
-        Ok(result) => result.map(Ok),
-        Err(panic) => std::task::Poll::Ready(Err(panic)),
+    let result = crate::tests::catch_scenario(async {
+        if legacy_only {
+            target_warp::legacy_warp(&ctx).await;
+        } else {
+            target_warp::run(&ctx).await;
+            damage::run(&ctx).await;
+            cycles::run(&ctx).await;
+        }
     }).await;
     ctx.cleanup().await;
     if let Err(panic) = result { std::panic::resume_unwind(panic); }

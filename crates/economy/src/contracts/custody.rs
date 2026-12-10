@@ -7,6 +7,7 @@
 //! are not supported.
 //! Corporation-locked and vote-reserved blueprint originals are refused inside
 //! the prepared write set, covering every hand-over and escrow destruction.
+//! Every final owner change screens bound descendants, loaded charges and pending reloads.
 
 use infinity_core::consts::{FLAG_CORP_DELIVERIES, FLAG_CORP_SAG1, FLAG_HANGAR, IX_FLAG, IX_LOCATION_ID, IX_OWNER_ID};
 use infinity_storage::dao::{contracts::Contract, items::{inventory as item_inventory, loading::{Item, ItemQuery}, quantities::{self, QuantityChange}, transfers}};
@@ -93,8 +94,15 @@ pub async fn hand_over<R: ContractRuntime>(ex: &(impl Executor + ?Sized), sde: &
         || closure.iter().any(|id| preparation.closure.binary_search(id).is_err() && !created.contains(id)) {
         return Err(notify_error(messages::CONTRACT_ITEM_MISSING));
     }
+    if !infinity_service::soul_bound::transfer_allowed(ex, roots, destination.owner).await? {
+        return Err(notify_error(messages::soul_bound::TRANSFER_FORBIDDEN));
+    }
     let old = load_items(ex, sde, ItemQuery::Ids(roots)).await.map_err(db_err)?;
     if old.len() != roots.len() || old.iter().any(|item| item.location_id != old_location) { return Err(notify_error(messages::CONTRACT_ITEM_MISSING)); }
+    let contents = load_items(ex, sde, ItemQuery::Ids(&closure)).await.map_err(db_err)?;
+    if contents.len() != closure.len() || contents.iter().any(|item| item.owner_id != destination.owner && !sde.is_tradable(item.type_id)) {
+        return Err(notify_error(messages::soul_bound::TRANSFER_FORBIDDEN));
+    }
     for item in &old {
         if corporation::is_player_corp(item.owner_id) && item.location_id >= 0 {
             infinity_service::items::notify_corp_item_removed(ex, outbox, item).await?;
@@ -104,7 +112,9 @@ pub async fn hand_over<R: ContractRuntime>(ex: &(impl Executor + ?Sized), sde: &
         }
     }
     let plan: Vec<_> = old.iter().map(|item| transfers::Transfer { item_id: item.item_id, owner: destination.owner, location: destination.location, flag: destination.flag }).collect();
-    transfers::hand_over(ex, &plan, &closure, &preparation.locks, created).await.map_err(db_err)?;
+    if !transfers::hand_over(ex, &plan, &closure, &preparation.locks, created).await.map_err(db_err)? {
+        return Err(notify_error(messages::soul_bound::TRANSFER_FORBIDDEN));
+    }
     let docked = if corporation::is_player_corp(destination.owner) { false } else { transfers::docked(ex, destination.owner).await.map_err(db_err)? == Some(destination.location) };
     for item in load_items(ex, sde, ItemQuery::Ids(roots)).await.map_err(db_err)? {
         let previous = old.iter().find(|old| old.item_id == item.item_id).ok_or_else(|| notify_error(messages::CONTRACT_ITEM_MISSING))?;

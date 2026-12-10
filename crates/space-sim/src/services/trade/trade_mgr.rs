@@ -1,12 +1,13 @@
 //! `trademgr` initiation and bound trade-session calls, mirroring
 //! `pvptradesvc.py`, `pvptradewnd.py` and the PlayerTrade inventory controller.
 //! Uses `game.trades`, `game.trade_items`, character wallets and station hangars.
-//! Fitted items, corporation hangars and PLEX vault transfers are unsupported.
+//! Fitted items and corporation hangars are unsupported; vault PLEX uses the same escrow.
 //! Corporation blueprint locks and pending vote-case reservations freeze originals:
 //! staging collects the complete tree before taking item locks and refuses frozen
 //! blueprints under them.
 //! `OnItemChange` stack quantities are projected to the client display limit;
 //! staged and stored quantities stay exact.
+//! Staging refuses runtime-bound roots, descendants, loaded charges and pending reloads.
 use std::collections::{BTreeMap, BTreeSet};
 use marshal::Value;
 use infinity_core::{consts::{FLAG_HANGAR, IX_LOCATION_ID, IX_STACK_SIZE}, messages};
@@ -93,6 +94,9 @@ async fn stage(ex: &(impl Executor + ?Sized), sde: &Sde, outbox: &mut Outbox<Tra
         || trades::descendants(ex, ids).await.map_err(db_err)? != tree_ids {
         return Err(notify_error(messages::trade::TRADE_SOURCE_NOT_HANGAR));
     }
+    if !infinity_service::soul_bound::transfer_allowed(ex, ids, 0).await? {
+        return Err(notify_error(messages::soul_bound::TRANSFER_FORBIDDEN));
+    }
     if infinity_storage::dao::industry::has_active_blueprint_job(ex, &tree_ids).await.map_err(db_err)? {
         return Err(notify_error(messages::industry::BLUEPRINT_ACTIVE));
     }
@@ -160,7 +164,7 @@ pub(super) async fn dispatch(c: &mut Client, call: &Call<'_>) -> CallResult {
                     let celestial = sde.map.celestial(trade.station).ok_or_else(|| notify_error(messages::trade::TRADE_NOT_DOCKED))?;
                     let type_id = celestial.type_id.and_then(|id| i32::try_from(id).ok()).ok_or_else(|| notify_error(messages::trade::TRADE_NOT_DOCKED))?;
                     let category = sde.types.get(type_id).and_then(|data| data.category_id).unwrap_or(0);
-                    infinity_service::items::item_row(&Item { item_id: id, type_id, owner_id: me, location_id: trade.station, flag_id: FLAG_HANGAR, quantity: 1, singleton: true, group_id: celestial.group_id.unwrap_or(0), category_id: i64::from(category), custom_info: None })
+                    infinity_service::items::item_row(&Item { item_id: id, type_id, owner_id: me, location_id: trade.station, flag_id: FLAG_HANGAR, quantity: 1, singleton: true, group_id: celestial.group_id.unwrap_or(0), category_id: i64::from(category), custom_info: None, binding_owner: None })
                 }
                 "Add" | "MultiAdd" => {
                     let ids = if method == "Add" { vec![args.first().and_then(Value::as_int).ok_or_else(|| notify_error(messages::trade::TRADE_SOURCE_NOT_HANGAR))?] } else {

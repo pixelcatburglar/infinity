@@ -22,7 +22,7 @@ fn info_capacity(info: &Value) -> Option<f64> {
 }
 
 async fn svc(client: &mut crate::client::Client, service: &str, method: &str, args: &[Value], kwargs: &Value, bind: Option<&Value>) -> CallResult {
-    crate::services::dispatch(client, &Call { service, method, args, kwargs, bound: bind.is_some(), bind_params: bind }).await
+    crate::services::dispatch(client, &Call { request: None, service, method, args, kwargs, bound: bind.is_some(), bind_params: bind }).await
 }
 async fn add(client: &mut crate::client::Client, bind: &Value, item: i64, source: i64, flag: i32, qty: i64) -> CallResult {
     let kwargs = Value::Dict(vec![(Value::unicode("flag"), dec(i64::from(flag))), (Value::unicode("qty"), dec(qty))]);
@@ -161,7 +161,7 @@ async fn unlimited_cargo_preserves_exact_stacks_and_restores_finite_admission() 
                 |tx, outbox: &mut crate::db::outbox::Outbox| {
                     let sde = sde.clone();
                     let destination = crate::services::inventory::destination::Destination::owned(actor.character, ship, FLAG_CARGO);
-                    Box::pin(async move { crate::services::items::deposit(tx, &sde, outbox, &destination, big.0, m, 0).await })
+                    Box::pin(async move { crate::services::items::deposit(tx, &sde, outbox, &destination, big.0, m, 0, None).await })
                 },
                 |value, outbox| {
                     let (world, sender) = (world.clone(), sender.clone());

@@ -5,7 +5,7 @@ use infinity_economy::store::TOKEN_LABEL;
 use crate::{db::Db, services::tests::fixture};
 
 async fn call(client: &mut Client, service: &str, method: &str, args: &[Value], kwargs: &Value) -> Result<Value, CallError> {
-    crate::services::dispatch(client, &Call { service, method, args, kwargs, bound: false, bind_params: None }).await
+    crate::services::dispatch(client, &Call { request: None, service, method, args, kwargs, bound: false, bind_params: None }).await
 }
 
 

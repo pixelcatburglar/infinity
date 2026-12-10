@@ -6,8 +6,9 @@ use super::*;
 fn refresh_preserves_absolute_damage_and_updates_resonance() {
     let mut condition = Condition { now: [80.0, 100.0, 150.0], stats: ShipStats {
         max: [100.0, 200.0, 300.0], resonance: [[1.0; 4]; 3], shield_tau_ms: 1e30,
+        shield_uniformity: 1.0,
     }, shield_at: filetime_now() + FILETIME_SECOND };
-    let stats = ShipStats { max: [120.0, 400.0, 100.0], resonance: [[0.5; 4]; 3], shield_tau_ms: 0.0 };
+    let stats = ShipStats { max: [120.0, 400.0, 100.0], resonance: [[0.5; 4]; 3], shield_tau_ms: 0.0, shield_uniformity: 1.0 };
     assert!(crate::space::combat::rebase_condition(&mut condition, stats.clone()));
     assert_eq!(condition.now, [80.0, 300.0, -50.0]);
     assert_eq!(condition.stats.resonance, stats.resonance);
@@ -15,7 +16,7 @@ fn refresh_preserves_absolute_damage_and_updates_resonance() {
 
 #[test]
 fn saved_damage_restores_against_effective_maxima() {
-    let stats = ShipStats { max: [100.0, 200.0, 300.0], resonance: [[1.0; 4]; 3], shield_tau_ms: 0.0 };
+    let stats = ShipStats { max: [100.0, 200.0, 300.0], resonance: [[1.0; 4]; 3], shield_tau_ms: 0.0, shield_uniformity: 1.0 };
     let (now, fractions) = restored_condition(&stats, [Some(80.0), Some(30.0), Some(40.0)], 0, 0);
     assert_eq!(now, [80.0, 170.0, 260.0]);
     assert_eq!(ConditionSeed(Condition { now, stats, shield_at: 0 }).fractions(), fractions);
@@ -44,6 +45,7 @@ async fn indexed_drone_repair_uses_actor_health() {
         health: [0.5; 3], launcher: 0, slim: Vec::new(),
     };
     let spec = crate::space::drone::DroneSpec { type_id, bandwidth: 0.0, scan_resolution: 0.0,
+        cruise_speed: 0.0, chase_distance: 0.0,
         control_range: 0.0, max_target_range: 0.0, optimal_range: 0.0, orbit_range: 0.0,
         duration_ms: 0.0, effect_id: None };
     let mut system = crate::space::System::default();

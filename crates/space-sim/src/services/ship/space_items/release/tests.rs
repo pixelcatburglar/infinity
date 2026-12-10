@@ -5,7 +5,7 @@ use {infinity_storage::dao::items::{creation, loot_rights::{self, LootRights}, p
 
 async fn call(b: &mut CargoFixture, parent: i64, item: i64) -> CallResult {
     let args = [Value::Int(parent), Value::Int(item)];
-    crate::services::dispatch(&mut b.f.client, &Call { service: "eject", method: "LaunchShipOrContainerFromWreckOrContainer",
+    crate::services::dispatch(&mut b.f.client, &Call { request: None, service: "eject", method: "LaunchShipOrContainerFromWreckOrContainer",
         args: &args, kwargs: &Value::None, bound: false, bind_params: None }).await
 }
 

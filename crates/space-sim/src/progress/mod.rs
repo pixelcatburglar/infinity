@@ -262,16 +262,17 @@ pub(crate) fn receipt_matches(stored: &EventEnvelope, key: &SourceKey, event: &G
         || stored.ordinal != 0 || stored.event != *event { return Ok(false); }
     let subject = match event {
         GameEvent::ItemsMoved { char_id, .. } | GameEvent::WreckSalvaged { char_id, .. } => Some(*char_id),
-        event => crate::lua::events::combat::subject(event),
+        event => crate::lua::events::combat::subject(event).or_else(|| crate::lua::events::operations::subject(event)),
     };
     if stored.subject_character_id != subject { return Ok(false); }
-    if let Some((occurred_at, context)) = event.resource_metadata().or_else(|| crate::lua::events::combat::metadata(event)) {
+    if let Some((occurred_at, context)) = event.resource_metadata().or_else(|| crate::lua::events::combat::metadata(event)).or_else(|| crate::lua::events::movement::metadata(event)) {
         if stored.occurred_at != occurred_at { return Ok(false); }
         let actual: serde_json::Value = serde_json::from_str(&stored.context)
             .map_err(|error| CallError::Internal(error.into()))?;
         if actual != serde_json::to_value(context).map_err(|error| CallError::Internal(error.into()))? { return Ok(false); }
         return Ok(stored.origin == context.origin.as_str());
     }
+    if crate::lua::events::operations::occurred_at(event).is_some_and(|time| stored.occurred_at != time) { return Ok(false); }
     let context: serde_json::Value = serde_json::from_str(&stored.context)
         .map_err(|error| CallError::Internal(error.into()))?;
     Ok(context.as_object().is_some_and(|map| map.is_empty()) && stored.origin == "server")
@@ -535,4 +536,4 @@ pub fn drain(db: crate::db::Db, world: std::sync::Arc<crate::space::World>, _: i
     })
 }
 
-#[cfg(all(test, any(feature = "tests-combat", feature = "tests-content", feature = "tests-economy", feature = "tests-gateway", feature = "tests-lua", feature = "tests-skills", feature = "tests-storage")))] pub(crate) mod tests;
+#[cfg(all(test, any(feature = "tests-combat", feature = "tests-content", feature = "tests-economy", feature = "tests-gateway", feature = "tests-lua", feature = "tests-skills", feature = "tests-storage", feature = "tests-social")))] pub(crate) mod tests;

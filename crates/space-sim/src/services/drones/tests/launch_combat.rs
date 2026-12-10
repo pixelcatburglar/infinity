@@ -166,7 +166,7 @@ async fn combat_drone_and_npc_death_share_real_effect_path() {
     let npc = crate::services::combat::npc::spawn(&f.db, &f.world, f.system, f.sde.types.get(npc_type).unwrap(), 1, [1000.0, 0.0, 0.0], infinity_core::time::now_ms(), None).await.ok().unwrap();
     let kwargs = Value::None;
     let args = [Value::Int(npc)];
-    let lock = Call { service: "dogmaIM", method: "AddTarget", args: &args, kwargs: &kwargs, bound: true, bind_params: None };
+    let lock = Call { request: None, service: "dogmaIM", method: "AddTarget", args: &args, kwargs: &kwargs, bound: true, bind_params: None };
     crate::services::dogma::dispatch(&mut f.client, &lock).await.ok().unwrap();
     tokio::time::timeout(std::time::Duration::from_secs(30), async {
         while !crate::services::combat::targeting_charges::targets_of(f.owner).contains(&npc) {
@@ -264,6 +264,104 @@ async fn combat_drone_and_npc_death_share_real_effect_path() {
     }
     let occurrences: Vec<i64> = f.db.query("SELECT source_id FROM game.map_events WHERE source=$1 AND solar_system_id=$2", &[&npc_source, &f.system]).await.unwrap().iter().map(|row| row.get("source_id")).filter(|id| !prior_occurrences.contains(id)).collect();
     f.db.execute("DELETE FROM game.map_events WHERE source=$1 AND solar_system_id=$2 AND source_id=ANY($3)", &[&npc_source, &f.system, &occurrences]).await.unwrap();
+    f.cleanup().await;
+    if let Err(panic) = result { std::panic::resume_unwind(panic); }
+}
+
+/// Real launch and native destiny motion against a separately admitted,
+/// stationary physical hull. No attribute, health, hit-roll or clock overrides.
+#[tokio::test]
+#[ignore = "requires dedicated INFINITY_TEST_DATABASE_URL with real SDE"]
+async fn guard_stationary_target_settles_to_cruise_orbit() {
+    use crate::space::{dist, MODE_ORBIT, MODE_STOP};
+    let mut f = Fixture::with_hold_attributes(&[ATTR_DRONE_CAPACITY, ATTR_DRONE_BANDWIDTH]).await;
+    let result = catch_scenario(async {
+        let ty = f.sde.types.iter().filter(|t| t.published == Some(true)
+            && t.category_id == Some(CATEGORY_DRONE)
+            && t.attribute(ATTR_DRONE_BANDWIDTH_USED).is_some_and(|v| v > 0.0 && v <= 5.0)
+            && t.attribute(ATTR_MAX_VELOCITY).is_some_and(|v| v > 3000.0)
+            && t.effects().iter().any(|e| registry::resolve(&f.sde, e.effect_id).is_some_and(|e| e.kind == EffectKind::Turret)))
+            .min_by_key(|t| t.type_id).expect("fast light combat drone").type_id;
+        super::fixture::train_drone(&f.db, &f.sde, &f.world, f.owner, ty).await;
+        let drone = f.drone(ty, 1, true).await;
+        let args = [Value::list([Value::tuple([Value::Int(drone), Value::Int(1)])]), Value::None, Value::Bool(false)];
+        assert_eq!(f.call("ship", "LaunchDrones", &args).await.ok().unwrap(),
+            Value::Dict(vec![(Value::Int(drone), Value::list([Value::Int(drone)]))]));
+        let ship = f.ship;
+        let profile = f.world.with(f.system, move |s| {
+            let d = s.drone(drone).unwrap();
+            let controller = s.sampled_ball(ship).unwrap();
+            (d.spec().clone(), s.ball(drone).unwrap().max_vel, controller.pos,
+                (controller.corp_id, controller.alliance_id), controller.type_id)
+        }).await.unwrap();
+        let (spec, maximum, origin, affiliation, target_type) = profile;
+        assert!(spec.cruise_speed > 0.0 && spec.cruise_speed < f64::from(maximum));
+        assert!(spec.chase_distance > spec.orbit_range && spec.optimal_range > spec.orbit_range);
+        assert_eq!(f.sde.types.get(target_type).unwrap().category_id, Some(CATEGORY_SHIP));
+        let target_pos = [origin[0] + spec.optimal_range * 3.0, origin[1], origin[2]];
+        let target = infinity_storage::dao::items::creation::positioned(
+            &f.db, target_type, f.owner, f.system, target_pos).await.unwrap();
+        let fit = Fit::for_space_type(f.sde.clone(), target_type, Vec::new());
+        let victim = crate::services::space_balls::owned_child(&fit.dogma, Key::Ship, target,
+            target_type, f.owner, affiliation, target_pos, [1.0; 3]).ok().unwrap();
+        crate::services::effects::tests::fixture::admit(&f.db, &f.world, f.system, victim).await;
+        crate::services::tests::fixture::bind_cold(&f.world, f.system, target_type, &[(f.owner, target)]).await;
+        let owner = f.owner;
+        let create = Call { request: None, service: "fleetObjectHandler", method: "CreateFleet", args: &[],
+            kwargs: &Value::None, bound: false, bind_params: None };
+        crate::services::fleets::dispatch(&mut f.client, &create).await.unwrap().ok().unwrap();
+        let fleet = f.client.bound.values().find_map(|(service, param)|
+            (service == "fleetObjectHandler").then(|| param.as_int()).flatten()).unwrap();
+        let args = [Value::Int(i64::from(target_type)), Value::None, Value::None];
+        let params = Value::Int(fleet);
+        let init = Call { request: None, service: "fleetObjectHandler", method: "Init", args: &args,
+            kwargs: &Value::None, bound: true, bind_params: Some(&params) };
+        crate::services::fleets::dispatch(&mut f.client, &init).await.unwrap().ok().unwrap();
+        assert!(crate::services::fleets::same_fleet(owner, owner));
+        let generation = f.world.with(f.system, move |s| {
+            let controller = s.sampled_ball(ship).unwrap();
+            let victim = s.sampled_ball(target).unwrap();
+            assert_eq!(victim.mode, MODE_STOP);
+            assert!(victim.char_id.is_none());
+            assert_eq!(s.pilot_ball(owner).unwrap().id, ship, "target admission must not replace the controller");
+            assert!(s.combat_membership_generation(target).is_some(), "target requires real resident combat admission");
+            assert!(dist(controller.pos, victim.pos) <= s.drone(drone).unwrap().spec().control_range,
+                "initial target must be inside the real controller's control range");
+            assert!(s.drone_order(drone, owner, ship, DroneOrder::Guard(owner)));
+            s.drone_attack(target, ship);
+            s.drone(drone).unwrap().order_generation()
+        }).await.unwrap();
+        let mut cruise_ticks = 0;
+        let mut retunes = 0;
+        let mut previous_fraction = None;
+        // Bounded real actor seconds, not a fast-forwarded clock.
+        tokio::time::timeout(std::time::Duration::from_secs(90), async {
+            for _ in 0..60 {
+                assert!(f.world.after(f.system, 1000).await);
+                let (gap, fraction, mode, orbit, current_generation) = f.world.with(f.system, move |s| {
+                    s.drone_attack(target, ship);
+                    let me = s.sampled_ball(drone).unwrap();
+                    let victim = s.sampled_ball(target).unwrap();
+                    (dist(me.pos, victim.pos) - f64::from(me.radius) - f64::from(victim.radius),
+                        me.speed_fraction, me.mode, me.follow_range,
+                        s.drone(drone).unwrap().order_generation())
+                }).await.unwrap();
+                assert_eq!(current_generation, generation, "standing target must not restart its order");
+                assert_eq!(mode, MODE_ORBIT);
+                assert_eq!(orbit, spec.orbit_range as f32);
+                if previous_fraction.is_some_and(|previous| previous != fraction) { retunes += 1; }
+                previous_fraction = Some(fraction);
+                if gap <= spec.optimal_range && fraction < 1.0 {
+                    assert!((f64::from(fraction) - spec.cruise_speed / f64::from(maximum)).abs() < 1e-6);
+                    cruise_ticks += 1;
+                }
+                if cruise_ticks >= 5 { break; }
+            }
+        }).await.expect("bounded native pursuit");
+        assert!(cruise_ticks >= 5, "stationary target never reached cruise orbit");
+        assert!(retunes <= 1, "standing target bounced between propulsion regimes");
+        f.world.remove_ball(f.system, target).await;
+    }).await;
     f.cleanup().await;
     if let Err(panic) = result { std::panic::resume_unwind(panic); }
 }

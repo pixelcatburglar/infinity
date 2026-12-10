@@ -47,7 +47,7 @@ async fn stale_generation_does_not_complete_jump_or_move_ship() {
     let test_world = world.clone();
     let test_db = db.clone();
     let result = tokio::spawn(async move {
-        infinity_storage::dao::items::dogma::set_override(&test_db, module, ATTR_MJD_JUMP_RANGE, CLIENT_MICRO_JUMP_DISTANCE).await.unwrap();
+        infinity_storage::dao::items::dogma::set_override(&test_db, module, ATTR_MJD_JUMP_RANGE, infinity_core::consts::deployables::MICRO_JUMP_DISTANCE_M).await.unwrap();
         infinity_storage::dao::items::dogma::set_override(&test_db, ship, ATTR_WARP_SCRAMBLE_STATUS, 0.0).await.unwrap();
         let (notify, _) = tokio::sync::mpsc::unbounded_channel();
         test_world.register_pilot(character, notify.clone());

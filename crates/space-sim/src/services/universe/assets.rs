@@ -2,11 +2,12 @@
 //! Reads batched game item/office ancestry and current corporation authority; static
 //! locations and type metadata come from the loaded SDE. Structures and asset-safety
 //! producers are not implemented, but persisted supported wraps are classified.
+//! Project-hangar children retain the office root and use Deliveries query roles.
 use std::collections::{BTreeMap, HashMap, HashSet};
 use crate::client::Client;
 use infinity_storage::dao::items::{assets as asset_dao, deliveries::{Ancestor, OfficeMetadata}, loading::Item};
 use infinity_service::corporation as permissions; use infinity_service::call::{db_err, notify_error, CallError}; use infinity_service::items::enrich_item;
-use infinity_core::{consts::{CORP_HANGAR_DIVISIONS, FLAG_ASSET_SAFETY, FLAG_CAPSULEER_DELIVERIES, FLAG_CORP_DELIVERIES, FLAG_CORP_SAG1, FLAG_HANGAR, LOCATION_JUNKYARD, ROLE_DELIVERIES_VIEW, ROLE_HANGAR_CAN_QUERY_1, TYPE_ASSET_SAFETY_WRAP}, messages};
+use infinity_core::{consts::{CORP_HANGAR_DIVISIONS, FLAG_ASSET_SAFETY, FLAG_CAPSULEER_DELIVERIES, FLAG_CORP_DELIVERIES, FLAG_CORP_GOAL_DELIVERIES, FLAG_CORP_SAG1, FLAG_HANGAR, LOCATION_JUNKYARD, ROLE_DELIVERIES_VIEW, ROLE_HANGAR_CAN_QUERY_1, TYPE_ASSET_SAFETY_WRAP}, messages};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(in crate::services) enum AssetRootKind { Office, Impounded, Deliveries, CapsuleerDeliveries, AssetWrap, Property }
@@ -118,7 +119,8 @@ impl<'a> Snapshot<'a> {
             let Some(parent) = self.nodes.get(&row.location_id) else { break None };
             if parent.item.owner_id != self.owner || (!parent.item.singleton && parent.office.is_none()) { break None; }
             if parent.office.is_some() {
-                if !(FLAG_CORP_SAG1..FLAG_CORP_SAG1 + CORP_HANGAR_DIVISIONS).contains(&row.flag_id) { break None; }
+                if row.flag_id != FLAG_CORP_GOAL_DELIVERIES
+                    && !(FLAG_CORP_SAG1..FLAG_CORP_SAG1 + CORP_HANGAR_DIVISIONS).contains(&row.flag_id) { break None; }
             } else if parent.item.type_id != TYPE_ASSET_SAFETY_WRAP {
                 let Some(ty) = self.c.sde.types.get(parent.item.type_id) else { break None };
                 if ty.category_id != Some(infinity_core::consts::CATEGORY_SHIP)
@@ -165,7 +167,8 @@ impl<'a> Snapshot<'a> {
         let role = match root.kind {
             AssetRootKind::Office if root.root == root.container => (0..CORP_HANGAR_DIVISIONS).fold(0, |mask, i| mask | (ROLE_HANGAR_CAN_QUERY_1 << i)),
             AssetRootKind::Office if (FLAG_CORP_SAG1..FLAG_CORP_SAG1 + CORP_HANGAR_DIVISIONS).contains(&root.flag) => ROLE_HANGAR_CAN_QUERY_1 << (root.flag - FLAG_CORP_SAG1),
-            AssetRootKind::Deliveries => ROLE_DELIVERIES_VIEW,
+            AssetRootKind::Office if root.flag == FLAG_CORP_GOAL_DELIVERIES => ROLE_DELIVERIES_VIEW,
+            AssetRootKind::Deliveries | AssetRootKind::CapsuleerDeliveries => ROLE_DELIVERIES_VIEW,
             _ => return false,
         };
         root.station.is_some_and(|station| permissions::allows_at(authority, self.owner, station, role))

@@ -4,7 +4,7 @@ use super::*;
 fn arg_int_maps_bool_nonint_missing_and_signed() {
     let args = [Value::Bool(true), Value::unicode("x"), Value::Int(-7)];
     let kwargs = Value::Dict(vec![]);
-    let call = Call { service: "calendarMgr", method: "DeleteEvent", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+    let call = Call { request: None, service: "calendarMgr", method: "DeleteEvent", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
     assert_eq!((arg_int(&call, 0), arg_int(&call, 1), arg_int(&call, 3), arg_int(&call, 2)), (1, 0, 0, -7));
 }
 

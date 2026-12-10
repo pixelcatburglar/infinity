@@ -17,6 +17,7 @@ pub(crate) mod training;
 pub mod completion;
 pub(crate) mod gm;
 mod free_points;
+mod rapid_licences;
 pub(crate) mod books;
 mod purchase;
 pub(crate) mod expert_systems;

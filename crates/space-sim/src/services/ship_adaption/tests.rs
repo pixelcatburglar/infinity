@@ -3,7 +3,7 @@ use infinity_service::call::Call;
 use marshal::Value;
 
 fn call<'a>(method: &'a str, args: &'a [Value], kwargs: &'a Value) -> Call<'a> {
-    Call { service: "shipAdaptionMgr", method, args, kwargs, bound: false, bind_params: None }
+    Call { request: None, service: "shipAdaptionMgr", method, args, kwargs, bound: false, bind_params: None }
 }
 fn chip(id: Value, quantity: Value) -> Value {
     Value::instance("utillib.KeyVal", [("type_id", id), ("quantity", quantity)])

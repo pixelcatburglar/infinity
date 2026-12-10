@@ -123,3 +123,47 @@ fn short_and_invalid_requests_keep_native_semantics() {
     assert_eq!(b.warp_to([f64::NAN, 0.0, 0.0], 0.0, 3000), WarpOutcome::Ignored);
     assert_eq!(b.mode, MODE_GOTO);
 }
+
+#[test]
+fn in_flight_interception_preserves_cruise_motion_and_finishes_at_field() {
+    let mut ship = ball();
+    let origin = ship.pos;
+    ship.warp.factor = 3000;
+    ship.mode = MODE_WARP;
+    ship.activate_warp_to(10, [100.0 * AU, 0.0, 0.0]);
+    let before = ship.warp_distance(origin, [0.0; 3], 20.0, true);
+    let stamp = ship.effect_stamp;
+    let endpoint = [100.0 * AU - 100_000.0, 0.0, 0.0];
+    let profile_before = ship.warp.profile.as_ref().unwrap().clone();
+    assert!(ship.intercept_warp(endpoint, 30));
+    let after = ship.warp_distance(origin, [0.0; 3], 20.0, true);
+    let tolerance = 16.0 * f64::EPSILON * ship.warp.length;
+    assert!(dist(before.0, after.0) < tolerance);
+    assert!(dist(before.1, after.1) <= 4.0 * f64::EPSILON * len(before.1));
+    assert_eq!(ship.effect_stamp, stamp);
+    assert_eq!(ship.warp.factor, 3000);
+    let profile = ship.warp.profile.as_ref().unwrap();
+    assert_eq!(profile.speed, profile_before.speed);
+    assert_eq!(profile.accel_duration, profile_before.accel_duration);
+    assert_eq!(profile.decel_duration, profile_before.decel_duration);
+    let end = profile.accel_duration + profile.cruise_duration + profile.decel_duration;
+    let (position, _, exited) = ship.warp_distance(origin, [0.0; 3], end, false);
+    assert!(dist(position, endpoint) < tolerance);
+    assert!(exited);
+}
+
+#[test]
+fn interception_rejects_landed_braking_and_insufficient_braking_distance() {
+    let mut ship = ball();
+    assert!(!ship.intercept_warp([1_000_000.0, 0.0, 0.0], 0));
+    ship.warp.factor = 3000;
+    ship.mode = MODE_WARP;
+    ship.activate_warp_to(0, [100.0 * AU, 0.0, 0.0]);
+    let original = ship.goto;
+    let profile = ship.warp.profile.as_ref().unwrap();
+    let braking = (profile.accel_duration + profile.cruise_duration).ceil() as i64;
+    assert!(!ship.intercept_warp([original[0] - 100_000.0, 0.0, 0.0], braking));
+    assert_eq!(ship.goto, original);
+    assert!(!ship.intercept_warp([1000.0, 0.0, 0.0], 20));
+    assert_eq!(ship.goto, original);
+}

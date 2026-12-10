@@ -1,7 +1,8 @@
 //! Deployment-owned immutable package payloads, authenticated against DAO identities.
 //! No client protocol is mirrored. Files contain original registration, source and
 //! frozen retained data; neither database payload fallback nor garbage collection exists.
-use std::{fs::{self, File, OpenOptions}, io::{Read, Write}, path::{Path, PathBuf}, sync::atomic::{AtomicU64, Ordering}};
+//! First publication streams buffered JSON, explicitly flushes it, then syncs before installation.
+use std::{fs::{self, File, OpenOptions}, io::{BufWriter, Read, Write}, path::{Path, PathBuf}, sync::atomic::{AtomicU64, Ordering}};
 use anyhow::Context;
 use infinity_config::lua::LuaConfig;
 use infinity_storage::dao::lua_content::PackageRow;
@@ -100,10 +101,10 @@ pub(in crate::lua) fn persist(config: &LuaConfig, package: &PackageData) -> anyh
     }
     let temporary = destination.with_extension(format!("{}.{}.tmp", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
     let result = (|| -> anyhow::Result<()> {
-        let mut file = OpenOptions::new().write(true).create_new(true).open(&temporary)?;
+        let mut file = BufWriter::new(OpenOptions::new().write(true).create_new(true).open(&temporary)?);
         serde_json::to_writer(&mut file, package)?;
         file.flush()?;
-        file.sync_all()?;
+        file.get_ref().sync_all()?;
         drop(file);
         match install_file(&temporary, &destination) {
             Ok(()) => {},

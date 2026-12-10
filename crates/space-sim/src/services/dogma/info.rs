@@ -137,6 +137,7 @@ pub(super) async fn character_info(c: &Client) -> Result<Value, CallError> {
         group_id: GROUP_CHARACTER,
         category_id: i64::from(CATEGORY_OWNER),
         custom_info: None,
+        binding_owner: None,
     };
     Ok(info(infinity_service::items::item_row(&item), char_id, attrs, vec![]))
 }

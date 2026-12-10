@@ -38,7 +38,7 @@ async fn close(db: &Db, sde: &std::sync::Arc<Sde>, corporation: i64, id: i64, no
 async fn rpc(client: &mut Client, service: &str, method: &str, args: &[Value], station: i64) -> CallResult {
     let kwargs = Value::None;
     let bound = Value::Int(station);
-    crate::services::dispatch(client, &Call {
+    crate::services::dispatch(client, &Call { request: None,
         service, method, args, kwargs: &kwargs, bound: true, bind_params: Some(&bound),
     }).await
 }
@@ -60,7 +60,7 @@ fn lock_request(target: Blueprint, actor: i64) -> vote_request::Request {
         [Some(target.item_id), Some(i64::from(target.type_id)), Some(target.station_id)],
     );
     let args = [Value::unicode("Blueprint"), Value::unicode(""), Value::Int(vote_request::VOTE_LOCKDOWN), options, Value::Int(1)];
-    vote_request::parse(&Call { service: "voteManager", method: "InsertVoteCase", args: &args, kwargs: &Value::None, bound: false, bind_params: None }, actor).unwrap()
+    vote_request::parse(&Call { request: None, service: "voteManager", method: "InsertVoteCase", args: &args, kwargs: &Value::None, bound: false, bind_params: None }, actor).unwrap()
 }
 
 async fn reservation_blocks_waiting_move(db: &Db, sde: &std::sync::Arc<Sde>, corp: i64, actor: i64, target: Blueprint, office: i64) {
@@ -139,7 +139,7 @@ async fn exercise_votes(client: &mut Client, db: &Db, sde: &std::sync::Arc<Sde>,
     let expiry_args = [Value::Int(item), Value::Int(office)];
     for flag in [infinity_core::consts::FLAG_CORP_SAG1 + 1, infinity_core::consts::FLAG_CORP_SAG1] {
         let kwargs = Value::dict([("flag", Value::Int(i64::from(flag)))]);
-        crate::services::dispatch(client, &Call { service: "invInventory", method: "Add", args: &expiry_args, kwargs: &kwargs, bound: true, bind_params: Some(&expiry_bind) }).await.unwrap();
+        crate::services::dispatch(client, &Call { request: None, service: "invInventory", method: "Add", args: &expiry_args, kwargs: &kwargs, bound: true, bind_params: Some(&expiry_bind) }).await.unwrap();
     }
     let case = proposal(client, item, kind, station, false).await;
     assert_eq!(vote_dao::case(db, case).await.unwrap().unwrap().reserved_item_id, Some(item));
@@ -149,7 +149,7 @@ async fn exercise_votes(client: &mut Client, db: &Db, sde: &std::sync::Arc<Sde>,
     let kwargs = Value::dict([("flag", Value::Int(i64::from(infinity_core::consts::FLAG_CORP_SAG1 + 1)))]);
     let bind = Value::tuple([Value::Int(office)]);
     let args = [Value::Int(item), Value::Int(office)];
-    let call = Call { service: "invInventory", method: "Add", args: &args, kwargs: &kwargs, bound: true, bind_params: Some(&bind) };
+    let call = Call { request: None, service: "invInventory", method: "Add", args: &args, kwargs: &kwargs, bound: true, bind_params: Some(&bind) };
     assert!(matches!(crate::services::dispatch(client, &call).await, Err(infinity_service::call::CallError::User { dict, .. }) if dict == vec![("notify".into(), Value::unicode(infinity_core::messages::corporations::ITEM_LOCKED_OR_RESERVED))]));
     vote_call(client, "InsertVote", &[Value::Int(corp), Value::Int(case), Value::Int(0)]).await.unwrap();
     let deadline = vote_dao::case(db, case).await.unwrap().unwrap().ends;
@@ -197,7 +197,7 @@ async fn exercise_votes(client: &mut Client, db: &Db, sde: &std::sync::Arc<Sde>,
     let rent = rpc(client, "officeManager", "GetPriceQuote", &[Value::Int(corp)], station).await.unwrap();
     rpc(client, "officeManager", "RentOffice", &[rent], station).await.unwrap();
     let parent_args = [Value::Int(container), Value::Int(office)];
-    let parent_move = Call { service: "invInventory", method: "Add", args: &parent_args, kwargs: &kwargs, bound: true, bind_params: Some(&bind) };
+    let parent_move = Call { request: None, service: "invInventory", method: "Add", args: &parent_args, kwargs: &kwargs, bound: true, bind_params: Some(&bind) };
     assert!(matches!(crate::services::dispatch(client, &parent_move).await, Err(infinity_service::call::CallError::User { dict, .. }) if dict == vec![("notify".into(), Value::unicode(infinity_core::messages::corporations::ITEM_LOCKED_OR_RESERVED))]));
     let parent_trash = [Value::list([Value::Int(container)]), Value::Int(station)];
     assert!(matches!(rpc(client, "invbroker", "TrashItems", &parent_trash, station).await, Err(infinity_service::call::CallError::User { dict, .. }) if dict == vec![("notify".into(), Value::unicode(infinity_core::messages::corporations::ITEM_LOCKED_OR_RESERVED))]));
@@ -219,7 +219,7 @@ async fn exercise_votes(client: &mut Client, db: &Db, sde: &std::sync::Arc<Sde>,
     assert!(new.acted_upon);
     let rent = rpc(client, "officeManager", "GetPriceQuote", &[Value::Int(corp)], station).await.unwrap();
     rpc(client, "officeManager", "RentOffice", &[rent], station).await.unwrap();
-    crate::services::dispatch(client, &Call { service: "invInventory", method: "Add", args: &args, kwargs: &kwargs, bound: true, bind_params: Some(&bind) }).await.unwrap();
+    crate::services::dispatch(client, &Call { request: None, service: "invInventory", method: "Add", args: &args, kwargs: &kwargs, bound: true, bind_params: Some(&bind) }).await.unwrap();
     let moved = db.query_one("SELECT flag_id FROM game.items WHERE item_id=$1", &[&item]).await.unwrap();
     assert_eq!(moved.get::<_, i32>("flag_id"), infinity_core::consts::FLAG_CORP_SAG1 + 1);
     rpc(client, "officeManager", "UnrentOffice", &[], station).await.unwrap();

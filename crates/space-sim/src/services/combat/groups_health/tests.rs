@@ -64,7 +64,6 @@ fn drain_is_partial_and_negative_input_cannot_add_energy() {
     entries.insert(1, (30.0, 0));
     let result = mutate(&mut entries, 1, 100.0, 1000.0, 0, Operation::Drain(50.0));
     assert_eq!(result.after, 0.0);
-    // The recharge curve's sqrt/square round trip can introduce rounding at dt = 0.
     assert!((result.amount - 30.0).abs() < 1e-12);
     let result = mutate(&mut entries, 1, 100.0, 1000.0, 0, Operation::Drain(-10.0));
     assert_eq!((result.after, result.amount), (0.0, 0.0));

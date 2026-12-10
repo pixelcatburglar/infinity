@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use infinity_core::{consts::{CATEGORY_STARBASE, CATEGORY_STRUCTURE}, messages};
 use {crate::client::Client, infinity_storage::dao::{killmails::wars::IndexedKillmail, wars::{self, War}}};
 use infinity_service::call::{Call, CallError, CallResult, db_err, notify_error};
-use crate::services::crimewatch::killmails::killmail_value;
+use infinity_service::killmails::killmail_value;
 use marshal::Value;
 use super::wire;
 

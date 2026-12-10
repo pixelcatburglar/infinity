@@ -72,3 +72,32 @@ fn policy_accepts_wide_quantities_and_rejects_aggregate_overflow() {
     }
     assert!(parse(r#"{"type_id":10,"mode":"fixed_all","entries":[{"type_id":11,"quantity":9223372036854775807},{"type_id":11,"quantity":1}]}"#).is_err());
 }
+
+#[test]
+fn ordinary_opening_requires_exact_fixed_results_not_preview_candidates() {
+    use crate::crates::{Choice, Definition, Unavailable};
+
+    for text in [
+        r#"{"type_id":10,"mode":"random_weighted","draws":1,"entries":[{"type_id":11,"quantity":1,"probability":1}]}"#,
+        r#"{"type_id":10,"mode":"fixed_weighted","entries":[{"type_id":11,"quantity":1,"probability":1}]}"#,
+        r#"{"type_id":10,"mode":"race_based","entries":[{"type_id":11,"quantity":1}]}"#,
+        r#"{"type_id":10,"mode":"fixed_all","entries":[{"type_id":11,"quantity_min":1,"quantity_max":2}]}"#,
+        r#"{"type_id":10,"mode":"fixed_all","entries":[{"type_id":11,"quantity":1,"race":"Amarr"}]}"#,
+    ] {
+        let definition = Definition {
+            type_id: 10, splash: String::new(), native: None,
+            policy: parse(text).unwrap().remove(&10), unavailable: None,
+            authored_special: false,
+        };
+        assert_eq!(definition.preview(false, Some(RACE_AMARR)).unwrap().len(), 1);
+        assert_eq!(definition.ordinary_rewards(), Err(Unavailable::Metadata));
+    }
+    let definition = Definition {
+        type_id: 10, splash: String::new(), native: None, unavailable: None,
+        policy: parse(r#"{"type_id":10,"mode":"fixed_all","entries":[{"type_id":11,"quantity":2,"soulbound":true}]}"#).unwrap().remove(&10),
+        authored_special: false,
+    };
+    assert_eq!(definition.ordinary_rewards(), Ok(vec![
+        Choice { type_id: 11, quantity: 2, soulbound: true },
+    ]));
+}

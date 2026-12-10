@@ -13,7 +13,7 @@ fn capture_identity(client: &Client) -> (i64, i64, i64, i64) {
 
 async fn navigation_skill_priming(client: &mut Client, objects: &mut BTreeMap<String, Json>) -> Json {
     let identity = capture_identity(client);
-    let call = Call { service: crate::services::skills::SKILL_HANDLER, method: "GetSkills",
+    let call = Call { request: None, service: crate::services::skills::SKILL_HANDLER, method: "GetSkills",
         args: &[], kwargs: &Value::None, bound: true, bind_params: None };
     let result = crate::services::dispatch(client, &call).await;
     let observed_at = infinity_core::time::filetime_now();
@@ -275,7 +275,7 @@ async fn real_service_case(
         client.session.apply(vec![("charid", Value::Int(row.character)), ("shipid", Value::Int(row.ship)),
             ("solarsystemid", Value::Int(system)), ("solarsystemid2", Value::Int(system)), ("corpid", Value::Int(1))]);
         world.register_pilot(row.character, client.notify_tx.clone());
-        let call = Call { service: "dogmaIM", method: "ShipGetInfo", args: &[], kwargs: &Value::None, bound: false, bind_params: None };
+        let call = Call { request: None, service: "dogmaIM", method: "ShipGetInfo", args: &[], kwargs: &Value::None, bound: false, bind_params: None };
         let info = crate::services::dispatch(&mut client, &call).await.unwrap();
         let mut objects = BTreeMap::new();
         let primed = priming(&info, &mut objects);
@@ -317,7 +317,7 @@ async fn real_service_case(
     }).await.expect("pre-warp scene");
 
     let args = [Value::str("item"), Value::Int(target_id)];
-    let call = Call { service: "beyonce", method: "CmdWarpToStuff", args: &args, kwargs: &Value::None, bound: false, bind_params: None };
+    let call = Call { request: None, service: "beyonce", method: "CmdWarpToStuff", args: &args, kwargs: &Value::None, bound: false, bind_params: None };
     let dispatch_identity = capture_identity(&seats[0].1);
     if name == "full" { assert_eq!(initial_identity, Some(dispatch_identity)); }
     let issued_at = infinity_core::time::filetime_now();
@@ -330,7 +330,7 @@ async fn real_service_case(
         "ship_id":rows[0].ship, "system_id":system, "issued_at_filetime":issued_at,
         "outcome":{"kind":"return","value_marshaled_hex":hex(&marshal::dumps(&result))}})];
     if name == "cancel" {
-        let stop = Call { service: "beyonce", method: "CmdStop", args: &[], kwargs: &Value::None, bound: false, bind_params: None };
+        let stop = Call { request: None, service: "beyonce", method: "CmdStop", args: &[], kwargs: &Value::None, bound: false, bind_params: None };
         let at = infinity_core::time::filetime_now();
         let outcome = crate::services::dispatch(&mut seats[0].1, &stop).await.unwrap();
         assert_eq!(outcome, Value::None);

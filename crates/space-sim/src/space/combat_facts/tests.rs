@@ -29,8 +29,8 @@ fn ledger(capacity: usize) -> CombatFacts {
 }
 
 #[test]
-fn repeated_hits_merge_exactly_without_new_keys() {
-    let mut facts = ledger(3);
+fn repeated_hits_merge_exactly_and_retain_bounded_actions() {
+    let mut facts = ledger(103);
     let target = entity(11, Some(2));
     for sequence in 0..100 {
         facts.reserve_attempt(&source(sequence)).unwrap();
@@ -38,7 +38,7 @@ fn repeated_hits_merge_exactly_without_new_keys() {
         facts.commit_damage(&mut reservation, &target, [0.5, 0.0, 0.0], false).unwrap();
         facts.release(reservation);
     }
-    assert_eq!(facts.key_count(), 1);
+    assert_eq!(facts.key_count(), 101);
     let sum = &facts.slots.iter().flatten().next().unwrap().sum;
     assert_eq!(sum.occurrences(), 100);
     assert_eq!(sum.to_amount().coefficient, "25");
@@ -61,7 +61,7 @@ fn damage_and_fanout_reserve_all_missing_keys_or_none() {
     facts.reserve_attempt(&source(1)).unwrap();
     let mut targets = [ReservedTarget::new(target, [1.0, 0.0, 0.0], ()), ReservedTarget::new(other, [1.0, 0.0, 0.0], ())];
     assert!(matches!(facts.reserve_damage_union(source(1), &mut targets, 10), Err(Refusal::Full)));
-    assert_eq!(facts.key_count(), 1);
+    assert_eq!(facts.key_count(), 2);
 }
 
 #[test]
@@ -77,20 +77,20 @@ fn fanout_preflight_refuses_invalid_victim_before_any_aggregate() {
 }
 #[test]
 fn duplicate_target_commit_cannot_partially_add_layers() {
-    let mut facts = ledger(3);
+    let mut facts = ledger(4);
     let target = entity(11, Some(2));
     facts.reserve_attempt(&source(0)).unwrap();
     let mut reservation = facts.reserve_damage(source(0), &target, 10).unwrap();
     facts.commit_damage(&mut reservation, &target, [1.0, 2.0, 0.0], false).unwrap();
     assert!(matches!(facts.commit_damage(&mut reservation, &target, [1.0, 2.0, 1.0], false), Err(Refusal::Replay)));
     facts.release(reservation);
-    assert_eq!(facts.key_count(), 2);
+    assert_eq!(facts.key_count(), 3);
     assert!(facts.slots.iter().flatten().all(|slot| slot.sum.occurrences() == 1));
 }
 
 #[test]
 fn lethal_is_owned_and_rollback_keeps_prior_aggregate() {
-    let mut facts = ledger(3);
+    let mut facts = ledger(5);
     let target = entity(11, Some(2));
     facts.reserve_attempt(&source(0)).unwrap();
     let mut first = facts.reserve_damage(source(0), &target, 10).unwrap();
@@ -139,7 +139,7 @@ fn utc_gap_closes_once_at_actual_observation() {
 
 #[test]
 fn same_key_reservations_keep_slot_until_both_release() {
-    let mut facts = ledger(3);
+    let mut facts = ledger(5);
     let target = entity(11, Some(2));
     facts.reserve_attempt(&source(0)).unwrap();
     facts.reserve_attempt(&source(1)).unwrap();
@@ -147,22 +147,22 @@ fn same_key_reservations_keep_slot_until_both_release() {
     let mut second = facts.reserve_damage(source(1), &target, 10).unwrap();
     facts.commit_damage(&mut first, &target, [1.0, 0.0, 0.0], false).unwrap();
     facts.release(first);
-    assert_eq!(facts.key_count(), 3);
+    assert_eq!(facts.key_count(), 5);
     facts.commit_damage(&mut second, &target, [2.0, 0.0, 0.0], false).unwrap();
     facts.release(second);
-    assert_eq!(facts.key_count(), 1);
+    assert_eq!(facts.key_count(), 3);
     assert_eq!(facts.slots.iter().flatten().next().unwrap().sum.to_amount().coefficient, "3");
 }
 
 #[test]
 fn remote_hull_repair_is_accepted() {
-    let mut facts = ledger(1);
+    let mut facts = ledger(2);
     let target = entity(11, Some(2));
     facts.reserve_attempt(&source(0)).unwrap();
     let mut reservation = facts.reserve_remote_repair(source(0), &target, HpLayer::Hull, 10).unwrap();
     facts.commit_remote_repair(&mut reservation, &target, HpLayer::Hull, 1.0).unwrap();
     facts.release(reservation);
-    assert_eq!(facts.key_count(), 1);
+    assert_eq!(facts.key_count(), 2);
 }
 
 #[test]
@@ -239,7 +239,7 @@ fn transfer_copies_scope_until_retired_source_finishes() {
 
 #[test]
 fn conduit_scope_reservation_aborts_without_changing_qualification_or_unrelated_work() {
-    let mut facts = ledger(3);
+    let mut facts = ledger(4);
     let (old, _) = facts.close_character_boundary(2, 10).unwrap();
     let scopes = [(2, boundaries::Boundary { epoch: 20, at: 20 }),
         (3, boundaries::Boundary { epoch: 30, at: 30 })];
@@ -274,7 +274,7 @@ fn repeated_membership_churn_recycles_scope_receipts() {
 
 #[test]
 fn source_scope_rejects_subject_rebinding_and_impact_spoof() {
-    let mut facts = ledger(3);
+    let mut facts = ledger(4);
     let original = source(0);
     facts.reserve_attempt(&original).unwrap();
     let mut other = source(1);

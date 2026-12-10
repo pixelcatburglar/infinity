@@ -40,7 +40,7 @@ async fn real_host_assigns_thirteen_once_under_concurrent_ensure() {
     let fixture = crate::services::tests::fixture::create(&db).await.unwrap();
     let (pilot, _pilot_rx) = tokio::sync::mpsc::unbounded_channel();
     world.register_pilot(fixture.character, pilot);
-    world.set_online_session(fixture.character, Some(infinity_core::session::OnlineSession {
+    world.set_online_session(fixture.character, Some(infinity_core::session::OnlineSession { corp_account_key: None,
         character_id: fixture.character, user_id: Some(fixture.account), session_id: 1, ship_id: None, station_id: None,
         system_id: None, corporation_id: None, alliance_id: None, faction_id: None, fleet_id: None, role: 0, corporation_role: 0,
     }));

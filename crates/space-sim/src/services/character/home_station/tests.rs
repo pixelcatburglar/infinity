@@ -34,7 +34,7 @@ async fn dormant(db: &crate::db::Db, owner: i64, location: i64, kind: i32) -> (i
 
 /// The unbound `home_station.self_destruct_clone` call.
 async fn call(client: &mut Client, args: &[Value], kwargs: &Value, bound: bool) -> CallResult {
-    crate::services::dispatch(client, &Call { service: "home_station", method: "self_destruct_clone", args, kwargs, bound, bind_params: None }).await
+    crate::services::dispatch(client, &Call { request: None, service: "home_station", method: "self_destruct_clone", args, kwargs, bound, bind_params: None }).await
 }
 
 /// The refusal text of a CustomNotify result.

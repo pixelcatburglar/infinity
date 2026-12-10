@@ -52,7 +52,7 @@ async fn nested_parts(f: &crate::services::drones::tests::fixture::Fixture) -> P
     // An unrelated reservation: weapon module fitted on the survivor hull,
     // source stack inside it. It must survive destruction untouched.
     let sentinel_module = creation::rookie_ship(&f.db, module_type, f.owner, sentinel_source, flag).await.unwrap();
-    let survivor_reservation = pending_reloads::insert(&f.db, f.owner, sentinel_source, sentinel_module, flag, charge_type, 1, FLAG_CARGO, sentinel_source).await.unwrap();
+    let survivor_reservation = pending_reloads::insert(&f.db, f.owner, sentinel_source, sentinel_module, flag, charge_type, 1, FLAG_CARGO, sentinel_source, None).await.unwrap();
     // Attachments on deep members: overrides, dirt, skin licence+application,
     // configuration, dynamic provenance, blueprint state, insurance, charges,
     // banks and doomed reservations.
@@ -67,10 +67,10 @@ async fn nested_parts(f: &crate::services::drones::tests::fixture::Fixture) -> P
     f.db.execute("INSERT INTO game.blueprints (item_id,runs) VALUES ($1,$2)", &[&cargo, &3_i32]).await.unwrap();
     infinity_storage::dao::insurance::insure(&f.db, hull, f.owner, 0, 1.0, 1, 2).await.unwrap();
     infinity_storage::dao::insurance::insure(&f.db, f.ship, f.owner, 0, 1.0, 1, 2).await.unwrap();
-    infinity_storage::dao::items::combat::apply_loads(&f.db, f.ship, &[(module, flag, charge_type, 4, 0)]).await.unwrap();
+    assert!(infinity_storage::dao::items::combat::apply_loads(&f.db, f.ship, &[(module, flag, charge_type, 4, 0, None)]).await.unwrap());
     f.db.execute("INSERT INTO game.weapon_banks (ship_id,master_id,slave_id) VALUES ($1,$2,$3)", &[&hull, &module, &module]).await.unwrap();
-    let reservation = pending_reloads::insert(&f.db, f.owner, f.ship, module, flag, charge_type, 2, FLAG_CARGO, sentinel_source).await.unwrap();
-    let doomed_sourced = pending_reloads::insert(&f.db, f.owner, f.ship, module, flag, charge_type, 1, FLAG_CARGO, cargo).await.unwrap();
+    let reservation = pending_reloads::insert(&f.db, f.owner, f.ship, module, flag, charge_type, 2, FLAG_CARGO, sentinel_source, None).await.unwrap();
+    let doomed_sourced = pending_reloads::insert(&f.db, f.owner, f.ship, module, flag, charge_type, 1, FLAG_CARGO, cargo, None).await.unwrap();
     // Historical and licensed sentinels that must survive destruction.
     f.db.execute("INSERT INTO game.char_notes (char_id,item_id,note) VALUES ($1,$2,$3)", &[&f.owner, &module, &"deep note".to_owned()]).await.unwrap();
     Parts { foreign, hull, outer, middle, module, cargo, charge_type, sentinel_source, sentinel_module, reservation, survivor_reservation, doomed_sourced }
@@ -86,7 +86,7 @@ fn snapshot(ship: i64, owner: i64, kind: i32) -> FirstLethalSnapshot {
     let victim = CombatEntity { item_id: ship, type_id: kind, incarnation: [ship as u8; 16], character_id: None,
         corporation_id: None, alliance_id: None, faction_id: None };
     FirstLethalSnapshot { token: 9, item_id: ship, condition: Condition {
-        stats: ShipStats { max: [1.0; 3], resonance: [[1.0; 4]; 3], shield_tau_ms: 0.0 },
+        stats: ShipStats { max: [1.0; 3], resonance: [[1.0; 4]; 3], shield_tau_ms: 0.0, shield_uniformity: 1.0 },
         now: [0.0; 3], shield_at: 1 }, contributions: vec![], undo_contributions: vec![],
         source: Default::default(), position: [0.0; 3], identity: None, owner_id: owner, corp_id: 1,
         is_drone: false, is_npc: false, expected_online_session: None, kind: Some(kind), lethal_at: infinity_core::time::filetime_now(),
@@ -277,7 +277,7 @@ async fn reservation_drift_retries_whole_loss_once_and_publishes_once() {
                 blocked.expect("first attempt did not reach the held item fence");
             }
         }
-        let inserted_id = pending_reloads::insert(&f.db, f.owner, f.ship, parts.module, infinity_core::consts::FLAG_FITTING_FIRST, parts.charge_type, 1, FLAG_CARGO, parts.cargo).await.unwrap();
+        let inserted_id = pending_reloads::insert(&f.db, f.owner, f.ship, parts.module, infinity_core::consts::FLAG_FITTING_FIRST, parts.charge_type, 1, FLAG_CARGO, parts.cargo, None).await.unwrap();
         holder.rollback().await.unwrap();
         let outcome = tokio::time::timeout(Duration::from_secs(60), op).await.unwrap();
         assert!(outcome.unwrap());

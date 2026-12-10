@@ -16,8 +16,6 @@ use infinity_core::messages;
 use crate::db::Db;
 use crate::services::combat::{self, Ctx, ATTR_DAMAGE};
 use crate::services::combat::damage;
-use crate::services::fit::{Fit};
-use infinity_dogma::Key;
 use infinity_service::call::{user_error, CallError};
 use crate::space::{dist, Ball, System, World, MODE_WARP};
 use infinity_core::vector::V3;
@@ -208,14 +206,13 @@ pub(crate) async fn apply_npc(
 ) -> Result<(), CallError> {
     let source = me.id;
     let hostile = victim.id;
-    let sde = world.sde().clone();
     let Some((targets, raw, weapon)) = world.with(system, move |s| {
         if !s.npc_projection_valid(source, hostile, generation) { return None; }
         let me = s.sampled_ball(source)?;
         if me.mode == MODE_WARP { return None; }
-        let fit = Fit::for_space_type(sde, me.type_id, s.projections_on(source));
-        let radius = fit.dogma.value(Key::Ship, ATTR_EMP_FIELD_RANGE);
-        let raw = ATTR_DAMAGE.map(|attr| fit.dogma.value(Key::Ship, attr).max(0.0));
+        let (radius, raw) = s.with_combat_fit(source, |fit, key, _| (
+            fit.dogma.value(key, ATTR_EMP_FIELD_RANGE),
+            ATTR_DAMAGE.map(|attr| fit.dogma.value(key, attr).max(0.0))))?;
         Some((victims(s, source, me.pos, radius), raw, me.type_id))
     }).await.flatten() else { return Ok(()) };
     apply_damage_guarded(db, world, system, weapon, targets, DamageApplication::Fixed(raw),

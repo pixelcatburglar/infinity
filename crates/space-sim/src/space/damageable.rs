@@ -49,6 +49,7 @@ impl DamageableProjectile {
             max: [0.0, 0.0, base(ATTR_STRUCTURE_HP)],
             resonance: [[1.0; 4], [1.0; 4], ATTR_STRUCTURE_RESONANCE.map(base)],
             shield_tau_ms: 0.0,
+            shield_uniformity: 1.0,
         })
     }
 

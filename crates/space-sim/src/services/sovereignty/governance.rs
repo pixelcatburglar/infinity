@@ -6,12 +6,12 @@ use super::{lifecycle, notifications, policy, stale_error as stale, CapitalPubli
 
 pub(crate) enum PreparedAllianceChange {
     NoOwnershipChange,
-    OwnershipChange { hubs: Vec<structures::HubRow>, targets: Vec<capture::CaptureRow>, owned: Vec<systems::SystemRow>, expected: policy_dao::PolicyRow, plan: PolicyPlan, pin: PinnedPolicy },
+    OwnershipChange { hubs: Vec<structures::HubRow>, targets: Vec<capture::CaptureRow>, owned: Vec<systems::SystemRow>, expected: policy_dao::PolicyRow, plan: PolicyPlan, pin: PinnedPolicy, skyhooks: Vec<crate::services::skyhooks::transitions::Prepared> },
 }
 
 pub enum AdmittedAllianceChange {
     NoOwnershipChange,
-    OwnershipChange { hubs: Vec<structures::HubRow>, targets: Vec<capture::CaptureRow>, owned: Vec<systems::SystemRow>, expected: policy_dao::PolicyRow, plan: PolicyPlan, admission: OwnedAdmission, actor: Option<i64>, neutral_owner: i64 },
+    OwnershipChange { hubs: Vec<structures::HubRow>, targets: Vec<capture::CaptureRow>, owned: Vec<systems::SystemRow>, expected: policy_dao::PolicyRow, plan: PolicyPlan, admission: OwnedAdmission, actor: Option<i64>, neutral_owner: i64, skyhooks: Vec<crate::services::skyhooks::transitions::Prepared>, sde: std::sync::Arc<infinity_sde::Sde> },
 }
 
 
@@ -25,7 +25,9 @@ pub(crate) async fn prepare(ex: &(impl Executor + ?Sized), corporation: i64, now
     }
     let mut hubs = Vec::with_capacity(systems.len());
     let mut targets = Vec::with_capacity(systems.len());
+    let mut skyhooks = Vec::with_capacity(systems.len());
     for row in &systems {
+        skyhooks.push(crate::services::skyhooks::transitions::prepare(ex, row.system_id).await?);
         let mut snapshots = structures::snapshots(ex, Some(row.system_id), None).await.map_err(db_err)?;
         if snapshots.len() != 1 || snapshots[0].system != *row {
             if systems::read(ex, row.system_id).await.map_err(db_err)?.as_ref() != Some(row) { return Err(stale()); }
@@ -49,20 +51,18 @@ pub(crate) async fn prepare(ex: &(impl Executor + ?Sized), corporation: i64, now
     let expected = policy_dao::read(ex, alliance).await.map_err(db_err)?
         .ok_or_else(|| db_err(anyhow::anyhow!("claimed Hub policy missing")))?;
     let pin = lua::content_policy("sovereignty")?;
-    let plan = match expected.current_capital_system.filter(|capital| systems.iter().any(|row| row.system_id == *capital)) {
-        Some(system) => policy::prepare_loss(&pin, &expected, &owned, system, now)?,
-        None => PolicyPlan::Unchanged,
-    };
-    Ok(PreparedAllianceChange::OwnershipChange { hubs, targets, owned, expected, plan, pin })
+    let remaining: Vec<_> = owned.iter().filter(|row| !systems.iter().any(|lost| lost.system_id == row.system_id)).cloned().collect();
+    let plan = PolicyPlan::Council(pin.council("ownership", &expected, &remaining, None, None, now)?);
+    Ok(PreparedAllianceChange::OwnershipChange { hubs, targets, owned, expected, plan, pin, skyhooks })
 }
 
 pub(crate) fn admit(world: &World, prepared: PreparedAllianceChange, actor: Option<i64>) -> Result<AdmittedAllianceChange, CallError> {
     match prepared {
         PreparedAllianceChange::NoOwnershipChange => Ok(AdmittedAllianceChange::NoOwnershipChange),
-        PreparedAllianceChange::OwnershipChange { hubs, targets, owned, expected, plan, pin } => {
+        PreparedAllianceChange::OwnershipChange { hubs, targets, owned, expected, plan, pin, skyhooks } => {
             if !crate::space::sovereignty::is_ready(world) { return Err(stale()); }
             let admission = lua::admit_content(&pin)?;
-            Ok(AdmittedAllianceChange::OwnershipChange { hubs, targets, owned, expected, plan, admission, actor, neutral_owner: world.sde().sovereignty.hub().deploy.default_owner })
+            Ok(AdmittedAllianceChange::OwnershipChange { hubs, targets, owned, expected, plan, admission, actor, neutral_owner: world.sde().sovereignty.hub().deploy.default_owner, skyhooks, sde: world.sde().clone() })
         }
     }
 }
@@ -72,13 +72,15 @@ pub(crate) async fn apply<X: Send>(ex: &(impl Executor + ?Sized), outbox: &mut O
     let current = systems::for_corporation(ex, corporation).await.map_err(db_err)?;
     match admitted {
         AdmittedAllianceChange::NoOwnershipChange => if !current.is_empty() { return Err(stale()); },
-        AdmittedAllianceChange::OwnershipChange { hubs, targets, owned, expected, plan, admission, actor, neutral_owner } => {
+        AdmittedAllianceChange::OwnershipChange { hubs, targets, owned, expected, plan, admission, actor, neutral_owner, skyhooks, sde } => {
             if current != hubs.iter().map(|hub| hub.system.clone()).collect::<Vec<_>>() { return Err(stale()); }
             let locked_policy = policy_dao::lock(ex, expected.alliance_id).await.map_err(db_err)?;
             if locked_policy != *expected || systems::for_alliance(ex, expected.alliance_id).await.map_err(db_err)? != *owned { return Err(stale()); }
+            let workforce = crate::services::skyhooks::transitions::prelock_all(ex, skyhooks).await?;
             for hub in hubs {
                 if systems::lock(ex, hub.system.system_id).await.map_err(db_err)? != hub.system { return Err(stale()); }
             }
+            for boundary in skyhooks { crate::services::skyhooks::transitions::apply(ex, outbox, boundary, now).await?; }
             let updated_policy = policy::apply(ex, expected, plan, now).await?;
             let mut publications = Vec::with_capacity(hubs.len());
             for (hub, prepared_target) in hubs.iter().zip(targets) {
@@ -87,6 +89,7 @@ pub(crate) async fn apply<X: Send>(ex: &(impl Executor + ?Sized), outbox: &mut O
                 let target = capture::read(ex, hub.structure.item_id).await.map_err(db_err)?.ok_or_else(stale)?;
                 if target.content_namespace != prepared_target.content_namespace || target.content_version != prepared_target.content_version { return Err(stale()); }
                 let key = format!("alliance-change:{}:{}", hub.structure.item_id, hub.system.revision);
+                super::campaigns::cancel(ex, outbox, hub.structure.item_id, now).await?;
                 let result = lifecycle::neutralize_locked(ex, hub, &target, *neutral_owner, admission.policy(), now, *actor, &key).await?;
                 let after = result.publication.hub.clone();
                 notifications::transition(ex, outbox, &notifications::HubTransition {
@@ -95,7 +98,8 @@ pub(crate) async fn apply<X: Send>(ex: &(impl Executor + ?Sized), outbox: &mut O
                 }).await?;
                 publications.push(result.publication);
             }
-            outbox.sovereignty(CommittedPublication { hubs: publications, capitals: vec![CapitalPublication::new(updated_policy, expected.current_capital_system)], ..Default::default() });
+            skyhooks.first().ok_or_else(stale)?.reconcile(ex, outbox, workforce, sde).await?;
+            outbox.sovereignty(CommittedPublication { hubs: publications, capitals: vec![CapitalPublication::new(updated_policy, expected)], ..Default::default() });
         }
     }
     Ok(())
@@ -108,10 +112,19 @@ pub(crate) async fn close_empty<X: Send>(ex: &(impl Executor + ?Sized), outbox: 
     if policy_dao::read(ex, alliance).await.map_err(db_err)?.is_none() { return Ok(()); }
     let mut current = policy_dao::lock(ex, alliance).await.map_err(db_err)?;
     if !policy_dao::retire_empty(ex, alliance, current.revision).await.map_err(db_err)? { return Err(stale()); }
-    let previous = current.current_capital_system;
+    crate::scheduler::cancel(ex, &super::jobs::policy_id(alliance)).await.map_err(db_err)?;
+    crate::scheduler::cancel(ex, &super::windows::id(alliance)).await.map_err(db_err)?;
+    let previous = current.clone();
     current.current_capital_system = None;
     current.capital_change_not_before = None;
+    current.pending_capital_system = None;
+    current.pending_capital_epoch = None;
+    current.pending_effective_at = None;
+    current.pending_content_version = None;
+    current.pending_prime_hour = None;
+    current.prime_valid_after = None;
+    current.prime_content_version = None;
     current.revision += 1;
-    outbox.sovereignty(CommittedPublication { capitals: vec![CapitalPublication::new(current, previous)], ..Default::default() });
+    outbox.sovereignty(CommittedPublication { capitals: vec![CapitalPublication::new(current, &previous)], ..Default::default() });
     Ok(())
 }

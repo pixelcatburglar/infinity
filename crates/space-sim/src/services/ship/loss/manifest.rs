@@ -2,6 +2,8 @@
 //! distinct from the larger lock union, which may contain external reservation
 //! sources, medical rows and escaped ships. Loaded charges are read after the
 //! actor's pending absolute quantities have been settled.
+//! Dropped physical items retain binding identity; materialized loaded charges
+//! retain the binding captured before the lost hull's charge rows are deleted.
 //!
 //! The client kill report represents these facts separately; this module does
 //! not grant access, move custody or publish space state.
@@ -23,6 +25,7 @@ pub(super) struct Charge {
     pub owner: i64,
     pub flag: i32,
     pub type_id: i32,
+    pub binding_owner: Option<i64>,
     pub dropped: i64,
     pub destroyed: i64,
 }
@@ -112,7 +115,7 @@ impl Manifest {
                 super::drops::dropped_units(seed, (index as u64) ^ (1_u64 << 63), charge.quantity, probability)
             } else { 0 };
             charges.push(Charge { ship: charge.ship, owner, flag: charge.flag, type_id: charge.type_id,
-                dropped, destroyed: charge.quantity - dropped });
+                binding_owner: charge.binding_owner, dropped, destroyed: charge.quantity - dropped });
         }
         Ok(Self { items, charges })
     }
@@ -216,7 +219,7 @@ impl Manifest {
                 item_id: row.item_id, type_id: row.type_id, owner_id: row.owner_id,
                 location_id: row.location_id, flag_id: row.flag_id, quantity: item.dropped,
                 singleton: row.singleton, group_id: i64::from(ty.group_id.unwrap_or(0)),
-                category_id: i64::from(ty.category_id.unwrap_or(0)), custom_info: None,
+                category_id: i64::from(ty.category_id.unwrap_or(0)), custom_info: None, binding_owner: row.binding_owner,
             };
             if !inventory::move_item(ex, &loaded, wreck, FLAG_CARGO, row.owner_id, row.singleton).await.map_err(db_err)? {
                 return Err(db_err(infinity_storage::Error::StaleSnapshot("loss drop custody changed")));
@@ -224,7 +227,10 @@ impl Manifest {
         }
         for charge in &self.charges {
             if charge.dropped <= 0 { continue; }
-            transfers::insert(ex, charge.type_id, charge.owner, wreck, FLAG_CARGO, charge.dropped).await.map_err(db_err)?;
+            let item = transfers::insert(ex, charge.type_id, charge.owner, wreck, FLAG_CARGO, charge.dropped).await.map_err(db_err)?;
+            if let Some(owner) = charge.binding_owner {
+                infinity_storage::dao::items::soul_bound::bind(ex, item, owner).await.map_err(db_err)?;
+            }
         }
         Ok(())
     }

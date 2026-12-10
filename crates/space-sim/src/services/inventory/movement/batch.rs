@@ -5,6 +5,8 @@
 //! Only foreign roots lacking loot rights need a pre-lock consequence verdict.
 //! Their organization facts are captured in one actor turn and refreshed under
 //! the law fence after lock acquisition; all moves retain locked authorization.
+//! Own active-ship deposits share the single-move compression rule and retain
+//! this batch's single transaction, including transient taken slices.
 use super::*;
 use std::collections::{BTreeMap, BTreeSet};
 use crate::services::inventory::{npc_loot, notifications::Audience};
@@ -182,14 +184,21 @@ async fn execute(
     holds.project_items(&mut items);
     let settle = holds.settlement();
     let _law = crate::services::crimewatch::law::LawCold::acquire(world).await;
-    let orgs = if let Some(system) = system.filter(|_| !org_roots.is_empty()) {
-        world.with(system, move |s| {
-            let now = infinity_core::time::filetime_now();
-            org_roots.into_iter().map(|root| s.loot_orgs(char_id, root, now).map(|orgs| (root, orgs))).collect::<Result<BTreeMap<_, _>, _>>()
-        }).await.ok_or_else(npc_loot::denied)??
-    } else { BTreeMap::new() };
-    let mut guards = if transient.is_empty() { Vec::new() } else {
-        npc_loot::batch::claim(world, *identity, system.ok_or_else(npc_loot::denied)?, &transient, location).await?
+    let prepared = async {
+        let orgs = if let Some(system) = system.filter(|_| !org_roots.is_empty()) {
+            world.with(system, move |s| {
+                let now = infinity_core::time::filetime_now();
+                org_roots.into_iter().map(|root| s.loot_orgs(char_id, root, now).map(|orgs| (root, orgs))).collect::<Result<BTreeMap<_, _>, _>>()
+            }).await.ok_or_else(npc_loot::denied)??
+        } else { BTreeMap::new() };
+        let guards = if transient.is_empty() { Vec::new() } else {
+            npc_loot::batch::claim(world, *identity, system.ok_or_else(npc_loot::denied)?, &transient, location).await?
+        };
+        Ok::<_, CallError>((orgs, guards))
+    }.await;
+    let (orgs, mut guards) = match prepared {
+        Ok(prepared) => prepared,
+        Err(error) => return holds.finish(db, world, Err(error), &[]).await,
     };
     let claims: Vec<_> = guards.iter().map(|guard| guard.claim().clone()).collect();
     let mut depot_writes = BTreeMap::new();
@@ -198,8 +207,12 @@ async fn execute(
     }
     if let Some(root) = reach.depot_root(location) { depot_writes.entry(root.item_id).or_insert(super::super::deployable_access::DepotCapability::Add); }
     let depot_writes: Vec<_> = depot_writes.into_iter().collect();
-    if reach.refresh_depots(world, &depot_writes, false).await.is_none() { return Err(npc_loot::denied()); }
+    if reach.refresh_depots(world, &depot_writes, false).await.is_none() {
+        return holds.finish(db, world, Err(npc_loot::denied()), &[]).await;
+    }
     let accessed: Vec<_> = depot_writes.iter().filter_map(|&(id, _)| reach.depot(id)).collect();
+    let auto_compression = auto_compression::AutoCompression::capture(identity, world, sde, system, location, flag,
+        items.iter().chain(transient.iter().map(|npc| &npc.item)).map(|item| item.type_id)).await;
     let claims_op = claims.clone();
     let (sde_op, container_op, identity_op) = (sde.clone(), container.clone(), *identity);
     let (world_dispatch, sender_dispatch, pending_dispatch) = (world.clone(), sender.clone(), pending.clone());
@@ -209,6 +222,7 @@ async fn execute(
     let result = db.transaction(move |tx, outbox: &mut Outbox<MoveEffect>| {
         let (sde, container, pending) = (sde_op.clone(), container_op.clone(), pending.clone());
         let inputs = inputs.clone();
+        let auto_compression = auto_compression.clone();
         Box::pin(async move {
             let (items, lineages, reach, audience, claims, orgs, settle, preparations) = &*inputs;
             let mut preparations: BTreeMap<_, _> = preparations.iter().map(|(&id, value)| (id, value.fresh_attempt())).collect();
@@ -265,7 +279,7 @@ async fn execute(
                     return Err(CallError::User { msg: messages::MSG_CAN_NOT_PLACE_ACTIVE_SHIP_IN_ANOTHER_HANGAR.into(), dict: vec![] });
                 }
                 if item.singleton && super::super::secure::secure_type(&sde, item.type_id) {
-                    super::super::secure::check(tx, item.item_id, item.owner_id, char_id, secure_session, super::super::secure::GENERAL).await?;
+                    super::super::secure::check_open(tx, &sde, item.item_id, item.owner_id, char_id, secure_session).await?;
                 }
                 let rows = &lineages[&item.location_id];
                 let root = rows.iter().find(|row| debris.contains_key(&row.item_id)).map_or(item.location_id, |row| row.item_id);
@@ -285,11 +299,19 @@ async fn execute(
             let mut consequence = false;
             let mut cargo_changed = !slices.is_empty() && infinity_service::inventory::is_cycle_cargo_flag(flag);
             for (item, (destination, custody, owed)) in items.iter().zip(moves) {
-                let moved = move_core(tx, &sde, outbox, item, &destination, None, custody, &locks, preparations.get_mut(&item.item_id), Some(&audience), char_id).await?.ok_or_else(npc_loot::denied)?;
-                let updated = Item { location_id: destination.location, flag_id: destination.flag, owner_id: destination.item_owner, ..item.clone() };
-                let mut changes = vec![(IX_LOCATION_ID, Value::Int(item.location_id)), (IX_FLAG, Value::Int(i64::from(item.flag_id)))];
-                if item.owner_id != updated.owner_id { changes.push((IX_OWNER_ID, Value::Int(item.owner_id))); }
-                audience.item_change(outbox, item, &updated, changes, char_id);
+                let compressed = auto_compression.applies(item);
+                cargo_changed |= compressed && infinity_service::inventory::is_cycle_cargo_flag(flag);
+                let moved = if compressed {
+                    auto_compression::move_compressed(tx, &sde, outbox, item, &destination, None, custody, &locks, Some(&audience), char_id).await?
+                } else {
+                    move_core(tx, &sde, outbox, item, &destination, None, custody, &locks, preparations.get_mut(&item.item_id), Some(&audience), char_id).await?.ok_or_else(npc_loot::denied)?
+                };
+                if !compressed {
+                    let updated = Item { location_id: destination.location, flag_id: destination.flag, owner_id: destination.item_owner, ..item.clone() };
+                    let mut changes = vec![(IX_LOCATION_ID, Value::Int(item.location_id)), (IX_FLAG, Value::Int(i64::from(item.flag_id)))];
+                    if item.owner_id != updated.owner_id { changes.push((IX_OWNER_ID, Value::Int(item.owner_id))); }
+                    audience.item_change(outbox, item, &updated, changes, char_id);
+                }
                 if item.location_id != destination.location || item.flag_id != destination.flag || item.owner_id != destination.item_owner {
                     cargo_changed |= (!item.singleton && (infinity_service::inventory::is_cycle_cargo_flag(item.flag_id)
                         || infinity_service::inventory::is_cycle_cargo_flag(flag))) || custody == Custody::TakeSubtree;
@@ -304,11 +326,14 @@ async fn execute(
             }
             for (slice, claim) in slices {
                 let destination = destination.as_ref().ok_or_else(npc_loot::denied)?;
-                npc_loot::taken::move_taken(tx, &sde, outbox, &slice, destination, &locks, Some(&audience), char_id, &claim).await?.ok_or_else(npc_loot::denied)?;
-                let updated = Item { location_id: destination.location, flag_id: destination.flag, owner_id: destination.item_owner, ..slice.clone() };
-                let mut changes = vec![(IX_LOCATION_ID, Value::Int(slice.location_id)), (IX_FLAG, Value::Int(i64::from(slice.flag_id)))];
-                if slice.owner_id != updated.owner_id { changes.push((IX_OWNER_ID, Value::Int(slice.owner_id))); }
-                audience.item_change(outbox, &slice, &updated, changes, char_id);
+                let compressed = auto_compression.applies(&slice);
+                npc_loot::taken::move_taken(tx, &sde, outbox, &slice, destination, &locks, Some(&audience), char_id, &claim, compressed).await?.ok_or_else(npc_loot::denied)?;
+                if !compressed {
+                    let updated = Item { location_id: destination.location, flag_id: destination.flag, owner_id: destination.item_owner, ..slice.clone() };
+                    let mut changes = vec![(IX_LOCATION_ID, Value::Int(slice.location_id)), (IX_FLAG, Value::Int(i64::from(slice.flag_id)))];
+                    if slice.owner_id != updated.owner_id { changes.push((IX_OWNER_ID, Value::Int(slice.owner_id))); }
+                    audience.item_change(outbox, &slice, &updated, changes, char_id);
+                }
             }
             if cargo_changed { settle.refresh_cargo_on_commit(outbox); }
             let mut empty_changes = Vec::new();

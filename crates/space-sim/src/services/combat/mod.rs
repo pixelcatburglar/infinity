@@ -53,7 +53,7 @@
 //! through the guarded damage path; it holds no combat state of its own.
 
 pub(crate) mod capacity;
-
+pub(crate) mod safe_logoff;
 use infinity_storage::dao::items::loading::{Item, ItemQuery};
 use infinity_service::items::load_items;
 use infinity_service::items::notify_item_removed; use infinity_service::items::notify_item_change;
@@ -642,13 +642,12 @@ pub(crate) fn forget_gm_spawn(world: &World, id: i64) {
 
 pub async fn spawn_npc(db: Db, world: Arc<World>, system: i64, id: i64, type_id: i32, owner: Option<i64>) -> Result<(), CallError> {
     let token = world.with(system, move |s| s.capture_ball(id)).await.flatten();
-    let stats = match npc_stats(&db, world.sde(), type_id).await {
-        Ok(stats) => Arc::new(stats),
-        Err(error) => {
-            world.with(system, move |s| { if token.is_some_and(|token| s.ball_token_current(token)) && !s.is_npc(id) { s.remove_ball(id); } }).await;
-            return Err(error);
-        }
-    };
+    let brain = prepare_npc_brain(db, &world, Arc::downgrade(&world), system, id, type_id, owner);
+    npc::install(&world, system, id, type_id, token, brain).await
+}
+/// Construct shared live/cold AI and effects without dispatching work or touching an actor.
+pub(crate) fn prepare_npc_brain(db: Db, world: &World, weak_world: std::sync::Weak<World>, system: i64, id: i64, type_id: i32, owner: Option<i64>) -> NpcBrain {
+    let stats = Arc::new(npc_stats_from_sde(world.sde(), type_id));
     let config = NpcConfig {
         scan_resolution: stats.scan_resolution,
         fly_range: stats.fly_range,
@@ -657,7 +656,6 @@ pub async fn spawn_npc(db: Db, world: Arc<World>, system: i64, id: i64, type_id:
         repairs: stats.repairs,
     };
     let mut brain = NpcBrain::new(owner, config, {
-        let weak_world = Arc::downgrade(&world);
         let sde = world.sde().clone();
         let effects: NpcEffects = Arc::new(move |s, action| -> Option<NpcFuture> {
             use super::effects::space_source::{PreparedCombatAttempt, SourceGuard};
@@ -698,6 +696,9 @@ pub async fn spawn_npc(db: Db, world: Arc<World>, system: i64, id: i64, type_id:
                 }
                 NpcAction::Repair => {}
             }
+            if matches!(action, NpcAction::Shot { .. } | NpcAction::Effect { .. }) {
+                crate::space::abyssal::vila_action(s, id);
+            }
             let db = db.clone();
             let weak_world = weak_world.clone();
             let stats = stats.clone();
@@ -726,10 +727,13 @@ pub async fn spawn_npc(db: Db, world: Arc<World>, system: i64, id: i64, type_id:
                             } else {
                                 let source = me.id;
                                 let target = victim.id;
-                                let Some(Some(projections)) = world.with(system, move |s|
-                                    s.npc_projection_valid(source, target, generation).then(|| s.projections_on(source))).await else { return };
-                                let fit = Fit::for_space_type(world.sde().clone(), me.type_id, projections);
-                                let inputs = match super::effects::parameters::capture_source(&fit, Key::Ship, &effect, duration_ms) {
+                                let effect_for_capture = effect.clone();
+                                let Some(inputs) = world.with(system, move |s| {
+                                    if !s.npc_projection_valid(source, target, generation) { return None; }
+                                    s.with_combat_fit(source, |fit, key, _|
+                                        super::effects::parameters::capture_source(fit, key, &effect_for_capture, duration_ms))
+                                }).await.flatten() else { return };
+                                let inputs = match inputs {
                                     Ok(inputs) => inputs,
                                     Err(error) => {
                                         if !capacity::is_refusal(&error) {
@@ -788,7 +792,7 @@ pub async fn spawn_npc(db: Db, world: Arc<World>, system: i64, id: i64, type_id:
         };
         brain.add_effect(entry.effect_id, duration);
     }
-    npc::install(&world, system, id, type_id, token, brain).await
+    brain
 }
 
 

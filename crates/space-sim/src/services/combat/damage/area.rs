@@ -51,6 +51,15 @@ pub(crate) fn apply_area_damage_in_actor(
         return completion;
     }
     let at = s.combat_observed_time();
+    // A natural mining cloud has no player law owner. Restrict the exemption
+    // to its SDE asteroid -> cloud link; NPC and other unpiloted sources keep
+    // their existing admission path.
+    let mining_cloud = facts.actual_actor_character.is_none() && !facts.source_is_npc
+        && facts.entity.character_id.is_none() && facts.module_id.is_none() && facts.effect_id.is_none()
+        && facts.context.origin == infinity_service::facts::FactOrigin::Natural
+        && facts.weapon_type_id == Some(weapon)
+        && sde.types.get(facts.entity.type_id).and_then(|data| data.attribute(
+            infinity_core::consts::dogma::mining::ATTR_DAMAGE_CLOUD_TYPE)) == Some(f64::from(weapon));
     victims.sort_unstable_by_key(|entry| entry.0);
     let mut targets = Vec::with_capacity(victims.len());
     let mut projectiles = Vec::new();
@@ -90,7 +99,7 @@ pub(crate) fn apply_area_damage_in_actor(
                 raw.map(|value| value * factor)
             }
         };
-        if let Some(incarnation) = s.combat_entity(target).map(|entity| entity.incarnation) {
+        if let Some(incarnation) = s.combat_entity(target).filter(|_| !mining_cloud).map(|entity| entity.incarnation) {
             if let Err(refusal) = crate::services::effects::weapons::reserve_area_offense(s, &facts, target, incarnation, illegal) {
                 completion.fatal = Some(refusal);
                 for victim in s.retained_crimes(&facts) { victim.cancel_owned(); crate::services::effects::weapons::release_offense(s, &facts, Some(victim.key())); }

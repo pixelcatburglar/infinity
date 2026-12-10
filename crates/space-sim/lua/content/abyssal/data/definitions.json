@@ -1,0 +1,3137 @@
+{
+  "version": "abyssal-authored-1",
+  "provenance": "server-authored",
+  "admission": {
+    "run_duration_seconds": 1200,
+    "trace_lifetime_seconds": 1800,
+    "deployment_exclusion_list": 50,
+    "deployment_exclusion_range": 1000000,
+    "gate_range": 2500,
+    "maximum_tier_by_deca_security": {"10":0,"9":0,"8":3,"7":4,"6":5,"5":6},
+    "unrestricted_tier": 200,
+    "filament_group": 1979,
+    "entrance_type": 47463,
+    "transition_delay_ms": 6000
+  },
+  "modes": [
+    {
+      "id": 1,
+      "hull_list": 57,
+      "max_pilots": 1,
+      "keys": 1
+    },
+    {
+      "id": 2,
+      "hull_list": 92,
+      "max_pilots": 3,
+      "keys": 3
+    },
+    {
+      "id": 3,
+      "hull_list": 233,
+      "max_pilots": 2,
+      "keys": 2
+    }
+  ],
+  "budgets": [
+    4,
+    8,
+    14,
+    24,
+    36,
+    52,
+    72
+  ],
+  "room_extra": [
+    0,
+    2,
+    4
+  ],
+  "stages": [
+    [
+      1
+    ],
+    [
+      1
+    ],
+    [
+      1,
+      2
+    ],
+    [
+      2
+    ],
+    [
+      2,
+      3
+    ],
+    [
+      3
+    ],
+    [
+      3
+    ]
+  ],
+  "families": [
+    {
+      "id": 78,
+      "name": "authored-family-78",
+      "minimum_tier": 0,
+      "leaders": [
+        {
+          "type_id": 47847,
+          "cost": 1,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 47856,
+          "cost": 1,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        }
+      ],
+      "pool": [
+        {
+          "type_id": 47850,
+          "cost": 1,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 47851,
+          "cost": 1,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 47852,
+          "cost": 1,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        }
+      ]
+    },
+    {
+      "id": 79,
+      "name": "authored-family-79",
+      "minimum_tier": 0,
+      "leaders": [
+        {
+          "type_id": 47848,
+          "cost": 1,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 47857,
+          "cost": 1,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        }
+      ],
+      "pool": [
+        {
+          "type_id": 47850,
+          "cost": 1,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 47853,
+          "cost": 1,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 47860,
+          "cost": 1,
+          "minimum_tier": 0,
+          "support": true,
+          "controller": false,
+          "weight": 1,
+          "behavior": "support",
+          "tags": []
+        }
+      ]
+    },
+    {
+      "id": 80,
+      "name": "authored-family-80",
+      "minimum_tier": 0,
+      "leaders": [
+        {
+          "type_id": 47849,
+          "cost": 1,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 47858,
+          "cost": 1,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        }
+      ],
+      "pool": [
+        {
+          "type_id": 47851,
+          "cost": 1,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 47854,
+          "cost": 1,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 47860,
+          "cost": 1,
+          "minimum_tier": 0,
+          "support": true,
+          "controller": false,
+          "weight": 1,
+          "behavior": "support",
+          "tags": []
+        }
+      ]
+    },
+    {
+      "id": 81,
+      "name": "authored-family-81",
+      "minimum_tier": 0,
+      "leaders": [
+        {
+          "type_id": 47855,
+          "cost": 1,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 47859,
+          "cost": 1,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        }
+      ],
+      "pool": [
+        {
+          "type_id": 47850,
+          "cost": 1,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 47852,
+          "cost": 1,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 47854,
+          "cost": 1,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        }
+      ]
+    },
+    {
+      "id": 83,
+      "name": "authored-family-83",
+      "minimum_tier": 2,
+      "leaders": [
+        {
+          "type_id": 47876,
+          "cost": 12,
+          "minimum_tier": 2,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 47877,
+          "cost": 20,
+          "minimum_tier": 3,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 47878,
+          "cost": 20,
+          "minimum_tier": 4,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 47879,
+          "cost": 20,
+          "minimum_tier": 5,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 47880,
+          "cost": 20,
+          "minimum_tier": 5,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 56213,
+          "cost": 20,
+          "minimum_tier": 6,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        }
+      ],
+      "pool": [
+        {
+          "type_id": 47847,
+          "cost": 1,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 47848,
+          "cost": 1,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 47849,
+          "cost": 1,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 47855,
+          "cost": 1,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        }
+      ]
+    },
+    {
+      "id": 84,
+      "name": "authored-family-84",
+      "minimum_tier": 2,
+      "leaders": [
+        {
+          "type_id": 47953,
+          "cost": 12,
+          "minimum_tier": 2,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 47954,
+          "cost": 20,
+          "minimum_tier": 3,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 47955,
+          "cost": 20,
+          "minimum_tier": 4,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 47956,
+          "cost": 20,
+          "minimum_tier": 5,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 47957,
+          "cost": 20,
+          "minimum_tier": 6,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 56214,
+          "cost": 20,
+          "minimum_tier": 6,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 81162,
+          "cost": 20,
+          "minimum_tier": 4,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 81170,
+          "cost": 20,
+          "minimum_tier": 5,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 81299,
+          "cost": 20,
+          "minimum_tier": 6,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 81302,
+          "cost": 20,
+          "minimum_tier": 6,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        }
+      ],
+      "pool": [
+        {
+          "type_id": 47958,
+          "cost": 6,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 47959,
+          "cost": 6,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 47960,
+          "cost": 6,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        }
+      ]
+    },
+    {
+      "id": 86,
+      "name": "authored-family-86",
+      "minimum_tier": 0,
+      "leaders": [
+        {
+          "type_id": 48086,
+          "cost": 2,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 48088,
+          "cost": 2,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 48089,
+          "cost": 2,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 48090,
+          "cost": 2,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 48092,
+          "cost": 2,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        }
+      ],
+      "pool": [
+        {
+          "type_id": 48087,
+          "cost": 6,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 48091,
+          "cost": 6,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        }
+      ]
+    },
+    {
+      "id": 87,
+      "name": "authored-family-87",
+      "minimum_tier": 2,
+      "leaders": [
+        {
+          "type_id": 48122,
+          "cost": 12,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 48123,
+          "cost": 12,
+          "minimum_tier": 0,
+          "support": true,
+          "controller": false,
+          "weight": 1,
+          "behavior": "support",
+          "tags": []
+        },
+        {
+          "type_id": 48124,
+          "cost": 12,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 48125,
+          "cost": 12,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 48126,
+          "cost": 12,
+          "minimum_tier": 0,
+          "support": true,
+          "controller": false,
+          "weight": 1,
+          "behavior": "support",
+          "tags": []
+        },
+        {
+          "type_id": 48127,
+          "cost": 12,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 80039,
+          "cost": 20,
+          "minimum_tier": 4,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 80041,
+          "cost": 20,
+          "minimum_tier": 5,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 80043,
+          "cost": 20,
+          "minimum_tier": 6,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 80044,
+          "cost": 20,
+          "minimum_tier": 6,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        }
+      ],
+      "pool": [
+        {
+          "type_id": 48086,
+          "cost": 2,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 48088,
+          "cost": 2,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 48089,
+          "cost": 2,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 48090,
+          "cost": 2,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 48092,
+          "cost": 2,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        }
+      ]
+    },
+    {
+      "id": 88,
+      "name": "authored-family-88",
+      "minimum_tier": 0,
+      "leaders": [
+        {
+          "type_id": 47847,
+          "cost": 1,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 47848,
+          "cost": 1,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 47849,
+          "cost": 1,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 47855,
+          "cost": 1,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 47856,
+          "cost": 1,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 47857,
+          "cost": 1,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 47858,
+          "cost": 1,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 47859,
+          "cost": 1,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        }
+      ],
+      "pool": [
+        {
+          "type_id": 47850,
+          "cost": 1,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 47851,
+          "cost": 1,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 47852,
+          "cost": 1,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 47853,
+          "cost": 1,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 47854,
+          "cost": 1,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 47860,
+          "cost": 1,
+          "minimum_tier": 0,
+          "support": true,
+          "controller": false,
+          "weight": 1,
+          "behavior": "support",
+          "tags": []
+        },
+        {
+          "type_id": 80248,
+          "cost": 1,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        }
+      ]
+    },
+    {
+      "id": 89,
+      "name": "authored-family-89",
+      "minimum_tier": 1,
+      "leaders": [
+        {
+          "type_id": 48256,
+          "cost": 8,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": true,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 48257,
+          "cost": 8,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": true,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 48258,
+          "cost": 8,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": true,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 48259,
+          "cost": 8,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": true,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 48260,
+          "cost": 8,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": true,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 48261,
+          "cost": 8,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": true,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        }
+      ],
+      "pool": [
+        {
+          "type_id": 48255,
+          "cost": 12,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": true,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        }
+      ]
+    },
+    {
+      "id": 90,
+      "name": "authored-family-90",
+      "minimum_tier": 0,
+      "leaders": [
+        {
+          "type_id": 48234,
+          "cost": 2,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 48235,
+          "cost": 2,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 48236,
+          "cost": 2,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 48237,
+          "cost": 2,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 48238,
+          "cost": 2,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 48239,
+          "cost": 2,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 48240,
+          "cost": 2,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        }
+      ],
+      "pool": [
+        {
+          "type_id": 47958,
+          "cost": 6,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 47959,
+          "cost": 6,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 47960,
+          "cost": 6,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        }
+      ]
+    },
+    {
+      "id": 91,
+      "name": "authored-family-91",
+      "minimum_tier": 0,
+      "leaders": [
+        {
+          "type_id": 48262,
+          "cost": 4,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 48263,
+          "cost": 4,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 48264,
+          "cost": 4,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 48265,
+          "cost": 4,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        }
+      ],
+      "pool": [
+        {
+          "type_id": 47850,
+          "cost": 1,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 47851,
+          "cost": 1,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 47860,
+          "cost": 1,
+          "minimum_tier": 0,
+          "support": true,
+          "controller": false,
+          "weight": 1,
+          "behavior": "support",
+          "tags": []
+        }
+      ]
+    },
+    {
+      "id": 92,
+      "name": "authored-family-92",
+      "minimum_tier": 2,
+      "leaders": [
+        {
+          "type_id": 47953,
+          "cost": 12,
+          "minimum_tier": 2,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 47954,
+          "cost": 20,
+          "minimum_tier": 3,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 47955,
+          "cost": 20,
+          "minimum_tier": 4,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 47956,
+          "cost": 20,
+          "minimum_tier": 5,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 47957,
+          "cost": 20,
+          "minimum_tier": 6,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 56214,
+          "cost": 20,
+          "minimum_tier": 6,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 81162,
+          "cost": 20,
+          "minimum_tier": 4,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 81170,
+          "cost": 20,
+          "minimum_tier": 5,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 81299,
+          "cost": 20,
+          "minimum_tier": 6,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 81302,
+          "cost": 20,
+          "minimum_tier": 6,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        }
+      ],
+      "pool": [
+        {
+          "type_id": 48234,
+          "cost": 2,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 48235,
+          "cost": 2,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 48236,
+          "cost": 2,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 48237,
+          "cost": 2,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 48238,
+          "cost": 2,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 48239,
+          "cost": 2,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 48240,
+          "cost": 2,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        }
+      ]
+    },
+    {
+      "id": 93,
+      "name": "authored-family-93",
+      "minimum_tier": 0,
+      "leaders": [
+        {
+          "type_id": 48241,
+          "cost": 2,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 48245,
+          "cost": 2,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 48246,
+          "cost": 2,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 48247,
+          "cost": 2,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 48248,
+          "cost": 6,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 48249,
+          "cost": 6,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 48250,
+          "cost": 6,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 81161,
+          "cost": 6,
+          "minimum_tier": 4,
+          "support": true,
+          "controller": false,
+          "weight": 1,
+          "behavior": "support",
+          "tags": []
+        }
+      ],
+      "pool": [
+        {
+          "type_id": 48251,
+          "cost": 6,
+          "minimum_tier": 0,
+          "support": true,
+          "controller": false,
+          "weight": 1,
+          "behavior": "support",
+          "tags": []
+        }
+      ]
+    },
+    {
+      "id": 94,
+      "name": "authored-family-94",
+      "minimum_tier": 2,
+      "leaders": [
+        {
+          "type_id": 48252,
+          "cost": 12,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        }
+      ],
+      "pool": [
+        {
+          "type_id": 48241,
+          "cost": 2,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 48245,
+          "cost": 2,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 48246,
+          "cost": 2,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 48247,
+          "cost": 2,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 48248,
+          "cost": 6,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 48249,
+          "cost": 6,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 48250,
+          "cost": 6,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 48251,
+          "cost": 6,
+          "minimum_tier": 0,
+          "support": true,
+          "controller": false,
+          "weight": 1,
+          "behavior": "support",
+          "tags": []
+        }
+      ]
+    },
+    {
+      "id": 95,
+      "name": "authored-family-95",
+      "minimum_tier": 0,
+      "leaders": [
+        {
+          "type_id": 48234,
+          "cost": 2,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 48235,
+          "cost": 2,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 48236,
+          "cost": 2,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 48237,
+          "cost": 2,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 48238,
+          "cost": 2,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 48239,
+          "cost": 2,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 48240,
+          "cost": 2,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 48241,
+          "cost": 2,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 48245,
+          "cost": 2,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 48246,
+          "cost": 2,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 48247,
+          "cost": 2,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 81161,
+          "cost": 6,
+          "minimum_tier": 4,
+          "support": true,
+          "controller": false,
+          "weight": 1,
+          "behavior": "support",
+          "tags": []
+        }
+      ],
+      "pool": [
+        {
+          "type_id": 48251,
+          "cost": 6,
+          "minimum_tier": 0,
+          "support": true,
+          "controller": false,
+          "weight": 1,
+          "behavior": "support",
+          "tags": []
+        }
+      ]
+    },
+    {
+      "id": 96,
+      "name": "authored-family-96",
+      "minimum_tier": 1,
+      "leaders": [
+        {
+          "type_id": 47958,
+          "cost": 6,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 47959,
+          "cost": 6,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 47960,
+          "cost": 6,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 48248,
+          "cost": 6,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 48249,
+          "cost": 6,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 48250,
+          "cost": 6,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        }
+      ],
+      "pool": [
+        {
+          "type_id": 48251,
+          "cost": 6,
+          "minimum_tier": 0,
+          "support": true,
+          "controller": false,
+          "weight": 1,
+          "behavior": "support",
+          "tags": []
+        }
+      ]
+    },
+    {
+      "id": 97,
+      "name": "authored-family-97",
+      "minimum_tier": 0,
+      "leaders": [
+        {
+          "type_id": 48086,
+          "cost": 2,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 48088,
+          "cost": 2,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 48089,
+          "cost": 2,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 48090,
+          "cost": 2,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 48091,
+          "cost": 6,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 48092,
+          "cost": 2,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        }
+      ],
+      "pool": [
+        {
+          "type_id": 48087,
+          "cost": 6,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 47847,
+          "cost": 1,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 47848,
+          "cost": 1,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 47849,
+          "cost": 1,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 47850,
+          "cost": 1,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 47851,
+          "cost": 1,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 47852,
+          "cost": 1,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 47853,
+          "cost": 1,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 47854,
+          "cost": 1,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 47855,
+          "cost": 1,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 47856,
+          "cost": 1,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 47857,
+          "cost": 1,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 47858,
+          "cost": 1,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 47859,
+          "cost": 1,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 47860,
+          "cost": 1,
+          "minimum_tier": 0,
+          "support": true,
+          "controller": false,
+          "weight": 1,
+          "behavior": "support",
+          "tags": []
+        },
+        {
+          "type_id": 48256,
+          "cost": 8,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": true,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 48257,
+          "cost": 8,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": true,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 48258,
+          "cost": 8,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": true,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 48259,
+          "cost": 8,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": true,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 48260,
+          "cost": 8,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": true,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 48261,
+          "cost": 8,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": true,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        }
+      ]
+    },
+    {
+      "id": 366,
+      "name": "authored-family-366",
+      "minimum_tier": 0,
+      "leaders": [
+        {
+          "type_id": 56138,
+          "cost": 2,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 56162,
+          "cost": 3,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 56164,
+          "cost": 3,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 56165,
+          "cost": 3,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 56166,
+          "cost": 3,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 56167,
+          "cost": 3,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 56168,
+          "cost": 3,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        }
+      ],
+      "pool": [
+        {
+          "type_id": 56148,
+          "cost": 6,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 56163,
+          "cost": 3,
+          "minimum_tier": 0,
+          "support": true,
+          "controller": false,
+          "weight": 1,
+          "behavior": "support",
+          "tags": []
+        }
+      ]
+    },
+    {
+      "id": 369,
+      "name": "authored-family-369",
+      "minimum_tier": 2,
+      "leaders": [
+        {
+          "type_id": 56160,
+          "cost": 10,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 56161,
+          "cost": 10,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        }
+      ],
+      "pool": [
+        {
+          "type_id": 48086,
+          "cost": 2,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 48088,
+          "cost": 2,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 48089,
+          "cost": 2,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 48090,
+          "cost": 2,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 48091,
+          "cost": 6,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 48092,
+          "cost": 2,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        }
+      ]
+    },
+    {
+      "id": 370,
+      "name": "authored-family-370",
+      "minimum_tier": 0,
+      "leaders": [
+        {
+          "type_id": 56150,
+          "cost": 3,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 56151,
+          "cost": 3,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 56152,
+          "cost": 3,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 81306,
+          "cost": 3,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        }
+      ],
+      "pool": [
+        {
+          "type_id": 56159,
+          "cost": 6,
+          "minimum_tier": 0,
+          "support": true,
+          "controller": false,
+          "weight": 1,
+          "behavior": "support",
+          "tags": []
+        }
+      ]
+    },
+    {
+      "id": 371,
+      "name": "authored-family-371",
+      "minimum_tier": 0,
+      "leaders": [
+        {
+          "type_id": 56170,
+          "cost": 2,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 56171,
+          "cost": 2,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 56172,
+          "cost": 2,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 56173,
+          "cost": 2,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 56188,
+          "cost": 3,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        }
+      ],
+      "pool": [
+        {
+          "type_id": 56174,
+          "cost": 6,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 56175,
+          "cost": 6,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 56176,
+          "cost": 12,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 56177,
+          "cost": 12,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 56178,
+          "cost": 12,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 56189,
+          "cost": 6,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 56200,
+          "cost": 12,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 56216,
+          "cost": 6,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        }
+      ]
+    },
+    {
+      "id": 372,
+      "name": "authored-family-372",
+      "minimum_tier": 0,
+      "leaders": [
+        {
+          "type_id": 47847,
+          "cost": 1,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 47848,
+          "cost": 1,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 47849,
+          "cost": 1,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 47855,
+          "cost": 1,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 47856,
+          "cost": 1,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 47857,
+          "cost": 1,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 47858,
+          "cost": 1,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 47859,
+          "cost": 1,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        }
+      ],
+      "pool": [
+        {
+          "type_id": 56159,
+          "cost": 6,
+          "minimum_tier": 0,
+          "support": true,
+          "controller": false,
+          "weight": 1,
+          "behavior": "support",
+          "tags": []
+        },
+        {
+          "type_id": 47850,
+          "cost": 1,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 47851,
+          "cost": 1,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 47852,
+          "cost": 1,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 47853,
+          "cost": 1,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 47854,
+          "cost": 1,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 47860,
+          "cost": 1,
+          "minimum_tier": 0,
+          "support": true,
+          "controller": false,
+          "weight": 1,
+          "behavior": "support",
+          "tags": []
+        }
+      ]
+    },
+    {
+      "id": 375,
+      "name": "authored-family-375",
+      "minimum_tier": 0,
+      "leaders": [
+        {
+          "type_id": 56346,
+          "cost": 2,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 56347,
+          "cost": 2,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 56348,
+          "cost": 3,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 56349,
+          "cost": 3,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 56350,
+          "cost": 3,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 56352,
+          "cost": 3,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        }
+      ],
+      "pool": [
+        {
+          "type_id": 56295,
+          "cost": 6,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 56315,
+          "cost": 6,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 56316,
+          "cost": 10,
+          "minimum_tier": 0,
+          "support": false,
+          "controller": false,
+          "weight": 1,
+          "behavior": "combat",
+          "tags": []
+        },
+        {
+          "type_id": 56351,
+          "cost": 3,
+          "minimum_tier": 0,
+          "support": true,
+          "controller": false,
+          "weight": 1,
+          "behavior": "support",
+          "tags": []
+        }
+      ]
+    }
+  ],
+  "layouts": [
+    {
+      "id": 5810,
+      "rotation_degrees": 0,
+      "npc_radius": 26000
+    },
+    {
+      "id": 6047,
+      "rotation_degrees": 72,
+      "npc_radius": 26000
+    },
+    {
+      "id": 6200,
+      "rotation_degrees": 144,
+      "npc_radius": 26000
+    },
+    {
+      "id": 6201,
+      "rotation_degrees": 216,
+      "npc_radius": 26000
+    },
+    {
+      "id": 6202,
+      "rotation_degrees": 288,
+      "npc_radius": 26000
+    },
+    {
+      "id": 6048,
+      "rotation_degrees": 0,
+      "npc_radius": 30000
+    },
+    {
+      "id": 6049,
+      "rotation_degrees": 72,
+      "npc_radius": 30000
+    },
+    {
+      "id": 6050,
+      "rotation_degrees": 144,
+      "npc_radius": 30000
+    },
+    {
+      "id": 6051,
+      "rotation_degrees": 216,
+      "npc_radius": 30000
+    },
+    {
+      "id": 6052,
+      "rotation_degrees": 288,
+      "npc_radius": 30000
+    },
+    {
+      "id": 6203,
+      "rotation_degrees": 0,
+      "npc_radius": 34000
+    },
+    {
+      "id": 6204,
+      "rotation_degrees": 72,
+      "npc_radius": 34000
+    },
+    {
+      "id": 6205,
+      "rotation_degrees": 144,
+      "npc_radius": 34000
+    },
+    {
+      "id": 6206,
+      "rotation_degrees": 216,
+      "npc_radius": 34000
+    },
+    {
+      "id": 6207,
+      "rotation_degrees": 288,
+      "npc_radius": 34000
+    }
+  ],
+  "geometry": {
+    "arrival": [
+      -30000,
+      0,
+      0
+    ],
+    "exit": [
+      30000,
+      0,
+      0
+    ],
+    "cache": [
+      18000,
+      8000,
+      0
+    ],
+    "extraction": [
+      [
+        0,
+        25000,
+        0
+      ],
+      [
+        0,
+        -25000,
+        0
+      ]
+    ],
+    "environment": [
+      [
+        -8000,
+        10000,
+        0
+      ],
+      [
+        14000,
+        -10000,
+        0
+      ],
+      [
+        0,
+        12000,
+        0
+      ],
+      [
+        0,
+        -12000,
+        0
+      ]
+    ],
+    "npc_center": [
+      10000,
+      0,
+      22000
+    ],
+    "npc_z": [
+      0,
+      2000,
+      -2000
+    ]
+  },
+  "loot": {
+    "guaranteed": [
+      {
+        "type_id": 48121,
+        "quantities": [
+          2,
+          4,
+          8,
+          14,
+          22,
+          32,
+          45
+        ],
+        "extraction": false
+      },
+      {
+        "type_id": 47975,
+        "quantities": [
+          1,
+          3,
+          6,
+          10,
+          16,
+          24,
+          35
+        ],
+        "extraction": true
+      },
+      {
+        "type_id": 48112,
+        "quantities": [
+          1,
+          2,
+          4,
+          8,
+          12,
+          18,
+          26
+        ],
+        "extraction": true
+      }
+    ],
+    "filament_chance": [
+      10,
+      15,
+      20,
+      25,
+      30,
+      35,
+      40
+    ],
+    "blueprint_chance": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      6,
+      8
+    ],
+    "blueprint_pools": [
+      [],
+      [
+        47966
+      ],
+      [
+        47966
+      ],
+      [
+        47966,
+        47967
+      ],
+      [
+        47966,
+        47967
+      ],
+      [
+        47966,
+        47967,
+        47968
+      ],
+      [
+        47966,
+        47967,
+        47968
+      ]
+    ],
+    "mutaplasmid_chance": [
+      1,
+      2,
+      4,
+      6,
+      9,
+      12,
+      16
+    ],
+    "mutaplasmids": [
+      47700,
+      47771,
+      47783
+    ],
+    "extraction_divisor": 4,
+    "filament_tier_attribute": 2761,
+    "filament_weather_attribute": 2760
+  },
+  "environment": {
+    "weather_ids": [
+      47862,
+      47863,
+      47864,
+      47865,
+      47866
+    ],
+    "weather_types": [
+      [
+        47387,
+        47388,
+        47389
+      ],
+      [
+        47378,
+        47379,
+        47380
+      ],
+      [
+        47390,
+        47391,
+        47392
+      ],
+      [
+        47381,
+        47382,
+        47383
+      ],
+      [
+        47384,
+        47385,
+        47386
+      ]
+    ],
+    "cloud_types": [
+      [
+        47436,
+        47467,
+        47468
+      ],
+      [
+        47439,
+        47440,
+        47441
+      ],
+      [
+        47620,
+        47472,
+        47473
+      ]
+    ],
+    "pylons": [
+      null,
+      47469,
+      47469,
+      47469,
+      47470,
+      47470,
+      47470
+    ],
+    "suppressors": [
+      null,
+      47437,
+      47437,
+      47437,
+      47438,
+      47438,
+      47438
+    ],
+    "size_by_tier": [
+      0,
+      0,
+      1,
+      1,
+      2,
+      2,
+      2
+    ],
+    "internal_gate": 47685,
+    "final_gate": 47686,
+    "cache_by_mode": [
+      47951,
+      49689,
+      49689
+    ],
+    "extraction_type": 49662
+  },
+  "boundary": {
+    "safe_radius": 75000,
+    "warning_radius": 85000,
+    "lethal_radius": 100000,
+    "warning_damage": [
+      25,
+      25,
+      25,
+      25
+    ],
+    "outer_damage": [
+      100,
+      100,
+      100,
+      100
+    ]
+  },
+  "max_roots": 32,
+  "support_divisor": 4,
+  "max_controllers": 4,
+  "child_type": 48253,
+  "children_by_tier": [
+    3,
+    3,
+    3,
+    3,
+    4,
+    4,
+    4
+  ],
+  "child_offsets": [
+    [
+      1500,
+      0,
+      0
+    ],
+    [
+      -750,
+      1300,
+      0
+    ],
+    [
+      -750,
+      -1300,
+      0
+    ],
+    [
+      0,
+      0,
+      1500
+    ]
+  ],
+  "archetype": 51
+}

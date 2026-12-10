@@ -118,11 +118,48 @@ async fn stale_module_and_hull_identity_refuse_without_changes() -> anyhow::Resu
 
 #[tokio::test]
 #[ignore = "requires INFINITY_TEST_DATABASE_URL pointing to an initialized dedicated test database with SDE"]
+async fn delivered_cycles_checkpoint_counts_not_ledger_slices() -> anyhow::Result<()> {
+    let m = MiningFixture::new(10, 1.0).await;
+    let result: anyhow::Result<()> = async {
+        let fit = m.fit().await?;
+        let inputs = || crate::services::effects::parameters::MiningInputs {
+            range: fit.dogma.value(Key::Module(m.module), ATTR_MAX_RANGE),
+            values: yield_values(&fit.dogma, Key::Module(m.module)),
+            destination: destination(&fit, m.ore).map(|capacity| Some((capacity.flag(), capacity))),
+        };
+        let (notify, _notifications) = tokio::sync::mpsc::unbounded_channel();
+        // Two real positive deliveries of one unit, with legal range/room and
+        // no timer: call the same cycle terminal used by the running effect.
+        for _ in 0..2 {
+            let result = m.extract(inputs(), &notify).await?;
+            anyhow::ensure!(result.outcome == Some(crate::lua::events::ModuleCycleOutcome::Completed));
+        }
+        let mut no_yield = inputs();
+        no_yield.values[0] = 0.0;
+        m.extract(no_yield, &notify).await?;
+        m.f.world.flush_positions().await?;
+        let events = crate::db::outbox::tests::events(&m.f.db, "MiningCyclesCompleted", m.f.owner).await;
+        let total: i64 = events.iter().map(|event| match event {
+            crate::lua::events::GameEvent::MiningCyclesCompleted { cycle_count, .. } => *cycle_count,
+            _ => 0,
+        }).sum();
+        anyhow::ensure!(total == 2, "count must follow delivered cycles, excluding zero-yield completion");
+        m.f.world.flush_positions().await?;
+        anyhow::ensure!(crate::db::outbox::tests::events(&m.f.db, "MiningCyclesCompleted", m.f.owner).await.len() == events.len(),
+            "clean checkpoint replayed cycle counts");
+        Ok(())
+    }.await;
+    m.cleanup().await;
+    result
+}
+
+#[tokio::test]
+#[ignore = "requires INFINITY_TEST_DATABASE_URL pointing to an initialized dedicated test database with SDE"]
 async fn fixed_rounding_commits_only_positive_yield() -> anyhow::Result<()> {
     let m = MiningFixture::new(10, 1.0).await;
     let result: anyhow::Result<()> = async {
         let before = m.snapshot().await?;
-        let mut pending = fixed_intent(m.rock, m.ore, m.volume, 0.5);
+        let mut pending = mining_intent(m.rock, m.ore, m.volume, 0.5);
         let (owner, ship, system) = (m.f.owner, m.f.ship, m.f.system);
         infinity_storage::dao::items::dogma::set_override(&m.f.db, ship, infinity_core::consts::dogma::ATTR_CAPACITY, m.volume * 10.0).await?;
         for (draw, expected) in [(0.75, false), (0.25, true)] {
@@ -135,7 +172,7 @@ async fn fixed_rounding_commits_only_positive_yield() -> anyhow::Result<()> {
                 Box::pin(async move {
                     let snapshot = crate::services::inventory::hold_storage::HoldCapacity::capture(
                         &Fit::load_unpiloted(tx, sde.clone(), ship).await?, FLAG_CARGO)?;
-                    let outcome = deliver(tx, outbox, &sde, owner, system, 1, &pending, snapshot).await?;
+                    let outcome = deliver(tx, outbox, &sde, owner, system, 1, &pending, snapshot, system).await?;
                     Ok(matches!(outcome, DeliveryOutcome::Delivered(_)))
                 })
             }, |delivered, outbox: crate::db::outbox::Outbox| async move {
@@ -178,7 +215,7 @@ async fn critical_yield_uses_locked_quantity_across_rollback() -> anyhow::Result
     let m = MiningFixture::new(3, 1.0).await;
     let result: anyhow::Result<()> = async {
         let before = m.snapshot().await?;
-        let mut pending = fixed_intent(m.rock, m.ore, m.volume, 10.0);
+        let mut pending = mining_intent(m.rock, m.ore, m.volume, 10.0);
         pending.inputs.crit_probability = 1.0;
         pending.inputs.crit_quantity_multiplier = 0.5;
         pending.draws.crit_round = 0.25;
@@ -199,7 +236,7 @@ async fn critical_yield_uses_locked_quantity_across_rollback() -> anyhow::Result
                 Box::pin(async move {
                     let snapshot = crate::services::inventory::hold_storage::HoldCapacity::capture(
                         &Fit::load_unpiloted(tx, sde.clone(), ship).await?, FLAG_CARGO)?;
-                    assert!(matches!(deliver(tx, outbox, &sde, owner, system, 1, &pending, snapshot).await?, DeliveryOutcome::Delivered(_)));
+                    assert!(matches!(deliver(tx, outbox, &sde, owner, system, 1, &pending, snapshot, system).await?, DeliveryOutcome::Delivered(_)));
                     if rollback { return Err(CallError::Internal(anyhow::anyhow!("injected rollback"))); }
                     Ok(())
                 })
@@ -210,7 +247,7 @@ async fn critical_yield_uses_locked_quantity_across_rollback() -> anyhow::Result
                 anyhow::ensure!(outcome.is_err() && m.snapshot().await? == before && notices.try_recv().is_err() && direct.try_recv().is_err(), "rollback changed resources or sent notices");
             } else {
                 outcome.map_err(|e| anyhow::anyhow!("{e:?}"))?;
-                anyhow::ensure!(m.snapshot().await? == (Some(0), 3, before.2 + 1), "committed delivery incorrect");
+                anyhow::ensure!(m.snapshot().await? == (None, 3, before.2 + 1), "committed delivery incorrect");
                 let (first, _) = notices.try_recv()?;
                 let (event, args) = direct.try_recv()?;
                 anyhow::ensure!(first == "OnItemChange" && event == "OnOreMined" && notices.try_recv().is_err() && direct.try_recv().is_err(), "delivery notices incorrect");
@@ -322,6 +359,59 @@ async fn module_changed_while_ship_locked_refuses_original_intent() -> anyhow::R
 async fn cancelled_caller_still_completes_last_unit_depletion() -> anyhow::Result<()> {
     let m = MiningFixture::new(1, 1.0).await;
     let result = blocked_extraction(&m, true).await;
+    m.cleanup().await;
+    result
+}
+
+#[cfg(feature = "tests-combat")]
+mod sql_counts;
+
+#[tokio::test]
+#[ignore = "requires dedicated INFINITY_TEST_DATABASE_URL with real SDE"]
+async fn depleted_field_lock_keeps_ore_and_ledger_uncommitted() -> anyhow::Result<()> {
+    let m = MiningFixture::new(1, 1.0).await;
+    let result = async {
+        let fit = m.fit().await?;
+        let inputs = crate::services::effects::parameters::MiningInputs {
+            range: 10000.0, values: yield_values(&fit.dogma, Key::Module(m.module)),
+            destination: destination(&fit, m.ore).map(|capacity| Some((capacity.flag(), capacity))),
+        };
+        let config = crate::tests::database::test_database().to_pg_config()?;
+        let (mut client, connection) = config.connect(tokio_postgres::NoTls).await?;
+        let connection_task = tokio::spawn(async move { connection.await });
+        let (observer, connection) = config.connect(tokio_postgres::NoTls).await?;
+        let observer_task = tokio::spawn(async move { connection.await });
+        let blocker: i32 = client.query_one("SELECT pg_backend_pid() AS pid", &[]).await?.get("pid");
+        let tx = client.transaction().await?;
+        tx.query_one("SELECT field_id FROM game.asteroid_fields WHERE field_id=$1 FOR UPDATE", &[&m.f.system]).await?;
+        let db = m.f.db.clone(); let world = m.f.world.clone();
+        let (owner, ship, system, module, module_type, rock) = (m.f.owner, m.f.ship, m.f.system, m.module, m.module_type, m.rock);
+        let (notify, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let handle = tokio::spawn(async move {
+            extract(&db, &world, &notify, owner, ship, system, inputs, module, module_type, FLAG_HI_SLOT_FIRST, rock).await
+        });
+        let blocked = wait_for_blocked(&observer, blocker).await;
+        // Plain MVCC reads do not wait for the extraction's row locks. Before
+        // consolidation the ore and ledger were already visible at this barrier.
+        let visible = async {
+            let rock = observer.query_one("SELECT quantity FROM game.asteroids WHERE asteroid_id=$1", &[&rock]).await?.get::<_, i64>("quantity");
+            let cargo = observer.query_one("SELECT COALESCE(sum(quantity),0)::bigint AS n FROM game.items WHERE location_id=$1 AND owner_id=$2 AND type_id=$3 AND flag_id=$4", &[&ship, &owner, &m.ore, &FLAG_CARGO]).await?.get::<_, i64>("n");
+            let logs = observer.query_one("SELECT count(*) AS n FROM game.character_mining_ledger WHERE character_id=$1 AND solar_system_id=$2", &[&owner, &system]).await?.get::<_, i64>("n");
+            Ok::<_, anyhow::Error>((rock, cargo, logs))
+        }.await;
+        tx.commit().await?;
+        let completion = tokio::time::timeout(WAIT, handle).await??;
+        drop(client); drop(observer);
+        connection_task.await??; observer_task.await??;
+        blocked?;
+        anyhow::ensure!(visible? == (1, 0, 0), "depletion escaped the primary transaction");
+        let completion = completion.map_err(|e| anyhow::anyhow!("extract: {e:?}"))?;
+        anyhow::ensure!(!completion.repeat && completion.error.is_none(), "depletion failed");
+        anyhow::ensure!(m.snapshot().await? == (None, 1, 1), "committed depletion lost conservation");
+        let marker = infinity_storage::dao::asteroids::field(&m.f.db, system).await?.unwrap();
+        anyhow::ensure!(marker.depleted_at.is_some(), "field deadline marker not committed");
+        Ok(())
+    }.await;
     m.cleanup().await;
     result
 }

@@ -96,6 +96,9 @@ pub(in crate::services) async fn capture_loss_in<X: Send>(
     for (&item, &damage) in &changes {
         if !infinity_storage::dao::items::service_life::set_if(ex, item, lives.get(&item).copied(), damage).await.map_err(db_err)? { return Err(stale()); }
     }
+    let damaged: Vec<_> = changes.iter().filter_map(|(&item, &damage)| (damage > lives.get(&item).copied().unwrap_or(0.0)).then_some(item.get())).collect();
+    let disabled = infinity_storage::dao::dynamic_items::disable_many(ex, &damaged).await.map_err(db_err)?;
+    crate::services::dynamic_items::shared::damaged(outbox, source.beneficiary, &disabled);
     let loss_id = (source.kind == dao::SourceKind::PilotedShip).then_some(source.shape.item.get());
     let group_id = dao::insert_group(ex, &dao::NewGroup { loss: source.clone(), loss_id,
         destination_station: home.station_id, payment_expires_at: deadline }).await.map_err(db_err)?;
@@ -489,8 +492,16 @@ async fn abort_for(
 /// is still inside its persisted window; a repeat call replays the stored
 /// `OnItemsWithdrawn` without touching inventory or jobs.
 pub(super) async fn withdraw(c: &mut Client, call: &Call<'_>) -> CallResult {
+    withdraw_with_clock(c, call, filetime_now).await
+}
+
+/// Execute the withdrawal business action with an explicit clock. Time is read
+/// only after the transaction has locked and validated the requested selection.
+pub(in crate::services) async fn withdraw_with_clock(
+    c: &mut Client, call: &Call<'_>, clock: impl Fn() -> i64 + Copy + Send + Sync + 'static,
+) -> CallResult {
     let identity = infinity_service::identity::Identity::from_session(&c.session);
-    withdraw_for(identity, &c.db, &c.world, &c.sde, &c.notify_tx, requested_groups(call)?).await?;
+    withdraw_for(identity, &c.db, &c.world, &c.sde, &c.notify_tx, requested_groups(call)?, clock).await?;
     Ok(Value::None)
 }
 
@@ -498,6 +509,7 @@ async fn withdraw_for(
     identity: infinity_service::identity::Identity, db: &crate::db::Db,
     world: &crate::space::World, sde: &Arc<Sde>, sender: &crate::space::NotifyTx,
     requested: BTreeMap<RecoveryGroupId, Vec<RecoveryItemId>>,
+    clock: impl Fn() -> i64 + Copy + Send + Sync + 'static,
 ) -> Result<(), CallError> {
     let me = identity.char_id;
     let _lock = infinity_economy::market::lock().await;
@@ -509,7 +521,7 @@ async fn withdraw_for(
             Box::pin(async move {
                 let selections = dao::load_selection(tx, me, &requested, true).await.map_err(db_err)?;
                 verify_selection(&selections, &requested)?;
-                let now = filetime_now();
+                let now = clock();
                 let mut withdrawn: Vec<(usize, RecoveryItem)> = Vec::new();
                 let mut fresh: Vec<(usize, RecoveryItem)> = Vec::new();
                 for (index, selection) in selections.iter().enumerate() {

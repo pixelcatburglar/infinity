@@ -1,7 +1,7 @@
 //! Request decoding and production Lua gateway integration.
 use super::*;
 use prost_reflect::{ReflectMessage, Value};
-use {crate::gateway::{message::{child, pack, set}, requests::handle_request, Gateway}, infinity_wire::protocol::{AuthoritativeContext, Identifier32, Request, UserIdentifier}};
+use crate::gateway::{message::{child, set}, requests::handle_request, tests::envelope, Gateway};
 
 fn request(name: &str) -> DynamicMessage { DynamicMessage::new(message(name).unwrap()) }
 fn with_goal(name: &str, bytes: Vec<u8>) -> DynamicMessage {
@@ -22,17 +22,6 @@ fn goal_identifiers_and_proto3_false_are_decoded_without_coercion() {
     assert!(matches!(decode(name, &req).unwrap(), Operation::Redeem(_, false)));
 }
 
-fn envelope(payload: &DynamicMessage, user: i64, character: i64, correlation: Vec<u8>) -> Request {
-    Request {
-        issued: None, correlation_uuid: correlation, external_origin: String::new(),
-        application_instance_uuid: vec![9; UUID_LEN],
-        authoritative_context: Some(AuthoritativeContext {
-            tenant: String::new(), authenticated_user: Some(UserIdentifier { sequential: i32::try_from(user).unwrap() }),
-            active_character: Some(Identifier32 { sequential: u32::try_from(character).unwrap() }), identity: None,
-        }),
-        payload: Some(pack(payload)),
-    }
-}
 
 #[tokio::test]
 #[ignore = "requires dedicated initialized SDE database and externally serialized Lua publication"]
@@ -55,7 +44,7 @@ async fn actual_gateway_routes_and_qa_preflight() {
     let unavailable_owner = fixture::create(&unavailable_gateway.db).await.unwrap();
     let (sender, _receiver) = tokio::sync::mpsc::unbounded_channel();
     unavailable_gateway.world.register_pilot(unavailable_owner.character, sender);
-    unavailable_gateway.world.set_online_session(unavailable_owner.character, Some(infinity_core::session::OnlineSession {
+    unavailable_gateway.world.set_online_session(unavailable_owner.character, Some(infinity_core::session::OnlineSession { corp_account_key: None,
         character_id: unavailable_owner.character, user_id: Some(unavailable_owner.account), session_id: 1,
         ship_id: None, station_id: None, system_id: None, corporation_id: None,
         alliance_id: None, faction_id: None, fleet_id: None, role: 0, corporation_role: 0,
@@ -71,7 +60,7 @@ async fn actual_gateway_routes_and_qa_preflight() {
     let owner = fixture::create(&db).await.unwrap();
     let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
     resources.world.register_pilot(owner.character, tx);
-    resources.world.set_online_session(owner.character, Some(infinity_core::session::OnlineSession {
+    resources.world.set_online_session(owner.character, Some(infinity_core::session::OnlineSession { corp_account_key: None,
         character_id: owner.character, user_id: Some(owner.account), session_id: 1, ship_id: None,
         station_id: None, system_id: None, corporation_id: None, alliance_id: None,
         faction_id: None, fleet_id: None, role: 0, corporation_role: 0,
@@ -86,6 +75,12 @@ async fn actual_gateway_routes_and_qa_preflight() {
     reload().await;
     let gateway = Gateway::new(db.clone(), resources.world.clone(), Arc::new(infinity_config::Config::default()));
     let result = crate::tests::catch_scenario(async {
+        let mut stopped_config = infinity_config::Config::default();
+        stopped_config.game.daily_goals.enabled = false;
+        let stopped = Gateway::new(db.clone(), resources.world.clone(), Arc::new(stopped_config));
+        let mut no_payment_config = infinity_config::Config::default();
+        no_payment_config.game.daily_goals.payments_enabled = false;
+        let no_payment = Gateway::new(db.clone(), resources.world.clone(), Arc::new(no_payment_config));
         let lease = gateway.notice_hub.lease([9; UUID_LEN]);
         let mut notices = gateway.notice_hub.register([9; UUID_LEN], 32);
         let current = request("eve_public.dailygoal.api.GetAllCurrentRequest");
@@ -107,12 +102,18 @@ async fn actual_gateway_routes_and_qa_preflight() {
         let other = fixture::create(&db).await.unwrap();
         let (other_tx, _other_rx) = tokio::sync::mpsc::unbounded_channel();
         resources.world.register_pilot(other.character, other_tx);
-        resources.world.set_online_session(other.character, Some(infinity_core::session::OnlineSession {
+        resources.world.set_online_session(other.character, Some(infinity_core::session::OnlineSession { corp_account_key: None,
             character_id: other.character, user_id: Some(other.account), session_id: 2, ship_id: None,
             station_id: None, system_id: None, corporation_id: None, alliance_id: None,
             faction_id: None, fleet_id: None, role: 0, corporation_role: 0,
         }));
         assert_eq!(handle_request(&gateway, envelope(&get, other.account, other.character, vec![2; UUID_LEN]), None).await.status_code, 404);
+        let stopped_current = handle_request(&stopped, envelope(&current, other.account, other.character, vec![2; UUID_LEN]), None).await;
+        assert_eq!(stopped_current.status_code, 200);
+        let payload = stopped_current.payload.unwrap();
+        let empty = DynamicMessage::decode(message("eve_public.dailygoal.api.GetAllCurrentResponse").unwrap(), payload.value.as_slice()).unwrap();
+        assert!(empty.get_field_by_name("goals").unwrap().as_list().unwrap().is_empty());
+        assert!(infinity_storage::dao::daily_goals::periods::get(&db, other.character, "day", bounds.day_start).await.unwrap().is_none());
         resources.world.unregister_pilot_generation(other.character, None);
         fixture::cleanup(&db, other).await.unwrap();
         assert_eq!(handle_request(&gateway, envelope(&get, owner.account, owner.character, vec![2; UUID_LEN]), None).await.status_code, 200);
@@ -204,10 +205,17 @@ async fn actual_gateway_routes_and_qa_preflight() {
         set(&mut finish, "character", Value::Message(character)).unwrap();
         set(&mut finish, "progress", Value::U64(ordinary[0].target)).unwrap();
         assert_eq!(handle_request(&qa_gateway, envelope(&finish, owner.account, owner.character, vec![8; UUID_LEN]), None).await.status_code, 200);
+        assert_eq!(handle_request(&stopped, envelope(&get, owner.account, owner.character, vec![10; UUID_LEN]), None).await.status_code, 200);
+        assert_eq!(handle_request(&stopped, envelope(&history, owner.account, owner.character, vec![10; UUID_LEN]), None).await.status_code, 200);
+        assert_eq!(handle_request(&stopped, envelope(&current, owner.account, owner.character, vec![10; UUID_LEN]), None).await.status_code, 200);
         let redeem = with_goal("eve_public.dailygoal.api.RedeemRequest", first_id.to_vec());
+        let earned_before = infinity_social::standings::lp_balance(&db, owner.character, infinity_core::consts::CORP_HERALDRY).await.unwrap();
         for _ in 0..2 {
+            assert_eq!(handle_request(&stopped, envelope(&redeem, owner.account, owner.character, vec![10; UUID_LEN]), None).await.status_code, 200);
             assert_eq!(handle_request(&gateway, envelope(&redeem, owner.account, owner.character, vec![10; UUID_LEN]), None).await.status_code, 200);
         }
+        let earned_after = infinity_social::standings::lp_balance(&db, owner.character, infinity_core::consts::CORP_HERALDRY).await.unwrap();
+        assert_eq!(earned_after - earned_before, 500);
         use crate::db::outbox::{self, Outbox}; use infinity_social::standings::{self, LoyaltyMutation}; use infinity_service::facts::{FactContext, FactOrigin, LoyaltyReason};
         let now = infinity_core::time::filetime_now();
         let world = resources.world.clone();
@@ -220,9 +228,22 @@ async fn actual_gateway_routes_and_qa_preflight() {
         }), |(), outbox| async move { outbox::dispatch_world((), outbox, &world) }).await.unwrap();
         drop(_market);
         let pay = with_goal("eve_public.dailygoal.api.PayForCompletionRequest", second_id.to_vec());
+        let before_refusal = infinity_storage::dao::daily_goals::instances::period(&db, owner.character, "day", bounds.day_start).await.unwrap();
+        let balance_before_refusal = standings::lp_balance(&db, owner.character, infinity_core::consts::CORP_HERALDRY).await.unwrap();
+        for disabled in [&stopped, &no_payment] {
+            assert_eq!(handle_request(disabled, envelope(&pay, owner.account, owner.character, vec![11; UUID_LEN]), None).await.status_code, 403);
+        }
+        assert_eq!(infinity_storage::dao::daily_goals::instances::period(&db, owner.character, "day", bounds.day_start).await.unwrap(), before_refusal);
+        assert!(infinity_storage::dao::daily_goals::receipts::payment(&db, owner.character, &ordinary[1].goal_id).await.unwrap().is_none());
+        assert_eq!(standings::lp_balance(&db, owner.character, infinity_core::consts::CORP_HERALDRY).await.unwrap(), balance_before_refusal);
         for _ in 0..2 {
             assert_eq!(handle_request(&gateway, envelope(&pay, owner.account, owner.character, vec![11; UUID_LEN]), None).await.status_code, 200);
         }
+        let balance_after_payment = standings::lp_balance(&db, owner.character, infinity_core::consts::CORP_HERALDRY).await.unwrap();
+        assert_eq!(balance_before_refusal - balance_after_payment, 2_500);
+        assert_eq!(handle_request(&stopped, envelope(&pay, owner.account, owner.character, vec![11; UUID_LEN]), None).await.status_code, 200);
+        assert_eq!(handle_request(&no_payment, envelope(&pay, owner.account, owner.character, vec![11; UUID_LEN]), None).await.status_code, 200);
+        assert_eq!(standings::lp_balance(&db, owner.character, infinity_core::consts::CORP_HERALDRY).await.unwrap(), balance_after_payment);
     }).await;
     resources.world.unregister_pilot_generation(owner.character, None);
     for sql in [

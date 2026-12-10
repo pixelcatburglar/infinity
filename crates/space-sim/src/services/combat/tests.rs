@@ -198,7 +198,7 @@ async fn npc_projected_weapon_attributes_change_application() {
     let mut projector = shooter.clone();
     projector.id = projector_id;
     world.add_ship(system, projector).await.unwrap();
-    let mut stats = npc_stats(&db, &sde, npc).await.ok().unwrap();
+    let mut stats = npc_stats_from_sde(&sde, npc);
     stats.damage = [1.0, 0.0, 0.0, 0.0];
     stats.opt_sig = 1000.0;
     stats.missile = None;
@@ -287,7 +287,7 @@ fn reload_reservations_share_stacks_in_order_without_overdraw() {
     use super::charge_reservations::reserve_quantities;
     let item = |id, type_id, quantity, flag_id| infinity_storage::dao::items::loading::Item {
         item_id: id, type_id, owner_id: 1, location_id: 2, flag_id,
-        quantity, singleton: false, group_id: 0, category_id: 0, custom_info: None,
+        quantity, singleton: false, group_id: 0, category_id: 0, custom_info: None, binding_owner: None,
     };
     let mut items = BTreeMap::from([
         (1, (item(1, 10, 3, FLAG_CARGO), 3)),
@@ -295,11 +295,11 @@ fn reload_reservations_share_stacks_in_order_without_overdraw() {
         (3, (item(3, 11, 5, FLAG_FLEET_HANGAR), 5)),
     ]);
     let selected = [1, 2, 3];
-    assert_eq!(reserve_quantities(&mut items, &selected, 10, 5), (0, BTreeMap::from([((2, FLAG_CARGO), 3), ((2, FLAG_SPECIALIZED_AMMO_HOLD), 2)])));
+    assert_eq!(reserve_quantities(&mut items, &selected, 10, 5, None), (0, BTreeMap::from([((2, FLAG_CARGO), 3), ((2, FLAG_SPECIALIZED_AMMO_HOLD), 2)])));
     assert_eq!((items[&1].1, items[&2].1, items[&3].1), (0, 2, 5));
-    assert_eq!(reserve_quantities(&mut items, &selected, 10, 4), (2, BTreeMap::from([((2, FLAG_SPECIALIZED_AMMO_HOLD), 2)])));
+    assert_eq!(reserve_quantities(&mut items, &selected, 10, 4, None), (2, BTreeMap::from([((2, FLAG_SPECIALIZED_AMMO_HOLD), 2)])));
     assert_eq!((items[&1].1, items[&2].1, items[&3].1), (0, 0, 5));
-    assert_eq!(reserve_quantities(&mut items, &selected, 11, 3), (0, BTreeMap::from([((2, FLAG_FLEET_HANGAR), 3)])));
+    assert_eq!(reserve_quantities(&mut items, &selected, 11, 3, None), (0, BTreeMap::from([((2, FLAG_FLEET_HANGAR), 3)])));
     assert_eq!(items[&3].1, 2);
 }
 #[cfg(feature = "tests-combat")] #[test]
@@ -428,7 +428,7 @@ fn reload_reservation_survives_departure_and_preserves_new_marker() {
 
 #[cfg(feature = "tests-combat")] #[test]
 fn restored_condition_recharges_only_shield_and_preserves_damage() {
-    let stats = ShipStats { max: [100.0, 200.0, 300.0], resonance: [[1.0; 4]; 3], shield_tau_ms: 1000.0 };
+    let stats = ShipStats { max: [100.0, 200.0, 300.0], resonance: [[1.0; 4]; 3], shield_tau_ms: 1000.0, shield_uniformity: 1.0 };
     let values = [Some(25.0), Some(40.0), Some(90.0)];
     let (initial, fractions) = restored_condition(&stats, values, 0, FILETIME_SECOND);
     assert_eq!(initial, [25.0, 160.0, 210.0]);

@@ -3,7 +3,7 @@ use crate::{services::{self}}; use infinity_service::call::Call;
 use marshal::Value;
 
 fn guest(id: i64, station: i64, corporation: Option<i64>, alliance: Option<i64>, faction: Option<i64>) -> OnlineSession {
-    OnlineSession { character_id: id, user_id: None, session_id: id, ship_id: None, station_id: Some(station), system_id: None, corporation_id: corporation,
+    OnlineSession { corp_account_key: None, character_id: id, user_id: None, session_id: id, ship_id: None, station_id: Some(station), system_id: None, corporation_id: corporation,
         alliance_id: alliance, faction_id: faction, fleet_id: None, role: 0, corporation_role: 0 }
 }
 
@@ -40,7 +40,7 @@ async fn dispatch_get_guests_returns_live_real_and_server_owned_pilots() {
             client.world.set_online_session(s.character_id, Some(s));
         }
         let kwargs = Value::Dict(vec![]);
-        let call = Call { service: "station", method: "GetGuests", args: &[], kwargs: &kwargs, bound: false, bind_params: None };
+        let call = Call { request: None, service: "station", method: "GetGuests", args: &[], kwargs: &kwargs, bound: false, bind_params: None };
         let response = services::dispatch(&mut client, &call).await.unwrap();
         let expected = [
             Value::tuple([Value::Int(caller.character), Value::Int(1), Value::None, Value::None]),
@@ -57,7 +57,7 @@ async fn dispatch_get_guests_returns_live_real_and_server_owned_pilots() {
             ("beyonce", "CmdDock", vec![Value::Int(station)]),
             ("ship", "Undock", vec![]),
         ] {
-            let failed = Call { service, method, args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+            let failed = Call { request: None, service, method, args: &args, kwargs: &kwargs, bound: false, bind_params: None };
             assert!(services::dispatch(&mut client, &failed).await.is_err());
             assert_eq!(client.session.int("stationid"), Some(station));
             let roster = services::dispatch(&mut client, &call).await.unwrap();

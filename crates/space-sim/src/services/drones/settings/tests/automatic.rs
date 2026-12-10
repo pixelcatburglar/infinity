@@ -20,7 +20,7 @@ async fn settings(f: &mut Fixture, aggressive: bool) -> Result<()> {
     let args = [Value::Dict(vec![(Value::Int(1275), Value::Bool(aggressive)),
         (Value::Int(1297), Value::Bool(true))])];
     let kwargs = Value::None;
-    let call = Call { service: "dogmaIM", method: "ChangeDroneSettings", args: &args,
+    let call = Call { request: None, service: "dogmaIM", method: "ChangeDroneSettings", args: &args,
         kwargs: &kwargs, bound: true, bind_params: None };
     let result = crate::services::dogma::dispatch(&mut f.client, &call).await
         .map_err(|e| anyhow!("settings dispatch: {e:?}"))?;

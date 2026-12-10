@@ -74,7 +74,7 @@ async fn real_rollover_continues_across_online_batches() {
         let (sender, receiver) = tokio::sync::mpsc::unbounded_channel();
         receivers.push(receiver);
         world.register_pilot(p.character, sender);
-        world.set_online_session(p.character, Some(infinity_core::session::OnlineSession { character_id: p.character, user_id: Some(p.account), session_id: 1, ship_id: None, station_id: None, system_id: None, corporation_id: None, alliance_id: None, faction_id: None, fleet_id: None, role: 0, corporation_role: 0 }));
+        world.set_online_session(p.character, Some(infinity_core::session::OnlineSession { corp_account_key: None, character_id: p.character, user_id: Some(p.account), session_id: 1, ship_id: None, station_id: None, system_id: None, corporation_id: None, alliance_id: None, faction_id: None, fleet_id: None, role: 0, corporation_role: 0 }));
         notices.push(crate::gateway::tests::notice_stream(world, [index as u8 + 1; 16], p.character, 8));
     }
     let previous_job = jobs::lock_job(&db, KIND).await.unwrap();

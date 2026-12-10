@@ -28,7 +28,7 @@ async fn bound_split_refuses_stale_locked_hull_owner_and_lineage() {
             let bind = Value::tuple([Value::Int(host)]);
             let args = [Value::Int(host), Value::Int(stack), Value::Int(1), Value::Int(owner)];
             let kwargs = Value::Dict(vec![]);
-            let result = crate::services::dispatch(&mut client, &Call { service: "invbroker", method: "SplitStack", args: &args, kwargs: &kwargs, bound: true, bind_params: Some(&bind) }).await;
+            let result = crate::services::dispatch(&mut client, &Call { request: None, service: "invbroker", method: "SplitStack", args: &args, kwargs: &kwargs, bound: true, bind_params: Some(&bind) }).await;
             (client, result)
         });
         wait_blocked(&f.db, pid).await;
@@ -78,7 +78,7 @@ async fn shared_take_deadlock_retries_or_refuses_stale_closure_without_losing_re
     let guest_ship = creation::rookie_ship(&f.db, small_ship, f.owner.character, root, FLAG_CARGO).await.unwrap();
     let module = creation::rookie_ship(&f.db, module_type, f.owner.character, guest_ship, FLAG_HI_SLOT_FIRST).await.unwrap();
     let private_stack = transfers::insert(&f.db, f.commodity, f.owner.character, f.host, FLAG_CARGO, 2).await.unwrap();
-    let reload = pending_reloads::insert(&f.db, f.owner.character, guest_ship, module, FLAG_HI_SLOT_FIRST, f.commodity, 3, FLAG_CARGO, f.host).await.unwrap();
+    let reload = pending_reloads::insert(&f.db, f.owner.character, guest_ship, module, FLAG_HI_SLOT_FIRST, f.commodity, 3, FLAG_CARGO, f.host, None).await.unwrap();
     let outside_ids = [f.host, f.pilot, f.stored, f.mine, f.theirs, f.private, f.own_cargo];
     let outside_before: Vec<_> = load_items(&f.db, &f.client.sde, ItemQuery::Ids(&outside_ids)).await.unwrap().iter().map(infinity_service::items::item_row).collect();
 

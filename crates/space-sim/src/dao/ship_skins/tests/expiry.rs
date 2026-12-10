@@ -14,7 +14,7 @@ async fn expiry_queries_and_guarded_removal() {
         let mut ships = Vec::new();
         for (location, type_id) in [(11_i64, 1_i32), (12, 2)] {
             let item_id = tx.query_one("INSERT INTO game.items (type_id,owner_id,location_id,flag_id,quantity,singleton) VALUES ($1,$2,$3,1,1,true) RETURNING item_id", &[&type_id, &character, &location]).await?.get("item_id");
-            ships.push(Item { item_id, type_id, owner_id: character, location_id: location, flag_id: 1, quantity: 1, singleton: true, group_id: 1, category_id: 1, custom_info: None });
+            ships.push(Item { item_id, type_id, owner_id: character, location_id: location, flag_id: 1, quantity: 1, singleton: true, group_id: 1, category_id: 1, custom_info: None, binding_owner: None });
         }
         assert!(insert_license(tx, character, 1, Some(100)).await?);
         assert!(insert_license(tx, character, 2, Some(200)).await?);

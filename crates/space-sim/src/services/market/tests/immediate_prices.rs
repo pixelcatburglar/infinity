@@ -12,7 +12,7 @@ use infinity_core::messages;
 async fn place_buy_rpc(c: &mut Client, station: i64, ty: i32, price: f64, quantity: i64, duration: i64, corporate: bool) -> CallResult {
     let args = [Value::Int(station), Value::Int(i64::from(ty)), Value::Float(price), Value::Int(quantity), Value::Int(RANGE_STATION), Value::Int(1), Value::Int(duration), Value::Bool(corporate), Value::None];
     let kwargs = Value::None;
-    let call = Call { service: "marketProxy", method: "PlaceBuyOrder", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+    let call = Call { request: None, service: "marketProxy", method: "PlaceBuyOrder", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
     crate::services::market::dispatch(c, &call).await.unwrap()
 }
 

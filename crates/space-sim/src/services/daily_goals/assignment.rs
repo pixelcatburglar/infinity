@@ -9,6 +9,7 @@ use super::{activation, queries, wire, Error, Resources, DAILY_GOALS_NAMESPACE};
 pub(crate) async fn ensure_at(resources: &Resources, user: i64, character: i64, at: i64, notify_current: bool) -> Result<business::EnsureOutcome<lua::content::PinnedPolicy>, Error> {
     let initial = business::existing::<lua::content::PinnedPolicy>(&resources.db, user, character, at).await?;
     let business::EnsureOutcome { bounds, day, month, .. } = initial;
+    if !resources.config.enabled { return Ok(business::EnsureOutcome { bounds, day, month, created: false, current: None, pins: Default::default() }); }
     if day.is_some() && month.is_some() { return Ok(business::EnsureOutcome { bounds, day, month, created: false, current: None, pins: Default::default() }); }
     let _admission = if notify_current {
         let current = lua::content_policy(DAILY_GOALS_NAMESPACE).map_err(Error::from)?;
@@ -18,7 +19,7 @@ pub(crate) async fn ensure_at(resources: &Resources, user: i64, character: i64, 
     let mut prepared = Vec::new();
     for (missing, kind, start, end) in [(day.is_none(), "day", bounds.day_start, bounds.day_end), (month.is_none(), "month", bounds.month_start, bounds.month_end)] {
         if missing {
-            if let Some(token) = activation::resolve(resources, &mut history, kind, start, end)? { prepared.push(business::prepare(&resources.sde, token.policy(), token.kind(), token.start(), token.end(), character, at)?); }
+            if let Some(token) = activation::resolve(resources, &mut history, kind, start, end)? { prepared.push(business::prepare(&resources.sde, token.policy(), token.kind(), token.start(), token.end(), character, at, 0)?); }
         }
     }
     prepared.sort_by(|a,b| (a.period.character_id, &a.period.kind, a.period.period_start).cmp(&(b.period.character_id, &b.period.kind, b.period.period_start)));

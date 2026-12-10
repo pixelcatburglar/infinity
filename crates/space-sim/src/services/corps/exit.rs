@@ -19,43 +19,62 @@ pub(super) async fn execute(
     // The membership transition and its law publication are owned here; a
     // cancelled caller cannot abandon an acknowledged exit.
     super::super::crimewatch::law::owned(async move {
+    let resources = crate::services::projects::Resources::from_world(&transaction_world).map_err(CallError::from)?;
+    loop {
+    let prepared = match crate::services::projects::departure::Prepared::prepare(&resources, expected, &[target]).await {
+        Ok(prepared) => Arc::new(prepared),
+        Err(crate::services::projects::Error::Conflict) => continue,
+        Err(error) => return Err(CallError::from(error)),
+    };
+    let _market = infinity_economy::market::lock().await;
     let receipt = super::super::crimewatch::law::acknowledge(&transaction_world, crate::space::targeting::next_generation(), &scope).await?;
     let attempt = receipt.attempt();
     let post = transaction_world.clone();
-    let written = db.transaction(
-        |tx, outbox: &mut crate::db::outbox::Outbox| {
+    let result = db.transaction::<_, _, crate::services::projects::Error, crate::db::outbox::Outbox, _, _, _>(
+        |tx, outbox| {
             outbox.law_attempt(attempt.clone());
             let attempt = attempt.clone();
             let sde = sde.clone();
             let world = transaction_world.clone();
+            let prepared = Arc::clone(&prepared);
+            let resources = resources.clone();
             Box::pin(async move {
+                prepared.prelock(tx, &[issuer, target]).await?;
                 infinity_social::corps::exit::execute_in(tx, &sde, outbox, expected, target, issuer, stamp, now,
-                    || world.is_online(target), || attempt.mark_written()).await
+                    || world.is_online(target), || attempt.mark_written(),
+                    move |tx, outbox| Box::pin(async move { prepared.settle(tx, outbox, &resources, None).await })).await
             })
         },
-        |value, outbox| std::future::ready({ crate::scheduler::wake(); dispatch_world(value, outbox, &post) }),
+        |value, outbox| std::future::ready({
+            crate::scheduler::wake();
+            if let Err(error) = dispatch_world((), outbox, &post) { tracing::warn!(?error, "committed corporation exit publication failed"); }
+            Ok(value)
+        }),
     ).await;
-    match written {
+    match result {
+        Err(crate::services::projects::Error::Conflict) => {
+            receipt.restore(&transaction_world).await;
+            drop(_market);
+            continue;
+        }
         Ok((Admission::Ready, Some(school))) => {
+            drop(_market);
             let character = target;
             let intervals = crate::services::crimewatch::law::wars_by_subjects(&db, &[character, school]).await?;
             receipt.rebind(&transaction_world, move |_claim, mut inputs| {
-                let rebind = match &inputs.owner {
-                    crate::space::combat::law::OwnerKind::Character { character: id, security, .. } if *id == character => {
-                        Some((*id, security.clone()))
+                if let crate::space::combat::law::OwnerKind::Character { character: id, security, .. } = &inputs.owner {
+                    if *id == character {
+                        inputs.owner = crate::space::combat::law::OwnerKind::Character { character, corporation: school, alliance: None, friendly_fire: Default::default(), security: security.clone() };
+                        inputs.wars = intervals.clone();
                     }
-                    _ => None,
-                };
-                if let Some((id, security)) = rebind {
-                    inputs.owner = crate::space::combat::law::OwnerKind::Character { character: id, corporation: school, alliance: None, friendly_fire: false, security };
-                    inputs.wars = intervals.clone();
                 }
                 inputs
             }).await;
-            Ok(Admission::Ready)
+            return Ok(Admission::Ready);
         }
-        Ok((admission, _)) => { receipt.restore(&transaction_world).await; Ok(admission) }
-        Err(error) => { receipt.prove(&db, &transaction_world).await; Err(error) }
+        Ok((admission, _)) => { drop(_market); receipt.restore(&transaction_world).await; return Ok(admission); }
+        Err(error) => { drop(_market); receipt.prove(&db, &transaction_world).await; return Err(error.into()); }
+    }
     }
     }).await
 }

@@ -15,3 +15,5 @@ pub const SAFETY_UNAVAILABLE: &str = "安全设置尚未确认，当前无法执
 
 /// A timer duration was negative, or could not be converted into a deadline.
 pub const DURATION_INVALID: &str = "无效的时长。";
+/// Duel invitation cannot be delivered or accepted in the current session.
+pub const DUEL_UNAVAILABLE: &str = "当前无法发起或接受决斗邀请。";

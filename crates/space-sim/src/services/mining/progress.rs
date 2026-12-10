@@ -3,13 +3,13 @@
 //! Each source row remains a separate time-filterable slice; current world state is not read.
 
 use std::{collections::BTreeMap, future::Future, pin::Pin, sync::Arc};
-use crate::{dao::mining_ledger::progress::{self, ProgressLog}, db::{Db, outbox::{Outbox, SourceKey}}, lua::events::{GameEvent, resources::{MiningResourceKind, MiningSlice}}, space::World}; use infinity_storage::jobs::Job; use infinity_service::facts::{FactContext, FactOrigin}; use infinity_service::call::{CallError, db_err};
+use crate::{dao::mining_ledger::progress::{self, ProgressLog}, db::{Db, outbox::{Outbox, SourceKey}}, lua::events::{GameEvent, resources::{MiningResourceKind, MiningSlice}}, space::World}; use infinity_storage::jobs::Job; use infinity_service::facts::{FactContext, FactOrigin}; use infinity_service::call::CallError;
 
 struct Group { char_id: i64, type_id: i32, kind: MiningResourceKind, context: FactContext, slices: Vec<MiningSlice> }
 
 type GroupKey = (i64, i32, bool, i64, Option<i64>, Option<i64>, Option<i64>, i64, i32);
 
-fn group(rows: Vec<ProgressLog>) -> anyhow::Result<Vec<Group>> {
+fn group(rows: &[ProgressLog]) -> anyhow::Result<Vec<Group>> {
     let mut groups: BTreeMap<GroupKey, Group> = BTreeMap::new();
     let mut previous = None;
     for row in rows {
@@ -28,30 +28,54 @@ fn group(rows: Vec<ProgressLog>) -> anyhow::Result<Vec<Group>> {
     Ok(groups.into_values().collect())
 }
 
-pub(crate) async fn aggregate_tx(tx: &crate::db::Transaction<'_>, outbox: &mut Outbox, limit: i64) -> Result<usize, CallError> {
-    let rows = progress::lock_pending(tx, limit).await.map_err(db_err)?;
-    let ids: Vec<i64> = rows.iter().map(|row| row.log_id).collect();
-    let groups = group(rows)?;
-    for group in groups {
+/// Canonical projection shared by natural aggregation and terminal preparation.
+/// Individual ledger slices retain their own action identity and occurrence time.
+pub(crate) fn events(rows: &[ProgressLog]) -> Result<Vec<(SourceKey, GameEvent)>, CallError> {
+    group(rows)?.into_iter().map(|group| {
         let id = group.slices[0].log_id;
         let (kind, event) = match group.kind {
             MiningResourceKind::Ore => ("OreMined", GameEvent::OreMined { char_id: group.char_id, ore_type: group.type_id, context: group.context, slices: group.slices }),
             MiningResourceKind::Gas => ("GasHarvested", GameEvent::GasHarvested { char_id: group.char_id, gas_type: group.type_id, context: group.context, slices: group.slices }),
         };
-        outbox.event_from(SourceKey::new(kind, id), event);
-    }
-    if !ids.is_empty() {
-        let marked = progress::mark_aggregated(tx, &ids).await.map_err(db_err)?;
-        if marked != ids.len() as u64 { return Err(anyhow::anyhow!("mining aggregation marker count mismatch").into()); }
-    }
+        Ok((SourceKey::new(kind, id), event))
+    }).collect()
+}
+
+pub(crate) async fn aggregate_tx(tx: &crate::db::Transaction<'_>, outbox: &mut Outbox, limit: i64) -> Result<usize, crate::services::projects::Error> {
+    let rows = progress::pending(tx, limit).await?;
+    aggregate_prepared(tx, outbox, &rows).await
+}
+
+async fn aggregate_prepared(tx: &crate::db::Transaction<'_>, outbox: &mut Outbox, rows: &[ProgressLog]) -> Result<usize, crate::services::projects::Error> {
+    let mut corporations: Vec<_> = rows.iter().filter_map(|row| row.corporation_id).collect();
+    corporations.sort_unstable(); corporations.dedup();
+    let mut actors: Vec<_> = rows.iter().map(|row| row.character_id).collect();
+    actors.sort_unstable(); actors.dedup();
+    infinity_storage::dao::projects::admission::source(tx, &corporations, &actors).await?;
+    let ids: Vec<_> = rows.iter().map(|row| row.log_id).collect();
+    if progress::lock_selected(tx, &ids).await? != rows { return Err(crate::services::projects::Error::Conflict); }
+    for (source, event) in events(rows)? { outbox.event_from(source, event); }
+    if !ids.is_empty() && progress::mark_aggregated(tx, &ids).await? != ids.len() as u64 { return Err(crate::services::projects::Error::Conflict); }
     Ok(ids.len())
+}
+
+/// The scheduled worker's outside-lock stale-plan loop, shared by exact consumers.
+pub(crate) async fn aggregate(db: &Db, limit: i64) -> Result<usize, crate::services::projects::Error> {
+    loop {
+        let result = db.transaction::<_, _, crate::services::projects::Error, Outbox, _, _, _>(
+            |tx, outbox| Box::pin(aggregate_tx(tx, outbox, limit)), |value, _outbox| async move { Ok(value) },
+        ).await;
+        match result {
+            Err(crate::services::projects::Error::Conflict) => continue,
+            other => return other,
+        }
+    }
 }
 
 pub(crate) fn handle(db: Db, _world: Arc<World>, _job: Job) -> Pin<Box<dyn Future<Output = anyhow::Result<()>> + Send>> {
     Box::pin(async move {
-        let limit = infinity_config::game().mining.progress_batch_rows;
-        db.transaction(|tx, outbox: &mut Outbox| Box::pin(aggregate_tx(tx, outbox, limit)), |value, _outbox| async move { Ok(value) })
-            .await.map_err(|error| anyhow::anyhow!("mining progress aggregation failed: {error:?}"))?;
+        aggregate(&db, infinity_config::game().mining.progress_batch_rows).await
+            .map_err(|error| anyhow::anyhow!("mining progress aggregation failed: {error:?}"))?;
         Ok(())
     })
 }

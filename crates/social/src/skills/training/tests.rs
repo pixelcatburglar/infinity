@@ -38,9 +38,9 @@ fn queue_validation_checks_skills_and_capacity() {
     let mut sde = infinity_sde::testing::empty(b"", r#"{"arc_path_half_angle_proxy":15.0,"weapons":[{"type_id":1,"classification":"cylinder","mode":"point","guid_family":"SWDamageBeam"}]}"#);
     let ids: Vec<i32> = (1..=31).collect();
     let rows = ids.iter().map(|&type_id| TypeRow {
-        type_id, group_id: None, category_id: Some(CATEGORY_SKILL), name: None, lower_name: None,
+        type_id, group_id: None, category_id: Some(CATEGORY_SKILL), ship_class: None, name: None, lower_name: None,
         mass: None, capacity: None, volume: None, radius: None, portion_size: None,
-        base_price: None, published: Some(true), market_group_id: None, race_id: None, icon_id: None,
+        base_price: None, published: Some(true), market_group_id: None, race_id: None, icon_id: None, meta_level: None,
     }).collect();
     sde.types = Types::from_rows(rows, vec![], vec![], vec![], vec![], vec![]);
     sde.skill_plans = SkillPlans::from_rows(vec![], vec![SkillPlanRow { key: Some("2".into()), data: r#"{"_key":2,"1":1}"#.into() }], vec![], |id| ids.contains(&id)).unwrap();
@@ -101,9 +101,9 @@ fn training_schedule_matches_client_duration_cases() {
     let (primary, secondary) = (CHAR_ATTRIBUTES[0], CHAR_ATTRIBUTES[3]);
     let skill = 1;
     sde.types = Types::from_rows(vec![TypeRow {
-        type_id: skill, group_id: None, category_id: Some(CATEGORY_SKILL), name: None, lower_name: None,
+        type_id: skill, group_id: None, category_id: Some(CATEGORY_SKILL), ship_class: None, name: None, lower_name: None,
         mass: None, capacity: None, volume: None, radius: None, portion_size: None,
-        base_price: None, published: Some(true), market_group_id: None, race_id: None, icon_id: None,
+        base_price: None, published: Some(true), market_group_id: None, race_id: None, icon_id: None, meta_level: None,
     }], vec![], vec![], vec![
         AttributeRow { type_id: skill, attribute_id: ATTR_PRIMARY, value: primary as f64 },
         AttributeRow { type_id: skill, attribute_id: ATTR_SECONDARY, value: secondary as f64 },

@@ -284,7 +284,7 @@ fn loaded_system(quantity: i64) -> System {
         now: stats.max, stats, shield_at: infinity_core::time::filetime_now() }, fit);
     let membership = system.combat_membership_generation(7).unwrap();
     assert!(system.publish_loaded_absolute(7, membership, vec![crate::space::combat::loaded::LoadedSeed {
-        module: 11, flag: 27, type_id: Some(9), quantity, pending: false }]));
+        module: 11, flag: 27, type_id: Some(9), quantity, pending: false, binding_owner: None }]));
     system
 }
 
@@ -334,7 +334,7 @@ async fn loaded_flush_writes_absolute_and_reseeds_zero_match() {
             now: stats.max, stats, shield_at: infinity_core::time::filetime_now() }, fit);
         let membership = s.combat_membership_generation(ship).unwrap();
         s.publish_loaded_absolute(ship, membership, vec![crate::space::combat::loaded::LoadedSeed {
-            module, flag: 27, type_id: Some(9), quantity: 8, pending: false }]);
+            module, flag: 27, type_id: Some(9), quantity: 8, pending: false, binding_owner: None }]);
         let permit = s.hold_loaded_use(ship, module).unwrap();
         s.consume_loaded(permit);
     }).await.unwrap();
@@ -346,7 +346,7 @@ async fn loaded_flush_writes_absolute_and_reseeds_zero_match() {
     world.with(system_id, move |s| {
         let membership = s.combat_membership_generation(ship).unwrap();
         s.publish_loaded_absolute(ship, membership, vec![crate::space::combat::loaded::LoadedSeed {
-            module, flag: 27, type_id: Some(10), quantity: 3, pending: false }]);
+            module, flag: 27, type_id: Some(10), quantity: 3, pending: false, binding_owner: None }]);
         let permit = s.hold_loaded_use(ship, module).unwrap();
         s.consume_loaded(permit);
     }).await.unwrap();
@@ -425,7 +425,7 @@ async fn native_drop_root() -> (crate::services::drones::tests::fixture::Fixture
     let id: i64 = fixture.db.query_one("SELECT item_id FROM game.items WHERE owner_id=$1 AND type_id=$2 AND flag_id=$3", &[&owner, &disruptor, &FLAG_CARGO]).await.unwrap().get("item_id");
     let kwargs = Value::None;
     let params = Value::tuple([Value::Int(system), Value::Int(i64::from(GROUP_SOLAR_SYSTEM))]);
-    let call = infinity_service::call::Call { service: "ship", method: "Drop", args: &[Value::list([Value::tuple([Value::Int(id), Value::Int(1)])]), Value::None, Value::Int(0)], kwargs: &kwargs, bound: true, bind_params: Some(&params) };
+    let call = infinity_service::call::Call { request: None, service: "ship", method: "Drop", args: &[Value::list([Value::tuple([Value::Int(id), Value::Int(1)])]), Value::None, Value::Int(0)], kwargs: &kwargs, bound: true, bind_params: Some(&params) };
     let value = crate::services::ship::dispatch(&mut fixture.client, &call).await.unwrap().unwrap();
     let Value::Dict(rows) = value else { panic!("native drop result") };
     let Value::List(dropped) = &rows[0].1 else { panic!("native drop result") };

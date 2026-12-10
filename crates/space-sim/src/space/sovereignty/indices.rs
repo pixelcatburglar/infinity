@@ -10,6 +10,9 @@ use infinity_core::time::filetime_now;
 pub(in crate::space) struct Cold {
     pub capability: IndexCapability,
     pub development: Option<DevelopmentPublication>,
+    pub nodes: Vec<crate::services::sovereignty::NodePublication>,
+    pub campaigns: Vec<infinity_storage::dao::sovereignty::campaigns::CampaignRow>,
+    pub windows: Vec<infinity_storage::dao::sovereignty::windows::WindowRow>,
 }
 
 /// A clone of the latest installed capability; never the authority.
@@ -127,7 +130,7 @@ pub(super) fn refresh(system: &mut System) {
     if old.military.level == view.military.level && old.industrial.level == view.industrial.level
         && old.strategic.level == view.strategic.level && old.defense_multiplier == view.defense_multiplier { return; }
     let Some(hub) = system.sovereignty.committed.as_ref().and_then(|publication| publication.hub.as_ref()) else { return };
-    match crate::services::sovereignty::wire::structures(std::slice::from_ref(hub), &system.sovereignty.policies, Some(std::slice::from_ref(&view))) {
+    match crate::services::sovereignty::wire::structures(std::slice::from_ref(hub), &system.sovereignty.policies, Some(std::slice::from_ref(&view)), &system.sovereignty.windows, &system.sovereignty.campaigns) {
         Ok(rows) => for pilot in system.pilots().filter_map(|ball| ball.char_id) {
             system.registry.notify_pilot(pilot, "OnSolarSystemSovStructuresUpdated", vec![marshal::Value::Int(system.id), marshal::Value::List(rows.clone())]);
         },

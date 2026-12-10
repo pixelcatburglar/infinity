@@ -7,6 +7,8 @@
 //! Weapon animations are published through the system's ordered scene channel.
 //! Cold brain admission awaits confirmed owner law under the publication fence;
 //! failures remove only the captured, still-unclaimed body, never a replacement.
+//! Pending defensive NPC births share this spawn core but are protected in
+//! their initial Add turn until the owning lifecycle transaction commits.
 use infinity_core::time::{ms_to_seconds};
 use super::*;
 use crate::services::effects::weapons::{turret_shot, TurretSpool};
@@ -26,44 +28,29 @@ const NPC_REPAIR_CYCLE_FLOOR_MS: f64 = 5_000.0;
 
 /// Create the SDE-derived NPC ball and attach its existing combat brain.
 pub(crate) async fn spawn(db: &Db, world: &Arc<World>, system: i64, data: &TypeData, corp: i64, pos: V3, tick: i64, owner: Option<i64>) -> Result<i64, CallError> {
-    let ball = Ball {
-        id: crate::services::missions::NEXT_NPC_ID.fetch_add(1, Ordering::Relaxed),
-        type_id: data.type_id,
-        owner_id: corp,
-        corp_id: corp,
-        alliance_id: -1,
-        char_id: None,
-        mode: MODE_STOP,
-        radius: data.radius.unwrap_or(50.0) as f32,
-        signature_radius: None,
-        mass: data.mass.unwrap_or(1_000_000.0),
-        max_vel: data.attribute(ATTR_MAX_VELOCITY).unwrap_or(300.0) as f32,
-        agility: data.attribute(ATTR_AGILITY).unwrap_or(3.0) as f32,
-        speed_fraction: 0.0,
-        pos,
-        vel: [0.0; 3],
-        old_pos: pos,
-        old_vel: [0.0; 3], segment_acceleration: None,
-        goto: [0.0; 3],
-        follow_id: 0,
-        follow_range: 0.0,
-        free: true,
-        global: false,
-        massive: true,
-        interactive: false,
-        warp: crate::space::WarpState::default(),
-        last_ms: tick,
-        interpolation_anchor_ms: tick,
-        effect_stamp: 0,
-        cloak: 0,
-        cloak_until: 0,
-        health: [1.0; 3],
-        launcher: 0,
-        slim: vec![("corpID", Value::Int(corp))],
-    };
+    spawn_inner(db,world,system,data,corp,pos,tick,owner,false,None).await
+}
+/// A passive defensive body is protected in its initial Add actor turn until
+/// the owning structure commits that its real response group was produced.
+pub(crate) async fn spawn_pending(db:&Db,world:&Arc<World>,system:i64,data:&TypeData,corp:i64,pos:V3,tick:i64)->Result<i64,CallError> {
+    spawn_inner(db,world,system,data,corp,pos,tick,None,true,None).await
+}
+/// Restore a durable encounter identity through the same ball and brain producer.
+pub(crate) async fn restore(db: &Db, world: &Arc<World>, system: i64, data: &TypeData,
+    corp: i64, id: i64, pos: V3, health: [f64; 3]) -> Result<i64, CallError> {
+    spawn_inner(db, world, system, data, corp, pos, infinity_core::time::now_ms(),
+        Some(crate::space::HOSTILE_TO_ALL), false, Some((id, health))).await
+}
+async fn spawn_inner(db:&Db,world:&Arc<World>,system:i64,data:&TypeData,corp:i64,pos:V3,tick:i64,owner:Option<i64>,pending:bool,restored:Option<(i64,[f64;3])>)->Result<i64,CallError> {
+    let (id, health) = restored.unwrap_or_else(|| (crate::services::missions::NEXT_NPC_ID.fetch_add(1, Ordering::Relaxed), [1.0; 3]));
+    let ball = body(data, corp, id, pos, health, tick);
     let id = ball.id;
-    world.add_npc_ship(system, ball).await.map_err(CallError::Internal)?;
-    spawn_npc(db.clone(), world.clone(), system, id, data.type_id, owner).await?;
+    if pending {world.add_pending_den_guard(system,ball).await.map_err(CallError::Internal)?;}
+    else {world.add_npc_ship(system,ball).await.map_err(CallError::Internal)?;}
+    if let Err(error)=spawn_npc(db.clone(),world.clone(),system,id,data.type_id,owner).await {
+        if pending {world.with(system,move |s| {s.discard_den_patrol_guard(id);s.remove_ball(id);}).await;}
+        return Err(error);
+    }
     Ok(id)
 }
 
@@ -77,20 +64,13 @@ pub(super) async fn install(world: &World, system: i64, id: i64, type_id: i32,
         s.ball(id).filter(|ball| ball.type_id == type_id).map(|ball| ball.owner_id)
     }).await.flatten().ok_or_else(unavailable)?;
     let inputs = crate::services::crimewatch::law::cold_inputs(world, world.sde(), owner, type_id).await;
+    let sde = world.sde().clone();
     let result = world.with(system, move |s| {
         if !s.ball_token_current(token) || s.is_npc(id)
             || s.ball(id).is_none_or(|ball| ball.owner_id != owner || ball.type_id != type_id) {
             return Err(unavailable());
         }
-        let installed = inputs.and_then(|inputs| {
-            if !s.add_npc(id, brain) { return Err(unavailable()); }
-            let membership = s.combat_membership_generation(id).ok_or_else(unavailable)?;
-            if !s.has_current_law(id, membership) && !s.bind_cold_law(id, membership, inputs) {
-                return Err(unavailable());
-            }
-            if !s.has_current_law(id, membership) { return Err(unavailable()); }
-            Ok(())
-        });
+        let installed = inputs.and_then(|inputs| install_prepared(s, id, type_id, sde, brain, inputs));
         if installed.is_err() { s.remove_ball(id); }
         installed
     }).await.ok_or_else(unavailable)?;
@@ -125,7 +105,7 @@ pub(super) struct NpcStats {
     pub(super) turret_effect: Option<i32>,
 }
 
-pub(super) async fn npc_stats(db: &Db, sde: &infinity_sde::Sde, type_id: i32) -> Result<NpcStats, CallError> {
+pub(super) fn npc_stats_from_sde(sde: &infinity_sde::Sde, type_id: i32) -> NpcStats {
     let multiplier = attr(sde, type_id, ATTR_DAMAGE_MULTIPLIER, 1.0);
     let turret_effect = sde.types.effects(type_id).iter()
         .find(|entry| entry.effect_id == EFFECT_TARGET_DISINTEGRATOR_ATTACK)
@@ -135,7 +115,6 @@ pub(super) async fn npc_stats(db: &Db, sde: &infinity_sde::Sde, type_id: i32) ->
             && effect.guid.as_deref().is_some_and(|guid| guid.starts_with("effects."))
             && effect.name.as_deref().is_some_and(|name| name != "missileLaunching"))
         .and_then(|effect| effect.guid.clone());
-    let _ = db;
     let missile_type = attr(sde, type_id, ATTR_ENTITY_MISSILE_TYPE, 0.0) as i32;
     let missile = if missile_type > 0 {
         Some((missile_type, attr(sde, type_id, ATTR_MISSILE_DAMAGE_MULTIPLIER, 1.0)))
@@ -170,7 +149,7 @@ pub(super) async fn npc_stats(db: &Db, sde: &infinity_sde::Sde, type_id: i32) ->
         behavior(legacy_amount(ATTR_ENTITY_ARMOR_REPAIR_AMOUNT, ATTR_ENTITY_ARMOR_REPAIR_DURATION), EFFECT_NPC_BEHAVIOR_ARMOR_REPAIR, ATTR_BEHAVIOR_ARMOR_REPAIRER_AMOUNT, ATTR_BEHAVIOR_ARMOR_REPAIRER_DURATION),
         repair_cycle_ms,
     );
-    Ok(NpcStats {
+    NpcStats {
         scan_resolution: attr(sde, type_id, ATTR_SCAN_RESOLUTION, 0.0),
         repairs,
         fly_range: attr(sde, type_id, ATTR_ENTITY_FLY_RANGE, 7_500.0).max(1_000.0),
@@ -184,7 +163,7 @@ pub(super) async fn npc_stats(db: &Db, sde: &infinity_sde::Sde, type_id: i32) ->
         missile,
         fx,
         turret_effect,
-    })
+    }
 }
 
 /// Per-cycle amount of one NPC local repair rescaled onto the shared cycle:
@@ -224,6 +203,7 @@ pub(super) struct NpcShotInputs {
     pub(super) tracking: f64,
     pub(super) opt_sig: f64,
     pub(super) damage: [f64; DAMAGE_TYPE_COUNT],
+    pub(super) missile_damage_multiplier: f64,
     pub(super) velocity_multiplier: f64,
     pub(super) flight_multiplier: f64,
     pub(super) aoe_velocity_multiplier: f64,
@@ -245,12 +225,12 @@ pub(super) fn capture_shot(s: &mut System, source: i64, target: i64, generation:
             falloff: attribute(ATTR_FALLOFF, stats.falloff),
             tracking: effective(ATTR_TRACKING_SPEED, stats.tracking),
             opt_sig: stats.opt_sig,
-            // A disintegrator's raw damage is a resident-fit value: spawn-time
-            // stats stay the ordinary fallback, projections and bonuses apply.
-            damage: if disintegrator {
+            // Every NPC weapon samples the resident environment and projections.
+            damage: {
                 let multiplier = effective(ATTR_DAMAGE_MULTIPLIER, 1.0);
                 ATTR_DAMAGE.map(|id| fit.dogma.value(key, id) * multiplier)
-            } else { stats.damage },
+            },
+            missile_damage_multiplier: effective(ATTR_MISSILE_DAMAGE_MULTIPLIER, stats.missile.map_or(1.0, |(_, multiplier)| multiplier)),
             velocity_multiplier: effective(ATTR_MISSILE_ENTITY_VELOCITY_MULTIPLIER, 1.0),
             flight_multiplier: effective(ATTR_MISSILE_ENTITY_FLIGHT_TIME_MULTIPLIER, 1.0),
             aoe_velocity_multiplier: effective(ATTR_MISSILE_ENTITY_AOE_VELOCITY_MULTIPLIER, 1.0),
@@ -286,8 +266,8 @@ pub(super) async fn npc_shot(db: &Db, world: &Arc<World>, system: i64, id: i64, 
     let owner_id = me.owner_id;
     let turret_damage = inputs.damage.iter().any(|d| *d > 0.0);
     let guard = crate::services::effects::space_source::SourceGuard::Npc { source: id, target, generation };
-    if let Some((charge, multiplier)) = &stats.missile {
-        let (charge, multiplier) = (*charge, *multiplier);
+    if let Some((charge, _)) = &stats.missile {
+        let (charge, multiplier) = (*charge, inputs.missile_damage_multiplier);
         let (velocity, flight_time_ms) = npc_missile_kinematics(
             attr(world.sde(), charge, ATTR_MAX_VELOCITY, NPC_MISSILE_VELOCITY_MPS),
             attr(world.sde(), charge, ATTR_EXPLOSION_DELAY, NPC_MISSILE_FLIGHT_MS),
@@ -342,10 +322,19 @@ pub(super) async fn npc_shot(db: &Db, world: &Arc<World>, system: i64, id: i64, 
 
 /// A damaged NPC boosts its shield and repairs its armor every repair cycle.
 pub(super) fn npc_repair(world: &World, system: i64, id: i64, stats: &NpcStats) {
-    let (shield, armor, _) = stats.repairs;
-    if shield <= 0.0 && armor <= 0.0 { return; }
+    let (shield, armor, cycle) = stats.repairs;
     world.post(system, move |s| {
         if !s.is_npc(id) { return; }
+        let Some((shield, armor)) = s.with_combat_fit(id, |fit, key, _| {
+            let amount = |legacy, legacy_duration, behavior_amount, behavior_duration, fallback| {
+                let legacy_amount = fit.dogma.value(key, legacy);
+                let (raw, duration) = if legacy_amount > 0.0 { (legacy_amount, legacy_duration) }
+                    else { (fit.dogma.value(key, behavior_amount), behavior_duration) };
+                behavior_cycle_amount(Some(raw), Some(fit.dogma.value(key, duration)), cycle).unwrap_or(fallback)
+            };
+            (amount(ATTR_ENTITY_SHIELD_BOOST_AMOUNT, ATTR_ENTITY_SHIELD_BOOST_DURATION, ATTR_BEHAVIOR_SHIELD_BOOSTER_AMOUNT, ATTR_BEHAVIOR_SHIELD_BOOSTER_DURATION, shield),
+                amount(ATTR_ENTITY_ARMOR_REPAIR_AMOUNT, ATTR_ENTITY_ARMOR_REPAIR_DURATION, ATTR_BEHAVIOR_ARMOR_REPAIRER_AMOUNT, ATTR_BEHAVIOR_ARMOR_REPAIRER_DURATION, armor))
+        }) else { return };
         let Some((max, current)) = s.combat_health_scalars(id) else { return };
         if max[2] <= 0.0 || current[2] >= max[2] { return; }
         let shield_changed = match s.repair_condition(id, 0, shield, crate::space::combat::RepairSource::Local) {
@@ -369,3 +358,64 @@ pub(super) fn npc_repair(world: &World, system: i64, id: i64, stats: &NpcStats) 
 #[cfg(all(test, feature = "tests-combat"))] mod tests;
 
 
+
+fn body(data: &TypeData, corp: i64, id: i64, pos: V3, health: [f64; 3], tick: i64) -> Ball {
+    Ball {
+        id, type_id: data.type_id, owner_id: corp, corp_id: corp, alliance_id: -1,
+        char_id: None, mode: MODE_STOP, radius: data.radius.unwrap_or(50.0) as f32,
+        signature_radius: None, mass: data.mass.unwrap_or(1_000_000.0),
+        max_vel: data.attribute(ATTR_MAX_VELOCITY).unwrap_or(300.0) as f32,
+        agility: data.attribute(ATTR_AGILITY).unwrap_or(3.0) as f32,
+        speed_fraction: 0.0, pos, vel: [0.0; 3], old_pos: pos, old_vel: [0.0; 3],
+        segment_acceleration: None, goto: [0.0; 3], follow_id: 0, follow_range: 0.0,
+        free: true, global: false, massive: true, interactive: false,
+        warp: crate::space::WarpState::default(), last_ms: tick, interpolation_anchor_ms: tick,
+        effect_stamp: 0, cloak: 0, cloak_until: 0, health, launcher: 0,
+        slim: vec![("corpID", Value::Int(corp))],
+    }
+}
+
+fn install_prepared(s: &mut System, id: i64, type_id: i32, sde: Arc<infinity_sde::Sde>,
+    brain: NpcBrain, inputs: crate::space::combat::law::LawInputs) -> Result<(), CallError> {
+    let unavailable = || CallError::Internal(anyhow::anyhow!("NPC cold admission lost its body or law"));
+    let health = s.ball(id).ok_or_else(unavailable)?.health;
+    let fit = crate::services::fit::Fit::for_space_type(sde, type_id, Vec::new());
+    let stats = super::groups_health::ShipStats::from_fit(&fit.dogma, infinity_dogma::Key::Ship);
+    let now = std::array::from_fn(|axis| stats.max[axis] * health[axis]);
+    s.install_condition(id, super::groups_health::Condition { stats, now,
+        shield_at: infinity_core::time::filetime_now() }, fit);
+    if !s.add_npc(id, brain) { return Err(unavailable()); }
+    let membership = s.combat_membership_generation(id).ok_or_else(unavailable)?;
+    if !s.has_current_law(id, membership) && !s.bind_cold_law(id, membership, inputs) { return Err(unavailable()); }
+    if !s.has_current_law(id, membership) { return Err(unavailable()); }
+    Ok(())
+}
+
+pub(crate) struct PreparedCold {
+    ball: Ball,
+    brain: NpcBrain,
+    sde: Arc<infinity_sde::Sde>,
+    law: crate::space::combat::law::LawInputs,
+}
+
+/// Prepare under the caller's existing cold law guard; never loads an actor.
+pub(crate) async fn prepare_cold(db: &Db, world: &World, weak: std::sync::Weak<World>,
+    _law: &crate::services::crimewatch::law::LawCold, system: i64, corp: i64,
+    member: &infinity_storage::dao::dungeon_instances::Member) -> Result<PreparedCold, CallError> {
+    let sde = world.sde().clone();
+    let data = sde.types.get(member.type_id).ok_or_else(|| CallError::Internal(anyhow::anyhow!("stored activity NPC type")))?;
+    let ball = body(data, corp, member.npc_id, member.pos, member.health, infinity_core::time::now_ms());
+    let brain = super::prepare_npc_brain(db.clone(), world, weak, system, member.npc_id,
+        member.type_id, Some(crate::space::HOSTILE_TO_ALL));
+    let law = crate::services::crimewatch::law::cold_inputs(world, &sde, corp, member.type_id).await?;
+    Ok(PreparedCold { ball, brain, sde, law })
+}
+
+impl PreparedCold {
+    pub(crate) fn install(self, actor: &mut System) -> Result<(), CallError> {
+        let id = self.ball.id;
+        let kind = self.ball.type_id;
+        actor.install_cold_npc_ball(self.ball).map_err(CallError::Internal)?;
+        install_prepared(actor, id, kind, self.sde, self.brain, self.law)
+    }
+}

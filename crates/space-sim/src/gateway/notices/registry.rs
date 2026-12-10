@@ -1,5 +1,9 @@
 //! Generation-guarded ephemeral application stream registry.
-use std::{collections::HashMap, sync::{Arc, Mutex, Weak}};
+//! Mirrors noticeConsumer.py target validation. Public equipped-title queries
+//! establish application-scoped interests; corporation notices may retain earned
+//! holders alongside current members. Nondirect deliveries use application targets.
+//! Interests and publication gates remain transient, not durable subscriptions.
+use std::{collections::{HashMap, HashSet}, sync::{Arc, Mutex, Weak}};
 use bytes::Bytes;
 use tokio::sync::{mpsc, oneshot};
 use infinity_core::session::OnlineSession;
@@ -8,10 +12,12 @@ use {crate::gateway::notices::GatewayNotice, infinity_wire::protocol::target_gro
 type Application = [u8; 16];
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Binding { user: i64, character: i64, session: i64 }
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Publication { Corporation(i64), Title(i64) }
 #[derive(Clone)]
 pub(crate) struct NoticeHub(Arc<Mutex<State>>);
-struct State { next: u64, applications: HashMap<Application, Entry>, publications: HashMap<i64, Weak<tokio::sync::Mutex<()>>> }
-struct Entry { epoch: u64, leases: usize, binding: Option<Binding>, writer: Option<Writer> }
+struct State { next: u64, applications: HashMap<Application, Entry>, publications: HashMap<Publication, Weak<tokio::sync::Mutex<()>>> }
+struct Entry { epoch: u64, leases: usize, binding: Option<Binding>, writer: Option<Writer>, title_queries: HashSet<i64> }
 struct Writer { generation: u64, tx: mpsc::Sender<Bytes>, cancel: oneshot::Sender<()> }
 pub(crate) struct Lease { hub: NoticeHub, application: Application, epoch: u64 }
 pub(crate) struct Registration { lease: Lease, generation: u64, pub(crate) rx: mpsc::Receiver<Bytes>, pub(crate) cancelled: oneshot::Receiver<()> }
@@ -23,7 +29,7 @@ impl NoticeHub {
         if !state.applications.contains_key(&application) {
             state.next = state.next.wrapping_add(1);
             let epoch = state.next;
-            state.applications.insert(application, Entry { epoch, leases: 0, binding: None, writer: None });
+            state.applications.insert(application, Entry { epoch, leases: 0, binding: None, writer: None, title_queries: HashSet::new() });
         }
         let entry = state.applications.get_mut(&application).unwrap();
         entry.leases += 1;
@@ -36,7 +42,7 @@ impl NoticeHub {
         state.next = state.next.wrapping_add(1);
         let generation = state.next;
         if !state.applications.contains_key(&application) {
-            state.applications.insert(application, Entry { epoch: generation, leases: 0, binding: None, writer: None });
+            state.applications.insert(application, Entry { epoch: generation, leases: 0, binding: None, writer: None, title_queries: HashSet::new() });
         }
         let entry = state.applications.get_mut(&application).unwrap();
         entry.leases += 1;
@@ -44,13 +50,19 @@ impl NoticeHub {
         entry.writer = Some(Writer { generation, tx, cancel });
         Registration { lease: Lease { hub: self.clone(), application, epoch: entry.epoch }, generation, rx, cancelled }
     }
+    /// Public equipped-title queries establish interest for this live application.
+    /// Interests disappear with its stream/request leases; no global broadcast.
+    pub(crate) fn watch_title(&self, application: Application, character: i64) {
+        let mut state = infinity_core::poison::lock_or_exit(self.0.lock());
+        if let Some(entry) = state.applications.get_mut(&application) { entry.title_queries.insert(character); }
+    }
     pub(crate) fn dispatch(&self, notice: GatewayNotice, resolver: impl Fn(i64) -> Option<OnlineSession>) {
         let mut frame: Option<Bytes> = None;
         let candidates: Vec<_> = {
             let state = infinity_core::poison::lock_or_exit(self.0.lock());
-            state.applications.iter().filter_map(|(&application, entry)| entry.writer.as_ref().map(|writer| (application, entry.epoch, entry.binding, writer.generation, writer.tx.clone()))).collect()
+            state.applications.iter().filter_map(|(&application, entry)| entry.writer.as_ref().map(|writer| (application, entry.epoch, entry.binding, writer.generation, writer.tx.clone(), notice.title_subject.is_some_and(|character| entry.title_queries.contains(&character))))).collect()
         };
-        for (application, epoch, binding, generation, tx) in candidates {
+        for (application, epoch, binding, generation, tx, title_interest) in candidates {
             let current = binding.and_then(|b| resolver(b.character).filter(|s| s.character_id == b.character && s.user_id == Some(b.user) && s.session_id == b.session));
             if binding.is_some() && current.is_none() {
                 let mut state = infinity_core::poison::lock_or_exit(self.0.lock());
@@ -59,8 +71,24 @@ impl NoticeHub {
                 }
             }
             if !notice.delivers_to(&application, current.as_ref()) { continue; }
-            if !matches_target(&notice.target, current.as_ref(), &application) { continue; }
-            if tx.try_send(frame.get_or_insert_with(|| notice.frame()).clone()).is_err() { self.remove_writer(application, epoch, generation); }
+            let direct = matches_target(&notice.target, current.as_ref(), &application);
+            let retained = matches!(&notice.target, Target::Corporation(_))
+                && current.as_ref().is_some_and(|session| notice.retained_characters.as_ref()
+                    .is_some_and(|characters| characters.binary_search(&session.character_id).is_ok()));
+            if !title_interest && !direct && !retained { continue; }
+            // The client validates the envelope target against its own session.
+            // An observer or departed earned-right holder must receive an
+            // application target instead of another character/corporation target.
+            let outgoing = if !direct {
+                match notice.retarget(Target::ApplicationInstanceUuid(application.to_vec())) {
+                    Ok(notice) => notice.frame(),
+                    Err(error) => {
+                        tracing::warn!(target: "infinity_server::gateway::notices", ?error, "supplemental notice target construction failed");
+                        continue;
+                    }
+                }
+            } else { frame.get_or_insert_with(|| notice.frame()).clone() };
+            if tx.try_send(outgoing).is_err() { self.remove_writer(application, epoch, generation); }
         }
     }
     fn remove_writer(&self, application: Application, epoch: u64, generation: u64) {
@@ -76,14 +104,20 @@ impl NoticeHub {
     /// post-commit dispatch. A later write for the same corporation waits; other
     /// corporations do not. Dead entries are dropped on the next acquire.
     pub(crate) async fn corporation_publication(&self, corporation: i64) -> tokio::sync::OwnedMutexGuard<()> {
+        self.publication(Publication::Corporation(corporation)).await
+    }
+    pub(crate) async fn title_publication(&self, character: i64) -> tokio::sync::OwnedMutexGuard<()> {
+        self.publication(Publication::Title(character)).await
+    }
+    async fn publication(&self, subject: Publication) -> tokio::sync::OwnedMutexGuard<()> {
         let gate = {
             let mut state = infinity_core::poison::lock_or_exit(self.0.lock());
             state.publications.retain(|_, weak| weak.strong_count() != 0);
-            match state.publications.get(&corporation).and_then(Weak::upgrade) {
+            match state.publications.get(&subject).and_then(Weak::upgrade) {
                 Some(gate) => gate,
                 None => {
                     let gate = Arc::new(tokio::sync::Mutex::new(()));
-                    state.publications.insert(corporation, Arc::downgrade(&gate));
+                    state.publications.insert(subject, Arc::downgrade(&gate));
                     gate
                 }
             }
@@ -96,7 +130,7 @@ impl NoticeHub {
     #[cfg(all(test, feature = "tests-gateway"))]
     pub(super) fn publication_corporations(&self) -> Vec<i64> {
         let state = infinity_core::poison::lock_or_exit(self.0.lock());
-        let mut ids: Vec<i64> = state.publications.keys().copied().collect();
+        let mut ids: Vec<i64> = state.publications.keys().filter_map(|subject| match subject { Publication::Corporation(id) => Some(*id), Publication::Title(_) => None }).collect();
         ids.sort_unstable();
         ids
     }

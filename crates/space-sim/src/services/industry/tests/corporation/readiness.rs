@@ -39,6 +39,18 @@ pub(super) async fn science_readiness(db: &Db, client: &mut Client, f: Fixture, 
         mechanics::complete(client, id).await.ok().unwrap();
         let delivered = industry_dao::job(db, id).await.unwrap().unwrap();
         assert_eq!(delivered.status, STATUS_DELIVERED);
+        let completed = crate::db::outbox::tests::events(db, "IndustryJobCompleted", f.actor).await;
+        let matching: Vec<_> = completed.iter().filter(|event| matches!(event, crate::lua::events::GameEvent::IndustryJobCompleted { job_id, .. } if *job_id == id)).collect();
+        if delivered.successful_runs == Some(0) {
+            assert!(matching.is_empty(), "failed invention must not contribute a completed job");
+        } else {
+            assert!(matches!(matching.as_slice(), [crate::lua::events::GameEvent::IndustryJobCompleted {
+                char_id, delivered_by, owner_id, activity_id, successful_runs, outputs, occurred_at, ..
+            }] if *char_id == f.actor && *delivered_by == f.actor && *owner_id == f.actor
+                && *activity_id == activity && *successful_runs == i64::from(delivered.successful_runs.unwrap())
+                && Some(*occurred_at) == delivered.completed
+                && if copy { outputs == &vec![infinity_service::facts::IndustryOutput { type_id: product, quantity: *successful_runs }] } else { outputs.is_empty() }));
+        }
         assert!(db.query_opt("SELECT job_id FROM game.jobs WHERE job_id=$1", &[&deadline]).await.unwrap().is_none());
         if copy {
             assert!(matches!(delivered.successful_runs, Some(0 | 1)));

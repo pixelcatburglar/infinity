@@ -33,7 +33,7 @@ async fn seasonal_dispatch_preserves_keyed_state() {
                 ("activityMgr", "GetActivityBadgeStatuses", vec![], Value::list([])),
                 ("activityMgr", "ActivitySeen", vec![Value::Int(1)], Value::None),
             ] {
-                let call = Call { service, method, args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+                let call = Call { request: None, service, method, args: &args, kwargs: &kwargs, bound: false, bind_params: None };
                 assert!(fixed::universe(&call).is_some() || fixed::station(&call).is_some());
                 let value = dispatch(&mut client, &call).await.unwrap();
                 assert_eq!(value, expected);
@@ -44,7 +44,7 @@ async fn seasonal_dispatch_preserves_keyed_state() {
                 ("bluebirdIndustryMgr", "RedeemTicket", vec![Value::Int(owner_item)], infinity_core::messages::bluebird::TICKET_REDEMPTION_UNAVAILABLE),
                 ("bluebirdIndustryMgr", "RedeemTicket", vec![Value::Int(foreign_item)], infinity_core::messages::bluebird::TICKET_REDEMPTION_UNAVAILABLE),
             ] {
-                let call = Call { service, method, args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+                let call = Call { request: None, service, method, args: &args, kwargs: &kwargs, bound: false, bind_params: None };
                 assert!(fixed::root(&call).is_some());
                 let Err(CallError::User { msg, dict }) = dispatch(&mut client, &call).await else { panic!("expected refusal") };
                 assert_eq!(msg, infinity_core::messages::MSG_CUSTOM_NOTIFY);
@@ -74,7 +74,7 @@ async fn seasonal_dispatch_preserves_keyed_state() {
                 ("rewardMgr", "Unknown", vec![], kwargs.clone()),
                 ("other", "GetDelayedRewardsByGroupIDs", vec![Value::tuple([])], kwargs.clone()),
             ] {
-                let call = Call { service, method, args: &args, kwargs: &call_kwargs, bound: false, bind_params: None };
+                let call = Call { request: None, service, method, args: &args, kwargs: &call_kwargs, bound: false, bind_params: None };
                 assert!(fixed::root(&call).is_none() && fixed::universe(&call).is_none() && fixed::station(&call).is_none());
                 assert_eq!(dispatch(&mut client, &call).await.unwrap(), Value::None);
             }

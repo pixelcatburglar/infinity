@@ -2,7 +2,7 @@
 //! `shipSkinApplicationSvc.py` applies and cancels first-party SKINs.
 //! Structure and third-party applications are not supported.
 use infinity_core::{consts::CATEGORY_SHIP, messages::{self, ship_skins as text}};
-use {infinity_storage::{dao::{items::loading::ItemQuery, ship_skins::{self, ShipState}, trades}, Executor}, crate::services::{inventory::reachability::{Endpoint, Reachability}}}; use infinity_service::call::{db_err, notify_error, user_error, CallError}; use infinity_service::identity::Identity; use infinity_service::items::load_items;
+use {infinity_storage::{dao::{items::loading::ItemQuery, ship_skins::{self, ShipState}}, Executor}, crate::services::{inventory::reachability::{Endpoint, Reachability}}}; use infinity_service::call::{db_err, notify_error, user_error, CallError}; use infinity_service::identity::Identity; use infinity_service::items::load_items;
 use infinity_sde::Sde;
 
 pub(super) async fn apply_tx(ex: &(impl Executor + ?Sized), identity: &Identity, sde: &Sde, region: &str, reachability: &Reachability, ship_id: i64, skin_id: Option<i32>, now: i64) -> Result<Option<ShipState>, CallError> {
@@ -12,7 +12,7 @@ pub(super) async fn apply_tx(ex: &(impl Executor + ?Sized), identity: &Identity,
     if infinity_service::inventory::custody_allowed(ex, sde, ship.item_id, identity.char_id, identity.station_id, true).await? == Some(false) {
         return Err(notify_error(messages::NO_CORPORATION_HANGAR_TAKE_ROLE));
     }
-    if !trades::reserved(ex, &[ship_id]).await.map_err(db_err)?.is_empty() { return Err(notify_error(messages::trade::TRADE_ITEM_RESERVED)); }
+    if !infinity_storage::dao::items::reservations::reserved(ex, &[ship_id]).await.map_err(db_err)?.is_empty() { return Err(notify_error(messages::trade::TRADE_ITEM_RESERVED)); }
     if let Some(skin_id) = skin_id {
         if !sde.ship_skins.skin(skin_id).is_some_and(|skin| !skin.is_structure_skin && skin.visible(region) && skin.supports(ship.type_id)) || ship_skins::get_license(ex, identity.char_id, skin_id, now).await.map_err(db_err)?.is_none() {
             return Err(notify_error(text::INVALID_SKIN));

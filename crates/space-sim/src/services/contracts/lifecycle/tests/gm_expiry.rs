@@ -5,7 +5,7 @@ use super::corporate_fixture as f;
 
 async fn rpc(c: &mut Client, args: &[Value]) -> CallResult {
     let kwargs = Value::None;
-    crate::services::dispatch(c, &Call { service: "contractProxy", method: "GM_ExpireContract", args, kwargs: &kwargs, bound: false, bind_params: None }).await
+    crate::services::dispatch(c, &Call { request: None, service: "contractProxy", method: "GM_ExpireContract", args, kwargs: &kwargs, bound: false, bind_params: None }).await
 }
 
 async fn wallet(db: &Db, owner: i64, key: i32) -> f64 {
@@ -104,7 +104,7 @@ async fn bid_auction_settles_once_and_scheduler_does_not_pay_again() {
         let root = transfers::insert(&db, kind, issuer.id, station_id, f::DELIVERIES, 1).await.unwrap();
         let id = f::id(create(&seller, &f::payload(TYPE_AUCTION, station_id, 0, f::DELIVERIES, root, 10.0, 0.0, 0.0)).await);
         assert!(place_bid(&buyer, id, 10.0, true).await.is_ok());
-        let original = db.query_one("SELECT date_expired,paid_deposit::float8 AS deposit,auction_tax_rate::float8 AS rate,auction_tax_maximum::float8 AS maximum FROM game.contracts WHERE contract_id=$1", &[&id]).await.unwrap();
+        let original = db.query_one("SELECT date_expired,paid_deposit::float8 AS deposit,auction_tax_rate_millionths::float8 / 1000000 AS rate,auction_tax_maximum::float8 AS maximum FROM game.contracts WHERE contract_id=$1", &[&id]).await.unwrap();
         let expiry: i64 = original.get("date_expired");
         let deposit: f64 = original.get("deposit");
         let rate: f64 = original.get("rate");
@@ -119,8 +119,8 @@ async fn bid_auction_settles_once_and_scheduler_does_not_pay_again() {
         let acceptor_before = db.query_one("SELECT acceptor_id,acceptor_wallet_key FROM game.contracts WHERE contract_id=$1", &[&id]).await.unwrap();
         let acceptor_id: i64 = acceptor_before.get("acceptor_id");
         let acceptor_key: i32 = acceptor_before.get("acceptor_wallet_key");
-        assert!(infinity_economy::contracts::fees::sales_tax_amount(10.0, 1_000_000.0, 1_000_000_000.0) > balance_before + 10.0 + deposit);
-        db.execute("UPDATE game.contracts SET auction_tax_rate=1000000,auction_tax_maximum=1000000000 WHERE contract_id=$1", &[&id]).await.unwrap();
+        assert!((infinity_economy::contracts::fees::sales_tax_amount(1000, 1_000_000_000_000, 100_000_000_000) as f64 / 100.0) > balance_before + 10.0 + deposit);
+        db.execute("UPDATE game.contracts SET auction_tax_rate_millionths=1000000000000,auction_tax_maximum=1000000000 WHERE contract_id=$1", &[&id]).await.unwrap();
         assert!(matches!(rpc(&mut seller, &[Value::Int(id)]).await, Err(CallError::User { msg, .. }) if msg == messages::MSG_NOT_ENOUGH_MONEY));
         let rolled_back = db.query_one("SELECT date_expired,status,acceptor_id,acceptor_wallet_key,paid_deposit::float8 AS deposit FROM game.contracts WHERE contract_id=$1", &[&id]).await.unwrap();
         assert_eq!((rolled_back.get::<_, i64>("date_expired"), rolled_back.get::<_, i32>("status"), rolled_back.get::<_, f64>("deposit")), (expiry, STATUS_OUTSTANDING, deposit));
@@ -132,7 +132,7 @@ async fn bid_auction_settles_once_and_scheduler_does_not_pay_again() {
         assert_eq!(db.query_one("SELECT balance::float8 AS balance FROM game.corp_wallets WHERE corporation_id=$1 AND account_key=$2", &[&issuer.id, &(ACCOUNT_CASH + 1)]).await.unwrap().get::<_, f64>("balance"), balance_before);
         assert!(rx.try_recv().is_err());
         assert!(winner_rx.try_recv().is_err());
-        db.execute("UPDATE game.contracts SET auction_tax_rate=$2,auction_tax_maximum=$3 WHERE contract_id=$1", &[&id, &rate, &maximum]).await.unwrap();
+        db.execute("UPDATE game.contracts SET auction_tax_rate_millionths=$2::float8::numeric * 1000000,auction_tax_maximum=$3::float8::numeric WHERE contract_id=$1", &[&id, &rate, &maximum]).await.unwrap();
         assert_eq!(tokio::time::timeout(std::time::Duration::from_secs(10), rpc(&mut seller, &[Value::Int(id)])).await.unwrap().unwrap(), Value::None);
         let row = db.query_one("SELECT status,acceptor_id,acceptor_wallet_key,paid_deposit::float8 AS paid_deposit FROM game.contracts WHERE contract_id=$1", &[&id]).await.unwrap();
         assert_eq!(row.get::<_, i32>("status"), STATUS_FINISHED);
@@ -142,7 +142,7 @@ async fn bid_auction_settles_once_and_scheduler_does_not_pay_again() {
         let item = db.query_one("SELECT owner_id,location_id,flag_id FROM game.items WHERE item_id=$1", &[&root]).await.unwrap();
         assert_eq!((item.get::<_, i64>("owner_id"), item.get::<_, i64>("location_id"), item.get::<_, i32>("flag_id")), (bidder.id, station_id, f::DELIVERIES));
         let balance = db.query_one("SELECT balance::float8 AS balance FROM game.corp_wallets WHERE corporation_id=$1 AND account_key=$2", &[&issuer.id, &(ACCOUNT_CASH + 1)]).await.unwrap().get::<_, f64>("balance");
-        assert_eq!(balance, balance_before + 10.0 + deposit - infinity_economy::contracts::fees::sales_tax_amount(10.0, rate, maximum));
+        assert_eq!(balance, balance_before + 10.0 + deposit - (infinity_economy::contracts::fees::sales_tax_amount(1000, (rate * 1_000_000.0).round() as i128, (maximum * 100.0).round() as i128) as f64 / 100.0));
         assert_eq!(std::iter::from_fn(|| rx.try_recv().ok()).filter(|(event, _)| event == "OnContractCompleted").count(), 1);
         assert_eq!(std::iter::from_fn(|| winner_rx.try_recv().ok()).filter(|(event, _)| event == "OnContractCompleted").count(), 1);
         assert!(rpc(&mut seller, &[Value::Int(id)]).await.is_err());
@@ -210,7 +210,7 @@ async fn courier_and_unbid_auction_cutoff_and_concurrent_actions() {
         for contract_type in [TYPE_ITEM_EXCHANGE, TYPE_AUCTION] {
             let root = transfers::insert(&db, kind, issuer.id, issuer.office, f::SAG, 1).await.unwrap();
             let id = f::id(create(&seller, &f::payload(contract_type, station_id, 0, f::SAG, root, 10.0, 0.0, 0.0)).await);
-            let original = db.query_one("SELECT date_expired,paid_deposit::float8 AS deposit,auction_tax_rate::float8 AS rate,auction_tax_maximum::float8 AS maximum FROM game.contracts WHERE contract_id=$1", &[&id]).await.unwrap();
+            let original = db.query_one("SELECT date_expired,paid_deposit::float8 AS deposit,auction_tax_rate_millionths::float8 / 1000000 AS rate,auction_tax_maximum::float8 AS maximum FROM game.contracts WHERE contract_id=$1", &[&id]).await.unwrap();
             let deadline: i64 = original.get("date_expired");
             let deposit: f64 = original.get("deposit");
             let rate: f64 = original.get("rate");
@@ -238,7 +238,7 @@ async fn courier_and_unbid_auction_cutoff_and_concurrent_actions() {
                     assert_eq!(row.get::<_, i64>("date_expired"), deadline);
                 }
                 assert_eq!(item_state(&db, root).await, (bidder.id, station_id, f::DELIVERIES));
-                let tax = if contract_type == TYPE_AUCTION { infinity_economy::contracts::fees::sales_tax_amount(10.0, rate, maximum) } else { 0.0 };
+                let tax = if contract_type == TYPE_AUCTION { infinity_economy::contracts::fees::sales_tax_amount(1000, (rate * 1_000_000.0).round() as i128, (maximum * 100.0).round() as i128) as f64 / 100.0 } else { 0.0 };
                 assert_eq!(wallet(&db, issuer.id, ACCOUNT_CASH + 1).await, seller_before + 10.0 + deposit - tax);
                 assert_eq!(wallet(&db, bidder.id, ACCOUNT_CASH + 1).await, buyer_before - 10.0);
             } else {
@@ -271,7 +271,7 @@ async fn courier_and_unbid_auction_cutoff_and_concurrent_actions() {
         let root = transfers::insert(&db, kind, issuer.id, station_id, f::DELIVERIES, 1).await.unwrap();
         let id = f::id(create(&seller, &f::payload(TYPE_AUCTION, station_id, 0, f::DELIVERIES, root, 10.0, 0.0, 0.0)).await);
         assert!(place_bid(&buyer, id, 10.0, true).await.is_ok());
-        let original = db.query_one("SELECT paid_deposit::float8 AS deposit,auction_tax_rate::float8 AS rate,auction_tax_maximum::float8 AS maximum FROM game.contracts WHERE contract_id=$1", &[&id]).await.unwrap();
+        let original = db.query_one("SELECT paid_deposit::float8 AS deposit,auction_tax_rate_millionths::float8 / 1000000 AS rate,auction_tax_maximum::float8 AS maximum FROM game.contracts WHERE contract_id=$1", &[&id]).await.unwrap();
         let deposit: f64 = original.get("deposit");
         let rate: f64 = original.get("rate");
         let maximum: f64 = original.get("maximum");
@@ -292,7 +292,7 @@ async fn courier_and_unbid_auction_cutoff_and_concurrent_actions() {
         assert!(scheduled.is_ok());
         assert_eq!(db.query_one("SELECT status FROM game.contracts WHERE contract_id=$1", &[&id]).await.unwrap().get::<_, i32>("status"), STATUS_FINISHED);
         assert_eq!(item_state(&db, root).await, (bidder.id, station_id, f::DELIVERIES));
-        assert_eq!(wallet(&db, issuer.id, ACCOUNT_CASH + 1).await, seller_before + 10.0 + deposit - infinity_economy::contracts::fees::sales_tax_amount(10.0, rate, maximum));
+        assert_eq!(wallet(&db, issuer.id, ACCOUNT_CASH + 1).await, seller_before + 10.0 + deposit - (infinity_economy::contracts::fees::sales_tax_amount(1000, (rate * 1_000_000.0).round() as i128, (maximum * 100.0).round() as i128) as f64 / 100.0));
         assert_eq!(wallet(&db, bidder.id, ACCOUNT_CASH + 1).await, buyer_before);
         assert_eq!(std::iter::from_fn(|| issuer_rx.try_recv().ok()).filter(|(event, _)| event == "OnContractCompleted").count(), 1);
         assert_eq!(std::iter::from_fn(|| bidder_rx.try_recv().ok()).filter(|(event, _)| event == "OnContractCompleted").count(), 1);

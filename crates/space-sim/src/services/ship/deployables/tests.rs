@@ -26,6 +26,13 @@ mod tractor;
 mod tractor_support;
 #[path = "tests/cyno.rs"]
 mod cyno;
+#[path = "tests/micro_jump.rs"]
+mod micro_jump;
+#[path = "tests/observatory.rs"]
+mod observatory;
+#[cfg(all(feature = "tests-content", feature = "tests-combat"))]
+#[path = "tests/scanning.rs"]
+mod scanning;
 use runtime::{cleanup_cold, cold_runtime, owned_case, MobileSender};
 
 const BOUND: Duration = Duration::from_secs(30);
@@ -68,7 +75,7 @@ fn native_scoop(client: &mut crate::client::Client, system: i64, item: i64) -> i
     let params = Value::tuple([Value::Int(system), Value::Int(i64::from(GROUP_SOLAR_SYSTEM))]);
     let args = [Value::Int(item)];
     async move {
-        let call = Call { service: "ship", method: "Scoop", args: &args, kwargs: &kwargs, bound: true, bind_params: Some(&params) };
+        let call = Call { request: None, service: "ship", method: "Scoop", args: &args, kwargs: &kwargs, bound: true, bind_params: Some(&params) };
         ship::dispatch(client, &call).await.unwrap().map(|_| ())
     }
 }
@@ -511,6 +518,8 @@ async fn cold_job_uses_current_epoch_after_owner_runtime_stops() {
                 let (controlled, control) = db.with_commit_result_control();
                 let world = crate::space::World::new(controlled, sde.clone(), 1);
                 assert_eq!(world.with(system, |_| ()).await, None);
+                let (tx, mut notices) = tokio::sync::mpsc::unbounded_channel();
+                world.register_pilot(scalar.character, tx);
                 let original: Attempt = serde_json::from_str(&payload).unwrap();
                 let epoch = match crate::services::ship::deployables::terminal::reconcile(&db, &sde, &original).await.unwrap() {
                     crate::services::ship::deployables::terminal::Disposition::RetryReady { expected_epoch } => expected_epoch,
@@ -529,6 +538,7 @@ async fn cold_job_uses_current_epoch_after_owner_runtime_stops() {
                         assert!(!current.pending);
                         assert_eq!(row(&db, item).await.0, ship);
                         assert_eq!((receipts(&db, deployment).await, moves(&db, item).await), (1, 1));
+                        assert!(notices.try_recv().is_err(), "commit gate must still fence notification dispatch");
                         break;
                     }
                     assert!(current.pending && current.epoch == epoch);
@@ -555,6 +565,13 @@ async fn cold_job_uses_current_epoch_after_owner_runtime_stops() {
                 assert_eq!((row(&db, item).await.0, receipts(&db, deployment).await, moves(&db, item).await), (station, 1, 1));
                 gate.deliver().await.unwrap();
                 bounded("cold publication", loading).await.unwrap().unwrap();
+                let moved = infinity_service::items::load_items(&db, world.sde(), ItemQuery::Id(item)).await.unwrap().pop().unwrap();
+                let committed = infinity_storage::dao::items::loading::Item { location_id: ship, flag_id: FLAG_CARGO, ..moved };
+                let expected = vec![infinity_service::items::item_row(&committed),
+                    infinity_service::items::item_change_dict([(infinity_core::consts::IX_LOCATION_ID, Value::Int(system)),
+                        (infinity_core::consts::IX_FLAG, Value::Int(0))]), Value::None];
+                assert!(std::iter::from_fn(|| notices.try_recv().ok()).any(|(event, args)| event == "OnItemChange" && args == expected),
+                    "cold terminal recovery must deliver its original scoop payload after commit");
                 assert_eq!(world.with(system, move |actor| actor.contains(item)).await, Some(false));
                 db.execute("UPDATE game.items SET location_id=$2, flag_id=$3 WHERE item_id=$1", &[&item, &ship, &FLAG_CARGO]).await.unwrap();
                 world.add_ship(system, pilot).await.unwrap();

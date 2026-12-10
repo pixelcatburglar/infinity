@@ -25,7 +25,7 @@ async fn prerequisite_book_injection_and_queue_agreement() {
         let item = infinity_storage::dao::items::transfers::insert(&test_db, skill, f.character, station, infinity_core::consts::FLAG_HANGAR, 1).await.unwrap();
         let kwargs = Value::None;
         let args = [Value::list([Value::Int(item)])];
-        let call = Call { service: "dogmaIM", method: "InjectSkillIntoBrain", args: &args, kwargs: &kwargs, bound: true, bind_params: None };
+        let call = Call { request: None, service: "dogmaIM", method: "InjectSkillIntoBrain", args: &args, kwargs: &kwargs, bound: true, bind_params: None };
         assert!(crate::services::dogma::dispatch(&mut c, &call).await.is_ok(), "plain injection must not require trained prerequisites");
         assert!(test_db.query_opt("SELECT item_id FROM game.items WHERE item_id=$1", &[&item]).await.unwrap().is_none());
         let rows = skill_dao::current(&test_db, f.character).await.unwrap();
@@ -44,7 +44,7 @@ async fn prerequisite_book_injection_and_queue_agreement() {
         let before = snapshot(&test_db, f.character).await;
         let queue = Value::Dict(vec![(Value::Int(0), Value::tuple([Value::Int(i64::from(skill)), Value::Int(1)]))]);
         let args = [queue];
-        let call = Call { service: "skillHandler", method: "SaveNewQueue", args: &args, kwargs: &kwargs, bound: true, bind_params: None };
+        let call = Call { request: None, service: "skillHandler", method: "SaveNewQueue", args: &args, kwargs: &kwargs, bound: true, bind_params: None };
         match skills::dispatch(&mut c, &call).await.unwrap() {
             Err(CallError::User { msg, .. }) => assert_eq!(msg, "QueueCannotPlaceSkillBeforeRequirements"),
             _ => panic!("expected prerequisite queue refusal"),
@@ -79,7 +79,7 @@ async fn prerequisite_start_training_rolls_back() {
         let before = snapshot(&test_db, f.character).await;
         let kwargs = Value::None;
         let args = [Value::Int(item), Value::Int(station)];
-        let call = Call { service: "skillHandler", method: "CharStartTrainingSkill", args: &args, kwargs: &kwargs, bound: true, bind_params: None };
+        let call = Call { request: None, service: "skillHandler", method: "CharStartTrainingSkill", args: &args, kwargs: &kwargs, bound: true, bind_params: None };
         match skills::dispatch(&mut c, &call).await.unwrap() {
             Err(CallError::User { msg, dict }) => {
                 assert_eq!(msg, "QueueCannotPlaceSkillBeforeRequirements");

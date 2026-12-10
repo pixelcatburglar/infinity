@@ -18,18 +18,20 @@ pub struct CharacterRow {
     pub character_id: i64, pub name: String, pub corporation_id: i64, pub station_id: Option<i64>,
     pub solar_system_id: Option<i64>, pub balance: f64, pub skill_points: i64, pub logoff_date: i64,
     pub gender_id: i32, pub bloodline_id: i32, pub race_id: i32, pub ship_type_id: Option<i32>, pub delete_prepare_at: Option<i64>,
+    pub paperdoll_state: i32,
 }
 impl CharacterRow {
     fn from_row(r: &Row) -> Result<Self, WalletError> { Ok(Self {
         character_id: r.get("character_id"), name: r.get("name"), corporation_id: r.get("corporation_id"), station_id: r.get("station_id"),
         solar_system_id: r.get("solar_system_id"), balance: IskAmount::parse_decimal(r.get("balance"))?.client_isk(personal_client_cap()), skill_points: r.get("skill_points"), logoff_date: r.get("logoff_date"),
         gender_id: r.get("gender_id"), bloodline_id: r.get("bloodline_id"), race_id: r.get("race_id"), ship_type_id: r.get("ship_type_id"), delete_prepare_at: r.get("delete_prepare_at"),
+        paperdoll_state: r.get("paperdoll_state"),
     }) }
 }
 pub async fn characters(ex: &(impl Executor + ?Sized), user_id: i64, second: i64, epoch: i64) -> Result<Vec<CharacterRow>, WalletError> {
     let rows = ex.query("SELECT ch.character_id, ch.name, ch.corporation_id, ch.station_id, ch.solar_system_id, ch.balance::text AS balance, ch.skill_points,
                     (extract(epoch FROM ch.logoff_at) * $2::bigint)::bigint + $3::bigint AS logoff_date,
-                    ch.gender_id, ch.bloodline_id, ch.race_id, ship.type_id AS ship_type_id, ch.delete_prepare_at
+                    ch.gender_id, ch.bloodline_id, ch.race_id, ch.paperdoll_state, ship.type_id AS ship_type_id, ch.delete_prepare_at
              FROM game.characters ch LEFT JOIN game.items ship ON ship.item_id = ch.ship_id
              WHERE ch.user_id = $1 AND NOT ch.deleted ORDER BY ch.character_id", &[&user_id, &second, &epoch]).await?;
     rows.iter().map(CharacterRow::from_row).collect()

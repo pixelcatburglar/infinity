@@ -56,7 +56,7 @@ impl Host {
             }
             prepared.push(super::content::PinnedPolicy::reopen(registry.clone(), row, adaption, &config, &resources.sde).map_err(|error| anyhow::anyhow!("{error:?}"))?);
         }
-        let appended = publish(&resources, &registry, &config, infinity_core::time::filetime_now()).await?;
+        let appended = publish(&resources, &registry, &catalogue, &prepared, &config, infinity_core::time::filetime_now()).await?;
         catalogue.install(&registry, registry.content.packages.values().cloned().collect(), appended, prepared)?;
         let (current, _) = watch::channel(registry);
         Ok(Self { config, resources, catalogue, current, reload: Arc::new(tokio::sync::Mutex::new(())), publication: Mutex::new(()) })
@@ -97,7 +97,7 @@ impl Host {
         let _guard = self.reload.lock().await;
         let candidate = Arc::new(vm::build(&self.config, &self.resources, &self.catalogue)?);
         super::content::check_compatible(&self.snapshot().content, &candidate.content)?;
-        let appended = publish(&self.resources, &candidate, &self.config, published_at).await?;
+        let appended = publish(&self.resources, &candidate, &self.catalogue, &[], &self.config, published_at).await?;
         let mut changed: Vec<String> = appended.iter().map(|row| row.namespace.clone()).collect();
         changed.sort();
         changed.dedup();
@@ -120,20 +120,77 @@ impl Host {
 /// Persists the generation's packages inside one publication transaction and
 /// returns exactly the activation rows that were appended. The catalogue is
 /// updated by the caller only after COMMIT.
-async fn publish(resources: &Resources, registry: &Registry, config: &LuaConfig, published_at: i64) -> anyhow::Result<Vec<ActivationRow>> {
+async fn publish(resources: &Resources, registry: &Arc<Registry>, catalogue: &Catalogue, retained: &[super::content::PinnedPolicy], config: &LuaConfig, published_at: i64) -> anyhow::Result<Vec<ActivationRow>> {
     for package in registry.content.packages.values() {
         super::content::pack::persist(config, &package.row)?;
     }
     let mut rows: Vec<_> = registry.content.packages.values().map(|package| package.row.identity.clone()).collect();
     if rows.is_empty() { return Ok(Vec::new()); }
     rows.sort_by(|a: &infinity_storage::dao::lua_content::PackageRow, b: &infinity_storage::dao::lua_content::PackageRow| (&a.namespace, &a.version).cmp(&(&b.namespace, &b.version)));
-    resources.db.transaction(|tx, _: &mut ()| {
+    // Reopen/resolve old immutable packages before entering the transaction.
+    // Startup passes its prepared pin layer because the host is not installed yet.
+    let current = registry.content.packages.get(super::content::sov_infrastructure::NAMESPACE)
+        .map(|_| super::content::PinnedPolicy::pin(registry.clone(), super::content::sov_infrastructure::NAMESPACE)).transpose()
+        .map_err(|error| anyhow::anyhow!("{error:?}"))?;
+    let preparation = if let Some(current) = current.as_ref() {
+        let definitions = current.sov_infrastructure().ok_or_else(|| anyhow::anyhow!("invalid resource package"))?;
+        Some(crate::services::skyhooks::production::prepare_all(&resources.db, definitions, &|version| {
+            if version == current.version() { return Ok(definitions.clone()); }
+            let policy = retained.iter().find(|policy| policy.namespace() == super::content::sov_infrastructure::NAMESPACE && policy.version() == version).cloned()
+                .map(Ok).unwrap_or_else(|| catalogue.resolve(super::content::sov_infrastructure::NAMESPACE, version))?;
+            policy.sov_infrastructure().cloned().ok_or_else(|| infinity_service::call::db_err(anyhow::anyhow!("invalid retained resource package")))
+        }).await.map(Arc::new).map_err(|error| anyhow::anyhow!("{error:?}"))?)
+    } else { None };
+    let den = registry.content.packages.get(super::content::mercenary_dens::NAMESPACE)
+        .map(|_| super::content::PinnedPolicy::pin(registry.clone(), super::content::mercenary_dens::NAMESPACE)).transpose()
+        .map_err(|error| anyhow::anyhow!("{error:?}"))?;
+    let den_preparation = if let Some(den) = den {
+        let definitions = den.mercenary_dens().ok_or_else(|| anyhow::anyhow!("invalid mercenary-den package"))?;
+        let resource_definitions = current.as_ref().and_then(|pin| pin.sov_infrastructure())
+            .ok_or_else(|| anyhow::anyhow!("mercenary-den publication requires resource definitions"))?;
+        Some(crate::services::mercenary_dens::production::prepare_all_with_resources(&resources.db, definitions, &|version| {
+            if version == den.version() { return Ok(definitions.clone()); }
+            let policy = retained.iter().find(|policy| policy.namespace() == super::content::mercenary_dens::NAMESPACE && policy.version() == version).cloned()
+                .map(Ok).unwrap_or_else(|| catalogue.resolve(super::content::mercenary_dens::NAMESPACE, version))?;
+            policy.mercenary_dens().cloned().ok_or_else(|| infinity_service::call::db_err(anyhow::anyhow!("invalid retained mercenary-den package")))
+        }, resource_definitions).await.map(Arc::new).map_err(|error| anyhow::anyhow!("{error:?}"))?)
+    } else { None };
+    resources.db.transaction(|tx, outbox: &mut crate::db::outbox::Outbox| {
         let rows = rows.clone();
+        let preparation = preparation.clone();
+        let den_preparation = den_preparation.clone();
+        let sde = resources.sde.clone();
         Box::pin(async move {
-            infinity_storage::dao::lua_content::activations::publish(tx, &rows, published_at).await
+            // Fence all namespaces before organization, system or domain locks.
+            // Rows are already sorted by (namespace, version).
+            let mut previous_namespace: Option<&str> = None;
+            for row in &rows {
+                if previous_namespace != Some(row.namespace.as_str()) {
+                    infinity_storage::dao::lua_content::activations::lock_namespace(tx, &row.namespace, true).await
+                        .map_err(infinity_service::call::db_err)?;
+                    previous_namespace = Some(row.namespace.as_str());
+                }
+            }
+            if let Some(den) = den_preparation.as_ref() {
+                let network = crate::services::workforce::network::Prepared::merge(
+                    std::iter::once(den.network().clone()).chain(preparation.as_ref().map(|plan| plan.network().clone())));
+                if !network.admit(tx, &[], &[], &[]).await? { return Err(crate::services::sovereignty::stale_error()); }
+                let locked = network.prelock(tx).await?;
+                if let Some(preparation) = preparation.as_ref() {
+                    crate::services::skyhooks::production::apply_all(tx, outbox, preparation, published_at).await?;
+                    crate::services::mercenary_dens::production::apply_all(tx, outbox, den, published_at).await?;
+                    crate::services::skyhooks::production::reconcile_locked(tx, outbox, preparation, locked, &sde).await?;
+                } else {
+                    crate::services::mercenary_dens::production::apply_all_locked(tx, outbox, den, published_at, locked, &sde).await?;
+                }
+            } else if let Some(preparation) = preparation.as_ref() {
+                let locked = preparation.prelock(tx).await?;
+                crate::services::skyhooks::production::apply_all_locked(tx, outbox, preparation, published_at, locked, &sde).await?;
+            }
+            infinity_storage::dao::lua_content::activations::publish(tx, &rows, published_at).await.map_err(infinity_service::call::db_err)
         })
-    }, |appended: Vec<ActivationRow>, ()| async move { Ok(appended) }).await
-    .map_err(Into::into)
+    }, |appended, outbox| async move { crate::db::outbox::dispatch_world(appended, outbox, &resources.world) }).await
+    .map_err(|error| match error { infinity_service::call::CallError::Internal(error) => error, error => anyhow::anyhow!("{error:?}") })
 }
 
 

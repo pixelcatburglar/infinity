@@ -3,6 +3,7 @@ use crate::space::drone::{DroneEffects, DroneOrder, DroneSpec};
 
 fn spec() -> DroneSpec {
     DroneSpec { type_id: 1, bandwidth: 5.0, scan_resolution: 100.0, control_range: 10000.0,
+        cruise_speed: 0.0, chase_distance: 0.0,
         max_target_range: 10000.0, optimal_range: 1000.0, orbit_range: 500.0, duration_ms: 1000.0, effect_id: Some(1) }
 }
 fn effects() -> DroneEffects { Arc::new(|_, _| Some(Box::pin(async {}))) }
@@ -351,7 +352,7 @@ async fn salvage_order_gates_fx_lifecycle_and_unknown_latch() {
     salvage_spec.effect_id = Some(infinity_core::consts::dogma::EFFECT_SALVAGE_DRONE);
     s.insert(drone_ball(30));
     s.register_drone(30, salvage_spec.clone(), effects(), Some(10), Some(20), false);
-    let stats = crate::services::combat::groups_health::ShipStats { max: [100.0; 3], resonance: [[1.0; 4]; 3], shield_tau_ms: 1e30 };
+    let stats = crate::services::combat::groups_health::ShipStats { max: [100.0; 3], resonance: [[1.0; 4]; 3], shield_tau_ms: 1e30, shield_uniformity: 1.0 };
     s.install_condition(30, crate::services::combat::groups_health::Condition { now: stats.max, stats, shield_at: 0 },
         crate::services::fit::Fit::for_space_type(infinity_sde::testing::types::combat_fixture(infinity_sde::testing::empty(crate::sde::dbuff::BINDING_BYTES, crate::tests::SUPER_WEAPON_CONTENT)), 1, Vec::new()));
     assert!(s.drone_salvage_admit(30, 0, 41).is_none());

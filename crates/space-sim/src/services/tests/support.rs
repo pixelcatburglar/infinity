@@ -42,7 +42,7 @@ async fn support_dispatch_preserves_fixture_state() {
             for method in reports {
                 let mut args = vec![id.clone(), text.clone()];
                 if method == "report_inappropriate_language" { args.extend([id.clone(), text.clone(), text.clone()]); }
-                let call = Call { service: "ingamereport", method, args: &args, kwargs: &empty, bound: false, bind_params: None };
+                let call = Call { request: None, service: "ingamereport", method, args: &args, kwargs: &empty, bound: false, bind_params: None };
                 assert_refusal(&mut client, &call, infinity_core::messages::support::REPORT_UNAVAILABLE).await;
             }
             let cases = [
@@ -58,7 +58,7 @@ async fn support_dispatch_preserves_fixture_state() {
                 ("GetZendeskJwtLink", vec![], &jwt_kwargs),
             ];
             for (method, args, kwargs) in cases {
-                let call = Call { service: "petitioner", method, args: &args, kwargs, bound: false, bind_params: None };
+                let call = Call { request: None, service: "petitioner", method, args: &args, kwargs, bound: false, bind_params: None };
                 assert_refusal(&mut client, &call, infinity_core::messages::support::PETITION_UNAVAILABLE).await;
             }
             for (method, args, expected) in [
@@ -66,7 +66,7 @@ async fn support_dispatch_preserves_fixture_state() {
                 ("GetMyPetitionsEx", vec![], Value::list([])), ("GetPetitionMessages", vec![id.clone()], Value::list([])),
                 ("MarkAsRead", vec![id.clone()], Value::None), ("HasOpenTickets", vec![], Value::Bool(false)), ("IsSerenity", vec![], Value::Bool(true)),
             ] {
-                let call = Call { service: "petitioner", method, args: &args, kwargs: &empty, bound: false, bind_params: None };
+                let call = Call { request: None, service: "petitioner", method, args: &args, kwargs: &empty, bound: false, bind_params: None };
                 assert!(fixed::root(&call).is_some());
                 let value = dispatch(&mut client, &call).await.unwrap();
                 assert_eq!(value, expected);
@@ -78,25 +78,25 @@ async fn support_dispatch_preserves_fixture_state() {
                 ("GetClaimedPetitions", vec![]), ("GetPetitionQueue", vec![id.clone()]), ("GetQueues", vec![]),
                 ("GetCategories", vec![]), ("GetLog", vec![id.clone()]), ("Unknown", vec![]),
             ] {
-                let call = Call { service: "petitioner", method, args: &args, kwargs: &empty, bound: false, bind_params: None };
+                let call = Call { request: None, service: "petitioner", method, args: &args, kwargs: &empty, bound: false, bind_params: None };
                 assert!(fixed::root(&call).is_none());
                 assert!(!lua_fixed_claimed(&call));
                 assert_eq!(dispatch(&mut client, &call).await.unwrap(), Value::None);
             }
             for (service, method) in [("other", "CreatePetition"), ("ingamereport", "report_unknown")] {
-                let call = Call { service, method, args: &[], kwargs: &empty, bound: false, bind_params: None };
+                let call = Call { request: None, service, method, args: &[], kwargs: &empty, bound: false, bind_params: None };
                 assert!(fixed::root(&call).is_none());
                 assert!(!lua_fixed_claimed(&call));
                 assert_eq!(dispatch(&mut client, &call).await.unwrap(), Value::None);
             }
             for (method, expected) in [("IsZendeskEnabled", Value::Bool(false)), ("IsZendeskSwapEnabled", Value::Bool(false)), ("GetUnreadMessages", Value::list([]))] {
-                let call = Call { service: "petitioner", method, args: &[], kwargs: &empty, bound: false, bind_params: None };
+                let call = Call { request: None, service: "petitioner", method, args: &[], kwargs: &empty, bound: false, bind_params: None };
                 assert!(fixed::root(&call).is_none());
                 assert!(!lua_fixed_claimed(&call));
                 assert_eq!(fixed::station(&call).unwrap().unwrap(), expected);
                 assert_eq!(dispatch(&mut client, &call).await.unwrap(), expected);
             }
-            let call = Call { service: "charUnboundMgr", method: "GetCharacterInfo", args: &[], kwargs: &empty, bound: false, bind_params: None };
+            let call = Call { request: None, service: "charUnboundMgr", method: "GetCharacterInfo", args: &[], kwargs: &empty, bound: false, bind_params: None };
             assert_eq!(dispatch(&mut client, &call).await.unwrap(), Value::list([]));
             assert_eq!((client.login.user_id, client.login.user_name.clone(), client.login.role, client.login.client_id, client.login.session_id, client.login.language_id.clone()), login);
             assert_eq!(client.session.attributes().map(|(k, v)| (k.to_owned(), v.clone())).collect::<Vec<_>>(), session);

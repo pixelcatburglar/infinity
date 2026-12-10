@@ -1,8 +1,9 @@
 //! Inventory broker and bound inventory routing for `eve/client/script/environment/invCache.py`
 //! and `invCacheContainer`. Items and custody come from `game.items` and corporate
 //! records, with type and volume data from the SDE and space reachability from the
-//! system actor. Crystal damage reads use dogma overrides; ALSC configuration,
-//! item-price reads and asset safety are not modelled. Stale writes and staged
+//! system actor. Crystal damage reads use dogma overrides; secure audit containers
+//! share credentials, configuration and transactional logs. Item-price reads and
+//! asset safety are not modelled. Stale writes and staged
 //! trade items are guarded; deliveries obey corporate roles. Shared-bay movement
 //! uses owner-bound permissions and retains ownership on deposit; persistent
 //! debris uses the existing loot-rights and suspect-flag rules. POS tower
@@ -12,8 +13,10 @@
 //! taken slice is staged inside the existing movement transaction, and
 //! persistent deposits into transient roots are refused. Bound saved-fit apply
 //! and strip on an own assembled ship in the station hangar reuse the same
-//! movement, charge, bank and fitting rules inside one transaction; multi-ship
-//! fitting, structures and in-space refits are not supported.
+//! movement, charge, bank and fitting rules inside one transaction. Station
+//! multi-fitting shares those cores; structures and in-space refits are unsupported.
+//! Add/MultiAdd into eligible holds of an own active ship honor its actor-owned
+//! automatic compression preference inside the existing item transaction.
 
 use crate::client::Client;
 use infinity_core::consts::FLAG_HIDDEN_MODIFIERS;
@@ -38,13 +41,19 @@ pub(crate) mod stacks;
 pub(crate) mod labels;
 pub(crate) mod trashing;
 pub(crate) mod secure;
+pub(crate) mod audit;
 mod inv_broker;
 mod reads;
 mod crystals;
 pub(in crate::services) mod npc_loot;
+pub(in crate::services) mod site_containers;
 mod plex;
+#[cfg(not(test))]
 mod inv_inventory;
-mod fitting;
+#[cfg(test)]
+pub(in crate::services) mod inv_inventory;
+pub(in crate::services) mod fitting;
+pub(in crate::services) mod project_deliveries;
 /// const.containerHangar: "my hangar in the current station".
 pub(in crate::services) const CONTAINER_HANGAR: i64 = 10004;
 /// inventorycommon.const.containerCorpMarket: corporation station deliveries.

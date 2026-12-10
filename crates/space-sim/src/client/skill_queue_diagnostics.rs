@@ -304,7 +304,7 @@ pub(super) fn begin(c: &Client, packet: &Packet, call: &Call<'_>) -> Option<RpcD
     let dispatch_start_ft = infinity_core::time::filetime_now();
     let (method, bound, outer_method, request) = match inner {
         Some((method, args, kwargs)) => {
-            let inner_call = Call { service: call.service, method: &method, args: args.items().unwrap_or(&[]), kwargs, bound: true, bind_params: None };
+            let inner_call = Call { request: call.request, service: call.service, method: &method, args: args.items().unwrap_or(&[]), kwargs, bound: true, bind_params: None };
             let request = request(&inner_call, trace);
             (method.into_owned(), true, Some("MachoBindObject"), request)
         }

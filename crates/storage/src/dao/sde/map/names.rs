@@ -61,12 +61,14 @@ fn agent_from_row(row: &Row) -> LocationName {
     LocationName { item_id: row.get("item_id"), text: [row.get("english"), row.get("chinese")] }
 }
 
+/// NPC owner aliases, including ordinary characters as well as agents.
+/// Deletion is filtered at startup; service consumers apply agent eligibility.
 pub async fn agents(ex: &(impl Executor + ?Sized)) -> Result<Vec<LocationName>, crate::Error> {
-    Ok(ex.query("SELECT n.key::bigint AS item_id, COALESCE(en.data->>'text', r.data->'name'->>'en') AS english, zh.data->>'text' AS chinese
+    Ok(ex.query("SELECT n.key::bigint AS item_id, COALESCE(en.data->>'text', r.data->'name'->>'en') AS english, COALESCE(zh.data->>'text', r.data->'name'->>'zh') AS chinese
         FROM sde_native.npccharacters n
         LEFT JOIN sde.npc_characters r ON r.character_id::text = n.key
         LEFT JOIN sde_native.localization_fsd_en_us en ON en.key = n.data->>'nameID'
         LEFT JOIN sde_native.localization_fsd_zh zh ON zh.key = n.data->>'nameID'
-        WHERE jsonb_typeof(n.data->'agent') = 'object' AND NOT COALESCE((n.data->>'deleted')::boolean, false)
+        WHERE NOT COALESCE((n.data->>'deleted')::boolean, false)
         ORDER BY n.key", &[]).await?.iter().map(agent_from_row).collect())
 }

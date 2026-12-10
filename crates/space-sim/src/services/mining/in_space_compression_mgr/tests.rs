@@ -3,9 +3,10 @@ use anyhow::{anyhow, ensure, Context as _};
 use infinity_core::consts::dogma::ATTR_COMPRESSIBLE_ITEMS_TYPE_LIST;
 use crate::{db::outbox::{Effect, Notification}, services::drones::tests::fixture::Fixture};
 use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
+mod auto_flow;
 
 fn call<'a>(method: &'a str, args: &'a [Value], kwargs: &'a Value) -> Call<'a> {
-    Call { service: "inSpaceCompressionMgr", method, args, kwargs, bound: false, bind_params: None }
+    Call { request: None, service: "inSpaceCompressionMgr", method, args, kwargs, bound: false, bind_params: None }
 }
 
 #[test]
@@ -26,7 +27,7 @@ fn request_requires_exactly_two_positive_integer_ids() {
 #[test]
 fn eligible_requires_direct_positive_stack_in_supported_hold() {
     let context = Context { character: 11, ship: 22, system: 33 };
-    let mut source = Item { item_id: 44, type_id: 1, owner_id: 11, location_id: 22, flag_id: FLAG_CARGO, quantity: 1, singleton: false, group_id: 1, category_id: 1, custom_info: None };
+    let mut source = Item { item_id: 44, type_id: 1, owner_id: 11, location_id: 22, flag_id: FLAG_CARGO, quantity: 1, singleton: false, group_id: 1, category_id: 1, custom_info: None, binding_owner: None };
     for flag in [FLAG_CARGO, FLAG_FLEET_HANGAR, FLAG_GENERAL_MINING_HOLD, FLAG_SPECIAL_ASTEROID_HOLD, FLAG_SPECIALIZED_ICE_HOLD, FLAG_SPECIALIZED_GAS_HOLD] {
         source.flag_id = flag;
         assert!(eligible(&context, &source));
@@ -43,7 +44,7 @@ fn eligible_requires_direct_positive_stack_in_supported_hold() {
 
 #[test]
 fn source_guard_tracks_exact_transaction_fields() {
-    let source = Item { item_id: 44, type_id: 1, owner_id: 11, location_id: 22, flag_id: FLAG_CARGO, quantity: 1, singleton: false, group_id: 1, category_id: 1, custom_info: None };
+    let source = Item { item_id: 44, type_id: 1, owner_id: 11, location_id: 22, flag_id: FLAG_CARGO, quantity: 1, singleton: false, group_id: 1, category_id: 1, custom_info: None, binding_owner: None };
     let expected = SourceGuard::from(&source);
     let mut changed = source.clone(); changed.item_id += 1; assert!(SourceGuard::from(&changed) != expected);
     let mut changed = source.clone(); changed.type_id += 1; assert!(SourceGuard::from(&changed) != expected);
@@ -126,7 +127,7 @@ async fn routed_conversion_holds_merge_replay_and_refusals() -> anyhow::Result<(
         ensure!(rpc(&mut f, "CompressItemInSpace", &[Value::Int(source), Value::Int(ship)]).await.is_err(), "stopped compressor admitted");
         generation.store(false, Ordering::Release);
         for enabled in [Value::Bool(true), Value::Bool(false)] {
-            ensure!(rpc(&mut f, "SetAutoCompressionEnabled", &[Value::Int(ship), enabled]).await.is_err(), "automatic compression acknowledged");
+            ensure!(rpc(&mut f, "SetAutoCompressionEnabled", &[Value::Int(ship), enabled]).await.is_err(), "hull accepted as a compression module");
         }
         ensure!(rpc(&mut f, "SetAutoCompressionEnabled", &[]).await.is_err(), "malformed automatic compression acknowledged");
         ensure!(rpc(&mut f, "CompressItemInSpace", &[]).await.is_err(), "malformed request admitted");

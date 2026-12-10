@@ -48,7 +48,7 @@ async fn owner_facility_nested_blueprints_and_impound_follow_current_custody() {
     db.execute("UPDATE game.offices SET lease_state=1 WHERE office_id=$1", &[&office]).await.unwrap();
     let kwargs = Value::None;
     let args = [Value::Int(corp), Value::None];
-    let call = Call { service: "blueprintManager", method: "GetBlueprintDataByOwner", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+    let call = Call { request: None, service: "blueprintManager", method: "GetBlueprintDataByOwner", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
     let reply = services::dispatch(&mut client, &call).await.unwrap();
     let reply = marshal::loads(&marshal::dumps(&reply)).unwrap();
     assert_eq!(reply.items().unwrap()[0].items().unwrap().len(), 2);

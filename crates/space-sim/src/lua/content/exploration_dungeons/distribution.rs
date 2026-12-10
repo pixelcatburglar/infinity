@@ -49,6 +49,7 @@ pub(crate) struct ContainerSelection {
 
 impl Distribution {
     pub(super) fn configure(&mut self) {
+        if self.configuration.is_none() { return; }
         let policy = &infinity_config::game().mining;
         match self.configuration {
             Some(ResourceConfiguration::Ore) => { self.copies = policy.ore_rocks; self.quantity = policy.ore_rock_m3; }
@@ -132,6 +133,15 @@ impl std::fmt::Write for LayoutHash {
         }
         Ok(())
     }
+}
+
+/// Stable original-policy draw for a durable site's authored object instance.
+/// Reuse the layout hash, including room/object/copy identity and purpose domains.
+pub(crate) fn object_sample(instance: i64, room: i64, object: i64, copy: i64, purpose: &str) -> f64 {
+    use std::fmt::Write;
+    let mut hash = LayoutHash::default();
+    write!(hash, "instance:{instance}:room:{room}:object:{object}:copy:{copy}:{purpose}").expect("infallible layout hash");
+    f64::from(hash.0) / (f64::from(u32::MAX) + 1.0)
 }
 
 impl EncounterPlacement {

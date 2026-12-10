@@ -4,7 +4,7 @@ use crate::services::tests::fixture;
 pub(in crate::services::inventory) async fn rpc(c: &mut Client, id: i64, method: &str, args: &[Value]) -> CallResult {
     let bind = Value::tuple([Value::Int(id)]);
     let kwargs = Value::Dict(vec![]);
-    crate::services::dispatch(c, &Call { service: super::super::INVENTORY, method, args, kwargs: &kwargs, bound: true, bind_params: Some(&bind) }).await
+    crate::services::dispatch(c, &Call { request: None, service: super::super::INVENTORY, method, args, kwargs: &kwargs, bound: true, bind_params: Some(&bind) }).await
 }
 
 mod fleet;
@@ -12,6 +12,7 @@ mod metadata;
 mod movement;
 mod transactions;
 mod hull_lock_order;
+mod auto_compression;
 
 pub(super) struct BayFixture {
     pub db: crate::db::Db, pub client: Client, pub peer: tokio::net::TcpStream,
@@ -85,14 +86,14 @@ pub(super) async fn cleanup(f: BayFixture) {
 
 /// Everything one station fitting scenario needs; `station_cleanup` removes
 /// its rows. Shared by the StripFitting/FitFitting cases.
-pub(in crate::services::inventory) struct StationFixture {
+pub(in crate::services) struct StationFixture {
     pub db: crate::db::Db, pub client: Client, _peer: tokio::net::TcpStream,
     pub fixture: fixture::Fixture,
     pub sde: std::sync::Arc<infinity_sde::Sde>, pub owner: i64, pub station: i64,
 }
 
 /// One shared realistic setup: a docked owner at a real NPC station.
-pub(in crate::services::inventory) async fn station_setup() -> StationFixture {
+pub(in crate::services) async fn station_setup() -> StationFixture {
     crate::tests::init_config();
     let db = crate::db::Db::connect(&crate::tests::database::test_database()).await.expect("database pool");
     let fixture = fixture::create(&db).await.expect("fixture");
@@ -110,7 +111,7 @@ pub(in crate::services::inventory) async fn station_setup() -> StationFixture {
 /// Real creation path: `gm_create_ship` inserts the packaged hull, runs
 /// `AssembleShip`'s own conversion and allocates a fresh lifetime serial,
 /// rather than setting singleton directly.
-pub(in crate::services::inventory) async fn insert_ship(f: &mut StationFixture, ship_type: i32, active: bool) -> i64 {
+pub(in crate::services) async fn insert_ship(f: &mut StationFixture, ship_type: i32, active: bool) -> i64 {
     let ship = crate::services::fitting::ship::gm_create_ship(&mut f.client, f.owner, ship_type).await.expect("assembled hull");
     if active {
         f.db.execute("UPDATE game.characters SET ship_id = $2 WHERE character_id = $1", &[&f.owner, &ship]).await.expect("active ship");
@@ -127,7 +128,7 @@ pub(in crate::services::inventory) async fn insert_fitted(f: &StationFixture, sh
 }
 
 /// A hangar item; `singleton` for module-like candidates, stack otherwise.
-pub(in crate::services::inventory) async fn insert_hangar(f: &StationFixture, type_id: i32, quantity: i64, singleton: bool) -> i64 {
+pub(in crate::services) async fn insert_hangar(f: &StationFixture, type_id: i32, quantity: i64, singleton: bool) -> i64 {
     let item = infinity_storage::dao::items::transfers::insert(&f.db, type_id, f.owner, f.station, FLAG_HANGAR, quantity).await.expect("hangar item");
     if singleton {
         f.db.execute("UPDATE game.items SET singleton = true WHERE item_id = $1", &[&item]).await.expect("singleton");
@@ -137,7 +138,7 @@ pub(in crate::services::inventory) async fn insert_hangar(f: &StationFixture, ty
 
 /// Drop every row the station fixture may have created so fixtures never
 /// interfere.
-pub(in crate::services::inventory) async fn station_cleanup(f: StationFixture) {
+pub(in crate::services) async fn station_cleanup(f: StationFixture) {
     f.db.execute("DELETE FROM game.module_charges WHERE ship_id IN (SELECT item_id FROM game.items WHERE owner_id = $1)", &[&f.owner]).await.expect("charge cleanup");
     f.db.execute("DELETE FROM game.weapon_banks WHERE ship_id IN (SELECT item_id FROM game.items WHERE owner_id = $1)", &[&f.owner]).await.expect("bank cleanup");
     f.db.execute("DELETE FROM game.pending_reloads WHERE owner_id = $1", &[&f.owner]).await.expect("reload cleanup");
@@ -148,7 +149,7 @@ pub(in crate::services::inventory) async fn station_cleanup(f: StationFixture) {
 
 /// A complete client `utillib.KeyVal` for `FitFitting`: the real client always
 /// sends all six fields; any field not supplied defaults to an empty map.
-pub(in crate::services::inventory) fn fit_keyval(modules: Value, charges: Value, drones: Value, fighters: Value, ice: Value, implants: Value) -> Value {
+pub(in crate::services) fn fit_keyval(modules: Value, charges: Value, drones: Value, fighters: Value, ice: Value, implants: Value) -> Value {
     Value::instance("utillib.KeyVal", vec![
         ("modulesByFlag", modules), ("chargesByType", charges), ("dronesByType", drones),
         ("fightersByTypeID", fighters), ("iceByType", ice), ("implantsByTypeID", implants),
@@ -161,7 +162,7 @@ pub(in crate::services::inventory) fn fit_args(ship: i64, ship_type: i32, items:
 }
 
 /// `(location, flag, quantity, singleton, online)` of one item row.
-pub(in crate::services::inventory) async fn item_row(db: &crate::db::Db, id: i64) -> (i64, i32, i64, bool, bool) {
+pub(in crate::services) async fn item_row(db: &crate::db::Db, id: i64) -> (i64, i32, i64, bool, bool) {
     let row = db.query_one("SELECT location_id, flag_id, quantity, singleton, online FROM game.items WHERE item_id = $1", &[&id]).await.expect("item row");
     (row.get::<_, i64>("location_id"), row.get::<_, i32>("flag_id"), row.get::<_, i64>("quantity"), row.get::<_, bool>("singleton"), row.get::<_, bool>("online"))
 }

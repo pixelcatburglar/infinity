@@ -8,7 +8,7 @@ const ROLE_PERSONNEL_MANAGER: i64 = 128;
 async fn rpc(client: &mut crate::client::Client, method: &str, args: &[Value], corp: i64) -> CallResult {
     let kwargs = Value::Dict(Vec::new());
     let binding = Value::Int(corp);
-    let call = Call { service: "corpRegistry", method, args, kwargs: &kwargs, bound: true, bind_params: Some(&binding) };
+    let call = Call { request: None, service: "corpRegistry", method, args, kwargs: &kwargs, bound: true, bind_params: Some(&binding) };
     super::super::dispatch(client, &call).await.expect("corporation method routed")
 }
 
@@ -273,7 +273,7 @@ async fn due_space_job_waits_for_current_generation_logoff_once() {
     let system = sde.map.systems().find(|system| system.solar_system_id > 0).unwrap().solar_system_id;
     let identity = Identity { char_id: target.character, corp_id: corp, ship_id: None, station_id: None, system_id: Some(system) };
     let (notify_tx, _notify_rx) = tokio::sync::mpsc::unbounded_channel();
-    let session = OnlineSession { character_id: target.character, user_id: Some(target.account), session_id: 7, ship_id: None, station_id: None, system_id: Some(system), corporation_id: Some(corp), alliance_id: None, faction_id: None, fleet_id: None, role: 0, corporation_role: 0 };
+    let session = OnlineSession { corp_account_key: None, character_id: target.character, user_id: Some(target.account), session_id: 7, ship_id: None, station_id: None, system_id: Some(system), corporation_id: Some(corp), alliance_id: None, faction_id: None, fleet_id: None, role: 0, corporation_role: 0 };
     presence::online(&identity, &world, &hub, notify_tx, None, session);
     let marker = super::fixtures::notification_marker(&db, &ids).await;
     let kick = rpc(&mut manager, "KickOutMember", &[Value::Int(target.character)], corp).await.unwrap();
@@ -335,7 +335,7 @@ async fn public_pending_autokicks_lists_live_authorized_intents() {
         rpc(&mut manager, "KickOutMember", &[Value::Int(cooling.character)], corp).await.unwrap();
         let kwargs = Value::Dict(Vec::new());
         let binding = Value::Int(corp);
-        let call = Call { service: "corpRegistry", method: "GetPendingAutoKicks", args: &[], kwargs: &kwargs, bound: true, bind_params: Some(&binding) };
+        let call = Call { request: None, service: "corpRegistry", method: "GetPendingAutoKicks", args: &[], kwargs: &kwargs, bound: true, bind_params: Some(&binding) };
         let actual = crate::services::dispatch(&mut manager, &call).await.expect("pending list routed");
         let mut targets = [held.character, cooling.character]; targets.sort_unstable();
         let expected = Value::list(targets.into_iter().map(|id| Value::tuple([Value::Int(id),Value::Int(director.character)])));

@@ -3,10 +3,10 @@ use super::*;
 use flate2::{write::ZlibEncoder, Compression};
 
 fn call<'a>(method: &'a str, args: &'a [Value]) -> Call<'a> {
-    Call { service: "alert", method, args, kwargs: &Value::None, bound: false, bind_params: None }
+    Call { request: None, service: "alert", method, args, kwargs: &Value::None, bound: false, bind_params: None }
 }
 fn event(args: &[Value]) -> Call<'_> {
-    Call { service: "eventLog", method: "LogClientStats", args, kwargs: &Value::None, bound: false, bind_params: None }
+    Call { request: None, service: "eventLog", method: "LogClientStats", args, kwargs: &Value::None, bound: false, bind_params: None }
 }
 
 async fn dispatch(c: &mut Client, call: &Call<'_>) -> Option<CallResult> {

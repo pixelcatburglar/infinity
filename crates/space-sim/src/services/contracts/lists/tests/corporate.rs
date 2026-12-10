@@ -30,8 +30,8 @@ async fn new_contract(db: &Db, issuer: i64, corp: i64, station: i64, corporate: 
         issuer_wallet_key: if corporate { ACCOUNT_CASH + 2 } else { ACCOUNT_CASH },
         issuer_hangar_flag: if corporate { FLAG_CORP_DELIVERIES } else { FLAG_HANGAR },
         issuer_source_location: station, assignee, start: station, end: station,
-        price: 0.0, reward: 0.0, collateral: 0.0, title: "fixture", description: "fixture",
-        paid_deposit: 0.0, auction_tax_rate: 0.0, auction_tax_maximum: 0.0,
+        price: 0, reward: 0, collateral: 0, title: "fixture", description: "fixture",
+        paid_deposit: 0, auction_tax_rate: 0, auction_tax_maximum: 0,
         num_days: 1, status: STATUS_OUTSTANDING, issued: filetime_now(), expires,
     }).await.unwrap()
 }
@@ -64,7 +64,7 @@ async fn corporate_lists_counts_search_and_wire() {
         let accepted = new_contract(&db, ceo.character, corp, station, false, 0, TYPE_COURIER, future).await;
         assert!(infinity_storage::dao::contracts::lifecycle::accept_courier(&db, accepted, STATUS_OUTSTANDING, corp, ACCOUNT_CASH + 3, filetime_now(), STATUS_IN_PROGRESS, 0).await.unwrap());
         let bid = new_contract(&db, ceo.character, corp, station, false, 0, TYPE_AUCTION, future).await;
-        infinity_storage::dao::contracts::lifecycle::insert_bid(&db, bid, corp, ACCOUNT_CASH + 4, 1.0, filetime_now()).await.unwrap();
+        infinity_storage::dao::contracts::lifecycle::insert_bid(&db, bid, corp, ACCOUNT_CASH + 4, 100, filetime_now()).await.unwrap();
         let count = success(counts(&client).await);
         assert_eq!((number(&count, "myCharTotal"), number(&count, "nonCorpForMyChar"), number(&count, "myCorpTotal"), number(&count, "nonCorpForMyCorp")), (2, 1, 3, 2));
         let page = success(page_info(&client).await);
@@ -85,7 +85,7 @@ async fn corporate_lists_counts_search_and_wire() {
         let kwargs = Value::Dict(vec![]);
         for (owner, included, excluded) in [(corp, corporate, personal), (actor.character, personal, corporate), (corp + 1, 0, corporate)] {
             let args = [Value::Int(owner), Value::Int(i64::from(STATUS_OUTSTANDING)), Value::Int(CONTYPE_ALL), Value::Bool(false)];
-            let call = Call { service: "contractProxy", method: "GetContractListForOwner", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+            let call = Call { request: None, service: "contractProxy", method: "GetContractListForOwner", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
             let list = success(list_for_owner(&client, &call).await);
             let found = ids(attr(&list, "contracts"));
             if included != 0 { assert!(found.contains(&included)); }
@@ -133,7 +133,7 @@ async fn corporate_lists_counts_search_and_wire() {
         db.execute("UPDATE game.contracts SET reward = 3.0 WHERE contract_id = $1", &[&accepted]).await.unwrap();
         db.execute("UPDATE game.contracts SET status = $2 WHERE contract_id = $1", &[&personal_internal, &STATUS_REJECTED]).await.unwrap();
         for date in [at, at + 1] {
-            infinity_storage::dao::contracts::lifecycle::insert_bid(&db, bid, actor.character, ACCOUNT_CASH, 7.0, date).await.unwrap();
+            infinity_storage::dao::contracts::lifecycle::insert_bid(&db, bid, actor.character, ACCOUNT_CASH, 700, date).await.unwrap();
         }
         let empty_wire = success(escrow(&client).await);
         assert_eq!(attr(&empty_wire, "itemsEscrow").as_float(), Some(0.0));
@@ -143,7 +143,7 @@ async fn corporate_lists_counts_search_and_wire() {
         let expected = db.query_one("SELECT (SELECT COALESCE(sum(reward), 0) FROM game.contracts WHERE (CASE WHEN for_corp THEN issuer_corp_id ELSE issuer_id END) = $1 AND type <> $2 AND status IN ($3, $4))
                   + (SELECT COALESCE(sum(b.amount), 0) FROM game.contract_bids b JOIN game.contracts k USING (contract_id)
                      WHERE b.bidder_id = $1 AND k.status = $3
-                       AND b.amount = (SELECT max(amount) FROM game.contract_bids WHERE contract_id = b.contract_id)) AS isk_escrow,
+                       AND b.amount = (SELECT max(amount) FROM game.contract_bids WHERE contract_id = b.contract_id))::float8 AS isk_escrow,
                     (SELECT COALESCE(sum(ci.quantity * COALESCE(r.average, 0)), 0) FROM game.contract_items ci
                      JOIN game.contracts k USING (contract_id) LEFT JOIN game.retail_prices r USING (type_id)
                      WHERE (CASE WHEN k.for_corp THEN k.issuer_corp_id ELSE k.issuer_id END) = $1 AND ci.in_crate AND k.status IN ($3, $4)) AS items_escrow", &[&actor.character, &TYPE_AUCTION, &STATUS_OUTSTANDING, &STATUS_IN_PROGRESS]).await.unwrap();

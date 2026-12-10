@@ -16,6 +16,7 @@ fn item_rows_roundtrip_wide_and_ordinary_categories() {
             item_id: 1_000_000_000_123, type_id: 42, owner_id: 90_000_001,
             location_id: 1_000_000_000_456, flag_id: 5, quantity, singleton,
             group_id: 123, category_id: category, custom_info: custom_info.map(str::to_owned),
+            binding_owner: None,
         };
         let values = [
             Value::Int(item.item_id), Value::Int(i64::from(item.type_id)), Value::Int(item.owner_id),
@@ -93,6 +94,7 @@ fn item_row_preserves_type_aware_wire_quantity() {
         item_id: 1, type_id: TYPE_PLASTIC_WRAP, owner_id: 2, location_id: 3,
         flag_id: 4, quantity: -500_000, singleton: true, group_id: 5,
         category_id: 6, custom_info: None,
+        binding_owner: None,
     };
     let descriptor = item_descriptor();
     assert_eq!(descriptor.get(&super::item_row(&item), "quantity"), Some(Value::Int(-500_000)));

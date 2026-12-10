@@ -71,7 +71,7 @@ async fn positional_refusals_cover_empire_mode_effect_and_type_without_fuel() {
         Value::list([Value::Float(1.0), Value::Float(0.0), Value::Float(0.0)])];
     async fn call(c: &mut Client, method: &'static str, args: &[Value]) -> Option<CallResult> {
         let kwargs = Value::Dict(vec![]);
-        dispatch(c, &Call { service: "superWeaponMgr", method, args, kwargs: &kwargs, bound: false, bind_params: None }).await
+        dispatch(c, &Call { request: None, service: "superWeaponMgr", method, args, kwargs: &kwargs, bound: false, bind_params: None }).await
     }
     let notify_text = |result: Option<CallResult>| match result {
         Some(Err(CallError::User { dict, .. })) => dict.iter().find(|(k, _)| k == "notify")

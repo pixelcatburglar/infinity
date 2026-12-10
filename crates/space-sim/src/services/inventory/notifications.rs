@@ -48,7 +48,8 @@ impl Audience {
                 lineages.insert(endpoint.location, rows.clone());
                 rows
             };
-            if !super::movement::authority::shared_lineage(world.sde(), endpoint, ancestry.len(), |id| ancestry.iter().find(|row| row.item_id == id)) { continue; }
+            let site_root = ancestry.iter().any(|row| Some(row.location_id) == system && super::site_containers::candidate(world.sde(), row.type_id));
+            if !site_root && !super::movement::authority::shared_lineage(world.sde(), endpoint, ancestry.len(), |id| ancestry.iter().find(|row| row.item_id == id)) { continue; }
             if let Some(root) = ancestry.iter().find(|row| Some(row.location_id) == system) {
                 let mut id = endpoint.location;
                 let mut flag = endpoint.flag;
@@ -79,7 +80,7 @@ impl Audience {
                         let Some(pos) = space.sample_position(pilot.id) else { continue };
                         let foreign_ship = character != owner && sde.types.get(type_id).is_some_and(|ty| ty.category_id == Some(infinity_core::consts::CATEGORY_SHIP));
                         if !pilot.radius.is_finite() || pilot.radius < 0.0 || !pos.iter().all(|v| v.is_finite())
-                            || (foreign_ship && !space.visible_to(character, root)) { continue; }
+                            || ((foreign_ship || super::site_containers::candidate(&sde, type_id)) && !space.visible_to(character, root)) { continue; }
                         let gap = crate::space::dist(pos, target_pos) - f64::from(pilot.radius) - f64::from(target.radius);
                         if gap.is_finite() && flags.iter().any(|flag|
                             super::reachability::root_in_range(&sde, type_id, *flag, pilot.id == root, Some(gap))) {
@@ -120,6 +121,11 @@ impl Audience {
             settings.insert(ship, infinity_storage::dao::items::ship_configuration::get(ex, ship).await.map_err(db_err)?);
         }
         let mut viewers = HashMap::new();
+        let mut site_ids: Vec<_> = self.endpoints.iter().flat_map(|(_, rows)| rows.iter())
+            .filter(|row| super::site_containers::candidate(sde, row.type_id)).map(|row| row.item_id).collect();
+        site_ids.sort_unstable();
+        site_ids.dedup();
+        let opened = super::site_containers::opened(ex, &site_ids, self.system).await?;
         let mut grants = HashMap::new();
         for (endpoint, rows) in &self.endpoints {
             let Some(root) = rows.iter().find(|row| Some(row.location_id) == self.system) else { continue };
@@ -134,7 +140,9 @@ impl Audience {
                     let Some(row) = rows.iter().find(|row| row.item_id == location) else { break };
                     let Some(ty) = sde.types.get(row.type_id) else { break };
                     let is_ship = ty.category_id == Some(infinity_core::consts::CATEGORY_SHIP);
-                    let is_container = ty.group_id.is_some_and(|group| group == infinity_core::consts::GROUP_WRECK || infinity_core::consts::CARGO_CONTAINER_GROUPS.contains(&group));
+                    let site = super::site_containers::candidate(sde, row.type_id);
+                    let is_container = site || ty.group_id.is_some_and(|group| group == infinity_core::consts::GROUP_WRECK || infinity_core::consts::CARGO_CONTAINER_GROUPS.contains(&group));
+                    if site && (!opened.contains(&row.item_id) || row.item_id != root.item_id) { break; }
                     if !row.singleton || (is_ship && row.quantity != 1) || (!is_ship && !is_container) { break; }
                     if is_ship {
                         saw_ship = true;
@@ -150,7 +158,7 @@ impl Audience {
                         if !permission.allows(flag) { break; }
                     }
                     if row.item_id == root.item_id {
-                        valid = saw_ship && super::reachability::root_in_range(sde, row.type_id, flag, pilot_ship == row.item_id, Some(gap));
+                        valid = (saw_ship || site) && super::reachability::root_in_range(sde, row.type_id, flag, pilot_ship == row.item_id, Some(gap));
                         break;
                     }
                     location = row.location_id;
@@ -204,5 +212,12 @@ pub(in crate::services) fn route_target(notification: crate::db::outbox::Notific
         notification => notification,
     }
 }
+/// Deliver a clientless inventory operation's direct notices to its acting pilot.
+pub(in crate::services) fn dispatch_pilot<T>(value: T, outbox: Outbox, world: &World, pilot: i64) -> Result<T, CallError> {
+    let mut routed = Outbox::default();
+    routed.append_routed(outbox, |notice| route_target(notice, pilot, None));
+    crate::db::outbox::dispatch_world(value, routed, world)
+}
+
 
 

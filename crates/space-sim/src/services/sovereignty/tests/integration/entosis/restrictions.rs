@@ -22,7 +22,7 @@ pub(super) async fn start_gate(f: &Fixture) -> tokio::task::JoinHandle<(Result<(
     client.session.apply(vec![("charid", Value::Int(ids.characters[2])), ("corpid", Value::Int(ids.corps[2])), ("shipid", Value::Int(ids.ships[2])), ("solarsystemid", Value::Int(ids.systems[0])), ("solarsystemid2", Value::Int(ids.systems[0]))]);
     let task = tokio::spawn(async move {
         let _peer = peer;
-        let jump = crate::services::ship::Jump { through: ids.gate, guid: "effects.JumpOut", other_type: None, dest_system: ids.destination_system, pos: position };
+        let jump = crate::services::ship::Jump { through: ids.gate, source_gate: Some(ids.gate), guid: "effects.JumpOut", other_type: None, dest_system: ids.destination_system, pos: position };
         let result = crate::services::ship::jump_out_and_arrive(&mut client, ids.systems[0], ids.ships[2], ids.characters[2], jump).await;
         (result, client.session.int("solarsystemid"))
     });

@@ -4,6 +4,7 @@
 //! Fueled ancillary armor uses its charge multiplier; fueled shield bypasses
 //! capacitor discharge. Mutadaptive armor ramps only after accepted repairs,
 //! using the activation member buffer; it has no turret-only HUD readout.
+//! Active, non-reinforced mercenary dens use the same remote repair authority.
 use crate::services::{combat::Ctx}; use infinity_service::call::CallError;
 use infinity_dogma::Key;
 use infinity_core::consts::{dogma::ATTR_SHIELD_BONUS, dogma::ATTR_ARMOR_DAMAGE_AMOUNT, dogma::ATTR_STRUCTURE_DAMAGE_AMOUNT};
@@ -30,15 +31,16 @@ pub(super) async fn target(cx: &Ctx, target: Option<i64>, optimal: f64, falloff:
     let missing = || user_error(messages::MSG_DENIED_ACTIVATE_TARGET_NOT_PRESENT, vec![]);
     let id = target.filter(|id| *id != cx.ship_id && targets_of(cx.char_id).contains(id)).ok_or_else(missing)?;
     let source = cx.ship_id;
-    let Some((ship, victim, npc, drone)) = cx.world.with(cx.system_id, move |s| {
-        Some((s.sampled_ball(source)?, s.sampled_ball(id)?, s.is_npc(id), s.drone(id).is_some()))
+    let Some((ship, victim, npc, drone, den)) = cx.world.with(cx.system_id, move |s| {
+        Some((s.sampled_ball(source)?, s.sampled_ball(id)?, s.is_npc(id), s.drone(id).is_some(),
+            s.mercenary_den(id).is_some() && !s.mercenary_den_immune(id)))
     }).await.flatten() else { return Err(missing()); };
     if ship.mode == MODE_WARP || victim.mode == MODE_WARP {
         return Err(user_error(messages::MSG_DENIED_ACTIVATE_IN_WARP, vec![]));
     }
     let category = cx.world.sde().types.get(victim.type_id).and_then(|t| t.category_id);
     if category != Some(CATEGORY_SHIP) && !(category == Some(CATEGORY_ENTITY) && npc)
-        && !(category == Some(CATEGORY_DRONE) && drone) { return Err(missing()); }
+        && !(category == Some(CATEGORY_DRONE) && drone) && !den { return Err(missing()); }
     let gap = (dist(ship.pos, victim.pos) - f64::from(ship.radius) - f64::from(victim.radius)).max(0.0);
     let multiplier = super::range::range_multiplier(gap, optimal, falloff);
     if multiplier <= 0.0 || !multiplier.is_finite() { return Err(missing()); }

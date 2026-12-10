@@ -156,7 +156,7 @@ async fn shield_extender_unfit_checkpoints_and_reload_preserves_damage() {
         assert!(restored.0 < large);
         assert!((restored.1 - armor).abs() < 1e-9 && (restored.2 - hull).abs() < 1e-9);
         let kwargs = Value::Dict(vec![]);
-        let call = infinity_service::call::Call { service: "dogmaIM", method: "ShipGetInfo", args: &[], kwargs: &kwargs, bound: false, bind_params: None };
+        let call = infinity_service::call::Call { request: None, service: "dogmaIM", method: "ShipGetInfo", args: &[], kwargs: &kwargs, bound: false, bind_params: None };
         let Value::Dict(info) = crate::services::dogma::dispatch(&mut f.client, &call).await.ok().unwrap() else { panic!("ship information") };
         let (_, Value::Instance(_, fields)) = info.iter().find(|(key, _)| *key == Value::Int(ship)).expect("ship information row") else { panic!("ship information instance") };
         let Some(Value::Dict(attributes)) = fields.get("attributes") else { panic!("ship attributes") };

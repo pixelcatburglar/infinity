@@ -12,9 +12,30 @@
 //! distance to the probes is not checked.
 //! ConeScan caps the requested range by the ship's effective directional scan
 //! range (client directionalScanUtil.py).
+//! Directional and combat-probe ship/deployable results consult the actor's
+//! active scan-blocker query; signatures and anomalies are not inhibited.
+//! Combat targets use the same probe coverage/deviation model as sites, with
+//! live signature radius and sensor strength determining target scan ease.
 
 use infinity_core::time::{filetime_now};
 use super::*;
+
+/// Client dogma.const attributeProbeCanScanShips; supplied by combat probe SDE.
+const ATTR_PROBE_CAN_SCAN_SHIPS: i32 = 1413;
+/// Client probescanning.const probeScanGroupShips / probeScanGroupDeployable.
+const SCAN_GROUP_SHIPS: i64 = 4;
+const SCAN_GROUP_DEPLOYABLES: i64 = 12;
+/// Server combat-target model: sensor/signature ratio converts to required strength.
+const COMBAT_SENSOR_STRENGTH_FACTOR: f64 = 20.0;
+/// Server combat-target model: minimum required probe strength.
+const COMBAT_MIN_SCAN_STRENGTH: f64 = 0.25;
+
+/// Deployment clearance includes undiscovered wormholes without published balls.
+/// The deployment boundary first loads this system's exploration catalogue.
+pub(crate) fn wormhole_within(system: i64, position: V3, range: f64) -> bool {
+    state().sites.values().any(|site| site.system == system && site.wormhole.as_ref()
+        .is_some_and(|wormhole| dist(site.pos, position) - f64::from(wormhole_ball(site, wormhole).radius) < range))
+}
 
 #[derive(Clone)]
 pub(super) struct ResolvedSignature {
@@ -34,24 +55,31 @@ pub(super) async fn complete_scans(db: &Db, char_id: i64, sites: &[ResolvedSigna
     sites.dedup_by_key(|site| site.id);
     if sites.is_empty() { return Ok(()); }
     let sites = Arc::new(sites);
-    let context = context.clone();
-    let committed = db.transaction(|tx, outbox: &mut Outbox<()>| {
+    loop {
+    let mut context = context.clone();
+    let org = infinity_storage::dao::characters::members::organization(db, char_id).await.map_err(db_err)?;
+    context.corporation_id = org.as_ref().map(|o| o.corporation_id);
+    context.alliance_id = org.and_then(|o| o.alliance_id);
+    let result = db.transaction::<_, _, crate::services::projects::Error, Outbox<()>, _, _, _>(|tx, outbox| {
         let sites = Arc::clone(&sites);
         let mut context = context.clone();
         Box::pin(async move {
-            let org = infinity_storage::dao::characters::members::organization(tx, char_id).await.map_err(db_err)?;
-            context.corporation_id = org.as_ref().map(|o| o.corporation_id);
-            context.alliance_id = org.and_then(|o| o.alliance_id);
+            let corporations: Vec<_> = context.corporation_id.into_iter().collect();
+            infinity_storage::dao::projects::admission::source(tx, &corporations, &[char_id]).await?;
+            let org = infinity_storage::dao::characters::members::organization(tx, char_id).await?;
+            if org.as_ref().map(|o| o.corporation_id) != context.corporation_id || org.as_ref().and_then(|o| o.alliance_id) != context.alliance_id {
+                return Err(crate::services::projects::Error::Conflict);
+            }
             if let Some(ship) = context.ship_id {
                 context.ship_type_id = infinity_storage::dao::items::loading::load_items(tx, infinity_storage::dao::items::loading::ItemQuery::Id(ship)).await.map_err(db_err)?.first().map(|item| item.type_id);
             }
             let mut committed = Vec::new();
             for candidate in sites.iter() {
                 let Some(site) = infinity_storage::dao::exploration::lock_site(tx, candidate.id).await.map_err(db_err)? else {
-                    return Err(CallError::Internal(anyhow::anyhow!("resolved site no longer exists")));
+                    return Err(CallError::Internal(anyhow::anyhow!("resolved site no longer exists")).into());
                 };
                 if site.kind != 1 || site.system != candidate.system || site.target != candidate.target || site.strength_attr != candidate.strength_attr {
-                    return Err(CallError::Internal(anyhow::anyhow!("resolved site no longer matches")));
+                    return Err(CallError::Internal(anyhow::anyhow!("resolved site no longer matches")).into());
                 }
                 if infinity_storage::dao::exploration::mark_scanned(tx, char_id, site.id).await.map_err(db_err)? {
                     let mut fact = context.clone();
@@ -63,11 +91,18 @@ pub(super) async fn complete_scans(db: &Db, char_id: i64, sites: &[ResolvedSigna
                 }
                 committed.push(site.id);
             }
-            Ok::<_, CallError>(committed)
+            Ok(committed)
         })
-    }, |ids, _: Outbox<()>| async move { Ok(ids) }).await?;
-    state().scanned.extend(committed.into_iter().map(|id| (char_id, id)));
-    Ok(())
+    }, |ids, _: Outbox<()>| async move { Ok(ids) }).await;
+    match result {
+        Ok(committed) => {
+            state().scanned.extend(committed.into_iter().map(|id| (char_id, id)));
+            return Ok(());
+        }
+        Err(crate::services::projects::Error::Conflict) => continue,
+        Err(error) => return Err(error.into()),
+    }
+    }
 }
 
 
@@ -184,11 +219,15 @@ pub(super) fn as_pos(v: Option<&Value>) -> Option<infinity_core::vector::V3> {
 /// tightest covering probe's range scaled by its effective deviation per
 /// metre of range. Returns (certainty, spread_m).
 pub(super) fn certainty(site: &Site, probes: &[ScanningProbe]) -> (f64, f64) {
+    certainty_at(site.pos, site.ease, probes)
+}
+
+fn certainty_at(pos: V3, ease: f64, probes: &[ScanningProbe]) -> (f64, f64) {
     let mut signal = 0.0;
     let mut covering = 0;
     let mut tightest = f64::MAX;
     for p in probes {
-        let d = dist(p.pos, site.pos);
+        let d = dist(p.pos, pos);
         if d > p.range {
             continue;
         }
@@ -205,7 +244,7 @@ pub(super) fn certainty(site: &Site, probes: &[ScanningProbe]) -> (f64, f64) {
     // One probe gives a sphere, two a circle, three a pair of points: only four or more
     // pin a site down.
     let cap = [0.0, 0.24, 0.49, 0.74, 1.0][covering.min(4)];
-    let c = (signal * site.ease / CERTAINTY_DIVISOR).min(cap);
+    let c = (signal * ease / CERTAINTY_DIVISOR).min(cap);
     (if c >= 0.999 { 1.0 } else { c }, tightest)
 }
 
@@ -240,6 +279,62 @@ pub(super) fn result_value(s: &Site, certainty: f64, spread: f64) -> Value {
         f.push(("factionID", s.faction.map(Value::Int).unwrap_or(Value::None)));
     }
     keyval(f)
+}
+
+/// Called inside the actor at scan completion, never from a database snapshot.
+fn combat_results(s: &crate::space::System, sde: &Sde, ship: i64, probes: &[ScanningProbe]) -> Vec<(String, Value)> {
+    use infinity_core::consts::{CATEGORY_DEPLOYABLE, CATEGORY_SHIP, dogma::*};
+    if probes.is_empty() {
+        return Vec::new();
+    }
+    s.balls().filter_map(|ball| {
+        if ball.id == ship || ball.cloak != 0 || s.scan_blocked(ball.id) {
+            return None;
+        }
+        let ty = sde.types.get(ball.type_id)?;
+        let scan_group = match ty.category_id {
+            Some(CATEGORY_SHIP) => SCAN_GROUP_SHIPS,
+            Some(CATEGORY_DEPLOYABLE) => SCAN_GROUP_DEPLOYABLES,
+            _ => return None,
+        };
+        let pos = ball.position_at(s.now_ms());
+        let sensors = s.resident_fit(ball.id, |fit, _| {
+            [ATTR_SCAN_RADAR_STRENGTH, ATTR_SCAN_LADAR_STRENGTH,
+                ATTR_SCAN_MAGNETOMETRIC_STRENGTH, ATTR_SCAN_GRAVIMETRIC_STRENGTH]
+                .into_iter().map(|attr| fit.dogma.value(infinity_dogma::Key::Ship, attr)).fold(1.0, f64::max)
+        }).unwrap_or_else(|| {
+            [ATTR_SCAN_RADAR_STRENGTH, ATTR_SCAN_LADAR_STRENGTH,
+                ATTR_SCAN_MAGNETOMETRIC_STRENGTH, ATTR_SCAN_GRAVIMETRIC_STRENGTH]
+                .into_iter().filter_map(|attr| sde.types.attribute(ball.type_id, attr)).fold(1.0, f64::max)
+        });
+        let signature = ball.signature_radius
+            .or_else(|| sde.types.attribute(ball.type_id, ATTR_SIGNATURE_RADIUS))
+            .unwrap_or(f64::from(ball.radius)).max(1.0);
+        let required = (sensors / signature * COMBAT_SENSOR_STRENGTH_FACTOR).max(COMBAT_MIN_SCAN_STRENGTH);
+        let (certainty, spread) = certainty_at(pos, CERTAINTY_DIVISOR / required, probes);
+        if certainty <= 0.0 {
+            return None;
+        }
+        let target = ball.id.to_string();
+        let mut fields = vec![
+            ("id", Value::Int(ball.id)), ("itemID", Value::Int(ball.id)),
+            ("scanGroupID", Value::Int(scan_group)), ("certainty", Value::Float(certainty)),
+            ("strengthAttributeID", Value::Int(0)), ("difficulty", Value::Int(1)),
+        ];
+        if certainty >= 1.0 {
+            fields.extend([("data", pos_value(pos)), ("pos", pos_value(pos))]);
+        } else {
+            let radius = (spread * (1.0 - certainty)).max(infinity_config::game().exploration.scan_uncertainty_floor_m);
+            fields.extend([("data", Value::Float(radius)), ("pos", pos_value(offset(pos, rand01() * radius * 0.5)))]);
+        }
+        if certainty >= 0.25 {
+            fields.push(("groupID", ty.group_id.map_or(Value::None, |id| Value::Int(i64::from(id)))));
+        }
+        if certainty >= 0.75 {
+            fields.push(("typeID", Value::Int(i64::from(ball.type_id))));
+        }
+        Some((target, keyval(fields)))
+    }).collect()
 }
 
 /// bound scanMgr.RequestScans(probes): move the probes to their destinations, scan, report.
@@ -279,6 +374,7 @@ pub(super) async fn request_scans(c: &mut Client, call: &Call<'_>) -> CallResult
         .flatten()
         .ok_or_else(|| notify_error(messages::exploration::SPACE_REQUIRED))??;
     let mut scanning = vec![];
+    let mut combat_scanning = vec![];
     let mut probe_ids = vec![];
     {
         let mut st = state();
@@ -287,7 +383,11 @@ pub(super) async fn request_scans(c: &mut Client, call: &Call<'_>) -> CallResult
             let Some(p) = st.probes.get_mut(&id).filter(|p| p.char_id == char_id && p.system == system) else { continue };
             let Some(t) = inputs.types.iter().find(|t| t.type_id == p.type_id) else { continue };
             p.pos = dest;
-            scanning.push(ScanningProbe { pos: dest, range, strength: t.strength, deviation_per_range: t.deviation_per_range });
+            let probe = ScanningProbe { pos: dest, range, strength: t.strength, deviation_per_range: t.deviation_per_range };
+            if c.sde.types.attribute(p.type_id, ATTR_PROBE_CAN_SCAN_SHIPS).unwrap_or(0.0) > 0.0 {
+                combat_scanning.push(ScanningProbe { ..probe });
+            }
+            scanning.push(probe);
             probe_ids.push((id, probe_value(id, p)));
         }
     }
@@ -295,6 +395,7 @@ pub(super) async fn request_scans(c: &mut Client, call: &Call<'_>) -> CallResult
     c.notify("OnSystemScanStarted", vec![Value::Int(now), Value::Int(inputs.scan_ms as i64), sent]);
     let ids: Vec<i64> = probe_ids.iter().map(|(id, _)| *id).collect();
     let (world, db) = (c.world.clone(), c.db.clone());
+    let sde = c.world.sde().clone();
     let context = fact_context(c, FactOrigin::Natural);
     tokio::spawn(async move {
         if !world.after(system, inputs.scan_ms as u64).await {
@@ -350,10 +451,17 @@ pub(super) async fn request_scans(c: &mut Client, call: &Call<'_>) -> CallResult
             reported.insert(s.target.clone());
             results.push(result_value(s, c, spread));
         }
+        let targets = job_world.with(system, move |actor| combat_results(actor, &sde, ship, &combat_scanning)).await.unwrap_or_default();
+        for (target, value) in targets {
+            reported.insert(target);
+            results.push(value);
+        }
         let absent: Vec<Value> = {
             let mut st = state();
             let before = st.reported.insert((char_id, system), reported.clone()).unwrap_or_default();
-            before.difference(&reported).map(Value::str).collect()
+            before.difference(&reported).map(|target| {
+                target.parse::<i64>().map_or_else(|_| Value::str(target), Value::Int)
+            }).collect()
         };
         job_world.notify_pilot(
             char_id,
@@ -384,7 +492,7 @@ pub(super) async fn recover_probes(c: &mut Client, call: &Call<'_>, destroy: boo
         &c.world, armed, notify_error(messages::ITEM_NOT_AT_ORIGINAL_LOCATION),
     ).await?;
     let ids = value_ids(call.args.first());
-    let mut back: HashMap<i32, i64> = HashMap::new();
+    let mut back: HashMap<(i32, Option<i64>), i64> = HashMap::new();
     let mut done = vec![];
     let mut recovered_by_system: HashMap<i64, Vec<i64>> = HashMap::new();
     {
@@ -393,7 +501,7 @@ pub(super) async fn recover_probes(c: &mut Client, call: &Call<'_>, destroy: boo
         for id in ids {
             if let Some(p) = st.probes.get(&id).filter(|p| p.char_id == char_id && p.expiry > snapshot_now && (destroy || Some(p.system) == system)) {
                 if done.contains(&id) { continue; }
-                *back.entry(p.type_id).or_default() += 1;
+                *back.entry((p.type_id, p.binding_owner)).or_default() += 1;
                 recovered_by_system.entry(p.system).or_default().push(id);
                 done.push(id);
             }
@@ -424,8 +532,8 @@ pub(super) async fn recover_probes(c: &mut Client, call: &Call<'_>, destroy: boo
                         return Err(notify_error(messages::ITEM_NOT_AT_ORIGINAL_LOCATION));
                     }
                     let destination = crate::services::inventory::destination::Destination::owned(char_id, ship, FLAG_CARGO);
-                    for (type_id, n) in back {
-                        crate::services::items::deposit_held(tx, &sde, outbox, &destination, type_id, n, ship, None, crate::services::inventory::hold_storage::CapacitySource::Current).await?;
+                    for ((type_id, binding_owner), n) in back {
+                        crate::services::items::deposit_held(tx, &sde, outbox, &destination, type_id, n, ship, None, crate::services::inventory::hold_storage::CapacitySource::Current, binding_owner).await?;
                     }
                     Ok(())
                 })
@@ -474,7 +582,7 @@ pub(super) async fn cone_scan(c: &mut Client, call: &Call<'_>) -> CallResult {
         let half = (angle / CONE_HALF_ANGLE_DIVISOR).min(std::f64::consts::PI);
         let mut hits = vec![];
         for b in s.balls() {
-            if b.id == ship || b.cloak != 0 {
+            if b.id == ship || b.cloak != 0 || s.scan_blocked(b.id) {
                 continue;
             }
             let pos = b.position_at(s.now_ms());

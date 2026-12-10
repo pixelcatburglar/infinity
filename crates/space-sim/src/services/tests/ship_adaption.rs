@@ -26,7 +26,7 @@ async fn adaptation_dispatch_is_local_and_preserves_state() {
         let pilots = client.world.online_pilots();
         let kwargs = Value::Dict(vec![]);
         for (service, method) in [("other", "fetch_tree_data"), ("shipAdaptionMgr", "Unknown")] {
-            let call = Call { service, method, args: &[], kwargs: &kwargs, bound: false, bind_params: None };
+            let call = Call { request: None, service, method, args: &[], kwargs: &kwargs, bound: false, bind_params: None };
             assert!(super::super::ship_adaption::dispatch(&mut client, &call).await.is_none());
         }
         let chips = infinity_service::values::keyval(vec![("type_id", Value::Int(i64::from(infinity_core::consts::TYPE_PLEX))), ("quantity", Value::Int(1))]);
@@ -44,7 +44,7 @@ async fn adaptation_dispatch_is_local_and_preserves_state() {
             cases.push(("call_unlock_node", vec![Value::Int(1), Value::list([offered])]));
         }
         for (method, args) in cases {
-            let call = Call { service: "shipAdaptionMgr", method, args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+            let call = Call { request: None, service: "shipAdaptionMgr", method, args: &args, kwargs: &kwargs, bound: false, bind_params: None };
             let Err(CallError::User { msg, dict }) = dispatch(&mut client, &call).await else { panic!("expected refusal for {method}") };
             assert_eq!(msg, infinity_core::messages::MSG_CUSTOM_NOTIFY);
             assert_eq!(dict, vec![("notify".into(), Value::unicode(infinity_core::messages::ship_adaption::UNAVAILABLE))]);
@@ -54,10 +54,10 @@ async fn adaptation_dispatch_is_local_and_preserves_state() {
             assert!(other.outbox.is_empty());
         }
         let args = [Value::Int(1)];
-        let tree = Call { service: "shipAdaptionMgr", method: "fetch_tree_data", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+        let tree = Call { request: None, service: "shipAdaptionMgr", method: "fetch_tree_data", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
         assert!(matches!(dispatch(&mut client, &tree).await, Err(CallError::User { .. })));
         for (method, event) in [("fetch_missions", "OnMissionResponsed"), ("fetch_user_data", "OnUserResponsed")] {
-            let call = Call { service: "shipAdaptionMgr", method, args: &[], kwargs: &kwargs, bound: false, bind_params: None };
+            let call = Call { request: None, service: "shipAdaptionMgr", method, args: &[], kwargs: &kwargs, bound: false, bind_params: None };
             let value = dispatch(&mut client, &call).await.unwrap();
             assert_eq!(marshal::loads(&marshal::dumps(&value)).unwrap(), Value::None);
             assert_eq!(client.outbox.len(), 1);

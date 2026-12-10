@@ -49,7 +49,7 @@ async fn query_status_distinguishes_unavailable_actor_and_empty_scope() {
     let gateway = Gateway::new(db.clone(), client.world.clone(), client.cfg.clone());
     let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
     gateway.world.register_pilot(fixture.character, tx);
-    let mut session = OnlineSession { character_id: fixture.character, user_id: Some(fixture.account), session_id: 1, ship_id: None, station_id: None, system_id: None, corporation_id: None, alliance_id: None, faction_id: None, fleet_id: None, role: 0, corporation_role: 0 };
+    let mut session = OnlineSession { corp_account_key: None, character_id: fixture.character, user_id: Some(fixture.account), session_id: 1, ship_id: None, station_id: None, system_id: None, corporation_id: None, alliance_id: None, faction_id: None, fleet_id: None, role: 0, corporation_role: 0 };
     let make_request = |name: &str| {
         let mut payload = DynamicMessage::new(message(name).unwrap());
         if name == GET {
@@ -108,7 +108,7 @@ async fn query_status_distinguishes_unavailable_actor_and_empty_scope() {
     let mut stream = gateway.notice_hub.register(app, 2);
     let args = [marshal::Value::Int(ship), marshal::Value::Int(i64::from(skin))];
     let kwargs = marshal::Value::Dict(vec![]);
-    let call = infinity_service::call::Call { service: "shipCosmeticsMgr", method: "ApplySkinToShip", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+    let call = infinity_service::call::Call { request: None, service: "shipCosmeticsMgr", method: "ApplySkinToShip", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
     assert_eq!(crate::services::dispatch(&mut client, &call).await.unwrap(), marshal::Value::None);
     let frame = stream.rx.try_recv().unwrap();
     let notice = infinity_wire::protocol::Notice::decode(&frame[5..]).unwrap();
@@ -183,7 +183,7 @@ async fn query_status_distinguishes_unavailable_actor_and_empty_scope() {
     let _ = tokio::time::timeout(timeout, observer_stream.rx.recv()).await.unwrap().unwrap();
     client.session.apply(vec![("stationid", marshal::Value::None), ("solarsystemid", marshal::Value::Int(system)), ("solarsystemid2", marshal::Value::Int(system)), ("shipid", marshal::Value::Int(ship))]);
     let args = [marshal::Value::Int(ship), marshal::Value::None];
-    let call = infinity_service::call::Call { service: "shipCosmeticsMgr", method: "ApplySkinToShip", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+    let call = infinity_service::call::Call { request: None, service: "shipCosmeticsMgr", method: "ApplySkinToShip", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
     assert_eq!(crate::services::dispatch(&mut client, &call).await.unwrap(), marshal::Value::None);
     let mut first_notice = None;
     for (receiver, character) in [(&mut stream.rx, fixture.character), (&mut observer_stream.rx, observer.character)] {
@@ -205,7 +205,7 @@ async fn query_status_distinguishes_unavailable_actor_and_empty_scope() {
     assert!(gateway.world.with(system, move |s| s.begin_module_cloak(ship, ship, generation, 0, 0, |_| true, Some(Box::new(move |_| { let _ = cloaked.send(()); })))).await.unwrap());
     tokio::time::timeout(timeout, ready).await.unwrap().unwrap();
     let args = [marshal::Value::Int(ship), marshal::Value::Int(i64::from(skin))];
-    let call = infinity_service::call::Call { service: "shipCosmeticsMgr", method: "ApplySkinToShip", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+    let call = infinity_service::call::Call { request: None, service: "shipCosmeticsMgr", method: "ApplySkinToShip", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
     assert_eq!(crate::services::dispatch(&mut client, &call).await.unwrap(), marshal::Value::None);
     let frame = tokio::time::timeout(timeout, stream.rx.recv()).await.unwrap().unwrap();
     let notice = infinity_wire::protocol::Notice::decode(&frame[5..]).unwrap();

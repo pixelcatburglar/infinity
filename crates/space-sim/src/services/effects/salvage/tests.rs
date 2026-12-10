@@ -31,7 +31,7 @@ async fn wreck_claim_is_single_use_and_does_not_delete_contents() {
     let container = creation::positioned(&tx, 1, 101, 102, [0.0; 3]).await.unwrap();
     let item = infinity_storage::dao::items::loading::Item {
         item_id: child, type_id: 1, owner_id: 101, location_id: wreck,
-        flag_id: 0, quantity: 2, singleton: false, group_id: 0, category_id: 0, custom_info: None,
+        flag_id: 0, quantity: 2, singleton: false, group_id: 0, category_id: 0, custom_info: None, binding_owner: None,
     };
     assert!(inventory::move_item(&tx, &item, container, 0, 101, false).await.unwrap());
     // The frozen rights move to the replacement before the old root dies.

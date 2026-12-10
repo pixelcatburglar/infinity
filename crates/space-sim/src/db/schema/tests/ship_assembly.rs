@@ -23,7 +23,7 @@ async fn assembly_schema_cutover_replay_and_rollback() {
     let hull_group: i32 = hull_row.get("group_id");
     let other: i32 = tx.query_one("SELECT type_id FROM sde.inv_types WHERE category_id<>$1 AND category_id IS NOT NULL LIMIT 1", &[&CATEGORY_SHIP]).await.unwrap().get("type_id");
     let a: i64 = tx.query_one("INSERT INTO game.items(type_id,owner_id,location_id,flag_id,quantity,singleton) VALUES($1,101,1,0,1,false) RETURNING item_id", &[&hull]).await.unwrap().get("item_id");
-    let item = Item { item_id: a, type_id: hull, owner_id: 101, location_id: 1, flag_id: 0, quantity: 1, singleton: false, group_id: i64::from(hull_group), category_id: i64::from(CATEGORY_SHIP), custom_info: None };
+    let item = Item { item_id: a, type_id: hull, owner_id: 101, location_id: 1, flag_id: 0, quantity: 1, singleton: false, group_id: i64::from(hull_group), category_id: i64::from(CATEGORY_SHIP), custom_info: None, binding_owner: None };
     assert!(fitting::assemble_sources(&tx, &[(a, (item.clone(), Some(0)))].into_iter().collect(), 101, &None).await.unwrap());
     let stack: i64 = tx.query_one("INSERT INTO game.items(type_id,owner_id,location_id,flag_id,quantity,singleton) VALUES($1,102,$2,0,2,false) RETURNING item_id", &[&hull, &a]).await.unwrap().get("item_id");
     let item = Item { item_id: stack, owner_id: 102, location_id: a, quantity: 2, ..item };

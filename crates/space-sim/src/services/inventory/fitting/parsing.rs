@@ -19,7 +19,8 @@ use infinity_service::inventory::is_fitting_flag;
 use super::planning::{self, SlotRequest};
 
 /// Everything the seven FitFitting args decode into.
-pub(super) struct ParsedFit {
+#[derive(Clone)]
+pub(in crate::services) struct ParsedFit {
     pub ship_id: i64,
     pub ship_type_id: i32,
     /// typeID → deduplicated candidate item IDs (ascending order, deterministic).
@@ -152,7 +153,14 @@ pub(super) fn parse(call: &Call<'_>) -> Result<ParsedFit, CallError> {
     let candidates = candidates_map(&args[2])?;
     let source_location = strict_int(&args[3])?;
     if source_location <= 0 { return Err(malformed()); }
-    let keyval = &args[4];
+    parse_data(ship_id, ship_type_id, candidates, source_location, &args[4], &args[5], &args[6])
+}
+
+/// Shared client KeyVal decoder for saved fitting and station multi-fitting.
+pub(in crate::services) fn parse_data(
+    ship_id: i64, ship_type_id: i32, candidates: BTreeMap<i32, Vec<i64>>, source_location: i64,
+    keyval: &Value, explicit_cargo: &Value, rigs: &Value,
+) -> Result<ParsedFit, CallError> {
     // The real client always sends every field; all six must be present and
     // well-formed.
     let mut modules = modules_map(required_field(keyval, "modulesByFlag")?)?;
@@ -162,8 +170,8 @@ pub(super) fn parse(call: &Call<'_>) -> Result<ParsedFit, CallError> {
     let fighters = quantities_map(required_field(keyval, "fightersByTypeID")?)?;
     let ice = quantities_map(required_field(keyval, "iceByType")?)?;
     let implants = quantities_map(required_field(keyval, "implantsByTypeID")?)?;
-    let explicit_cargo = quantities_map(&args[5])?;
-    let fit_rigs = fit_rigs_flag(&args[6])?;
+    let explicit_cargo = quantities_map(explicit_cargo)?;
+    let fit_rigs = fit_rigs_flag(rigs)?;
     // Cargo is one combined target: explicit cargo, charges, ice and implants
     // all land in the ordinary hold without autoloading or implanting.
     let mut cargo = explicit_cargo;

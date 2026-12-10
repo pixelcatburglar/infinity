@@ -33,8 +33,8 @@ async fn selected_unload_waits_for_last_space_deposit_and_rolls_back_all_modules
         let first = creation::rookie_ship(&f.db, module_type, f.owner, ship, flag).await.unwrap();
         let second = creation::rookie_ship(&f.db, module_type, f.owner, ship, flag + 1).await.unwrap();
         let source = transfers::insert(&f.db, charge_type, f.owner, ship, FLAG_CARGO, 5).await.unwrap();
-        infinity_storage::dao::items::combat::apply_loads(&f.db, ship, &[(first, flag, charge_type, 1, 0), (second, flag + 1, charge_type, 1, 0)]).await.unwrap();
-        pending_reloads::insert(&f.db, f.owner, ship, first, flag, charge_type, 1, FLAG_CARGO, ship).await.unwrap();
+        assert!(infinity_storage::dao::items::combat::apply_loads(&f.db, ship, &[(first, flag, charge_type, 1, 0, None), (second, flag + 1, charge_type, 1, 0, None)]).await.unwrap());
+        pending_reloads::insert(&f.db, f.owner, ship, first, flag, charge_type, 1, FLAG_CARGO, ship, None).await.unwrap();
         let pending = pending_reloads::for_ship(&f.db, ship).await.unwrap();
         let ids = [ship, box_id, first, second, source];
         let before: Vec<_> = load_items(&f.db, &f.sde, ItemQuery::Ids(&ids)).await.unwrap().iter().map(infinity_service::items::item_row).collect();
@@ -45,7 +45,7 @@ async fn selected_unload_waits_for_last_space_deposit_and_rolls_back_all_modules
         let holder = holder_client.transaction().await.unwrap();
         let mut deposit_outbox: Outbox = Outbox::default();
         let deposited = crate::services::items::deposit(&holder, &f.sde, &mut deposit_outbox,
-            &Destination::owned(f.owner, box_id, FLAG_CARGO), charge_type, quantity, 0).await.unwrap();
+            &Destination::owned(f.owner, box_id, FLAG_CARGO), charge_type, quantity, 0, None).await.unwrap();
         let pid = crate::dao::items::parent_locks::tests::backend_pid(&holder).await;
         let (probe, connection) = config.connect(tokio_postgres::NoTls).await.unwrap();
         tokio::spawn(async move { connection.await.unwrap(); });
@@ -55,7 +55,7 @@ async fn selected_unload_waits_for_last_space_deposit_and_rolls_back_all_modules
         let args = [Value::Int(ship), Value::list([Value::Int(first), Value::Int(second)]),
             Value::tuple([Value::Int(box_id), Value::Int(f.owner), Value::Int(i64::from(FLAG_CARGO))])];
         let kwargs = Value::None;
-        let call = Call { service: "dogmaIM", method: "UnloadAmmo", args: &args, kwargs: &kwargs, bound: true, bind_params: None };
+        let call = Call { request: None, service: "dogmaIM", method: "UnloadAmmo", args: &args, kwargs: &kwargs, bound: true, bind_params: None };
         let operation = crate::services::dispatch(&mut f.client, &call);
         let release = async {
             crate::dao::items::parent_locks::tests::wait_blocked(&db, pid).await;
@@ -66,8 +66,8 @@ async fn selected_unload_waits_for_last_space_deposit_and_rolls_back_all_modules
         assert_eq!(f.client.outbox.len(), outbox_before);
         assert!(pending_reloads::for_ship(&f.db, ship).await.unwrap() == pending);
         let after: Vec<_> = load_items(&f.db, &f.sde, ItemQuery::Ids(&ids)).await.unwrap().iter().map(infinity_service::items::item_row).collect();
-        assert_eq!(loaded(&f.db, ship, flag).await.unwrap(), Some((charge_type, 1)));
-        assert_eq!(loaded(&f.db, ship, flag + 1).await.unwrap(), Some((charge_type, 1)));
+        assert_eq!(loaded(&f.db, ship, flag).await.unwrap(), Some((charge_type, 1, None)));
+        assert_eq!(loaded(&f.db, ship, flag + 1).await.unwrap(), Some((charge_type, 1, None)));
         assert_eq!(after, before);
         let contents = load_items(&f.db, &f.sde, ItemQuery::Location(box_id)).await.unwrap();
         assert_eq!(contents.len(), 1);
@@ -95,7 +95,7 @@ async fn internal_generated_box_source_refusal_rolls_back() {
         let box_id = creation::rookie_ship(&f.db, box_type, f.owner, ship, FLAG_CARGO).await.unwrap();
         f.set(ship, ATTR_CAPACITY, 1_000_000.0).await;
         transfers::insert(&f.db, charge_type, f.owner, ship, FLAG_CARGO, 5).await.unwrap();
-        pending_reloads::insert(&f.db, f.owner, ship, module, flag, charge_type, 1, FLAG_CARGO, ship).await.unwrap();
+        pending_reloads::insert(&f.db, f.owner, ship, module, flag, charge_type, 1, FLAG_CARGO, ship, None).await.unwrap();
         let pending = pending_reloads::for_ship(&f.db, ship).await.unwrap();
         let before: Vec<_> = load_items(&f.db, &f.sde, ItemQuery::Owner(f.owner)).await.unwrap().iter().map(infinity_service::items::item_row).collect();
         let magazine = loaded(&f.db, ship, flag).await.unwrap();

@@ -1,5 +1,6 @@
 //! One prepared take of a foreign ship's active subtree. `move_core` is the only
 //! reload settlement; an owned hull never enters here.
+//! Foreign instance bindings on hulls, descendants or loaded charges refuse the take.
 
 use infinity_storage::dao::items::boarding::ownership::{BoardOwnershipProof, RefundRow};
 use infinity_storage::dao::items::loading::ItemQuery;
@@ -128,6 +129,7 @@ async fn load_root(tx: &(impl Executor + ?Sized), sde: &Sde, id: i64) -> Result<
 
 async fn protected(tx: &(impl Executor + ?Sized), sde: &Sde, actor: i64, ids: &[i64], created: bool) -> Result<bool, CallError> {
     if ids.is_empty() { return Ok(false); }
+    if !infinity_service::soul_bound::transfer_allowed(tx, ids, actor).await? { return Ok(true); }
     let rows = infinity_service::items::load_items(tx, sde, ItemQuery::Ids(ids)).await.map_err(db_err)?;
     Ok(rows.iter().any(|row| !sde.is_tradable(row.type_id) && (created || row.owner_id != actor)))
 }

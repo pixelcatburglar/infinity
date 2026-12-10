@@ -7,7 +7,7 @@ async fn rpc(client: &mut Client, service: &str, method: &str, args: &[Value], c
     fixture::organization_content(&client.db, &client.sde, &client.world).await;
     let kwargs = Value::Dict(vec![]);
     let bind = corp.map(Value::Int);
-    let call = Call { service, method, args, kwargs: &kwargs, bound: bind.is_some(), bind_params: bind.as_ref() };
+    let call = Call { request: None, service, method, args, kwargs: &kwargs, bound: bind.is_some(), bind_params: bind.as_ref() };
     crate::services::dispatch(client, &call).await
 }
 
@@ -88,7 +88,7 @@ async fn real_client_governance_dispatch_and_wire_shapes() {
         assert!(desc.get(&row.1, "shareholderCorporationID").is_some());
 
         let before = fingerprint(&test_db, corp, holder.character).await;
-        for args in [vec![Value::Int(0), Value::Float(10.0)], vec![Value::Int(2), Value::Float(10.0)], vec![Value::Int(1)], vec![Value::Int(1), Value::Float(10.0), Value::Int(1)], vec![Value::Int(1), Value::Int(1)], vec![Value::Int(1), Value::Int(9007199254740993)]] {
+        for args in [vec![Value::Int(-1), Value::Float(10.0)], vec![Value::Int(2), Value::Float(10.0)], vec![Value::Int(1)], vec![Value::Int(1), Value::Float(10.0), Value::Int(1)], vec![Value::Int(1), Value::Int(1)], vec![Value::Int(1), Value::Int(9007199254740993)]] {
             assert!(matches!(rpc(&mut client, "corpRegistry", "PayoutDividend", &args, Some(corp)).await, Err(CallError::User { .. })));
             assert_eq!(fingerprint(&test_db, corp, holder.character).await, before);
         }
@@ -99,6 +99,17 @@ async fn real_client_governance_dispatch_and_wire_shapes() {
         assert_eq!(infinity_core::isk::IskAmount::parse_decimal(&row.get::<_, String>("division")).unwrap(), infinity_core::isk::IskAmount::from_cents(50_000).unwrap());
         assert_eq!(infinity_core::isk::IskAmount::parse_decimal(&row.get::<_, String>("holder")).unwrap(), infinity_core::isk::IskAmount::from_cents(crate::services::tests::fixture::isk_cents(holder_before) + 6_000).unwrap());
         assert_eq!(row.get::<_, i64>("receipts"), 1);
+        // The paying master division and each shareholder receive one durable
+        // entry; the actor's selected secondary division is not charged.
+        let dividend_rows = test_db.query("SELECT a.owner_id,a.account_key,j.amount::text AS amount,j.reference_id FROM game.wallet_journal j JOIN game.wallet_accounts a ON a.account_id=j.account_id WHERE a.owner_id=ANY($1) AND j.entry_type_id=$2 ORDER BY a.owner_id", &[&vec![corp,ceo.character,holder.character],&38_i32]).await.unwrap();
+        assert_eq!(dividend_rows.len(),3);
+        for entry in dividend_rows {
+            let owner:i64=entry.get("owner_id");
+            let expected=if owner==corp {"-100.00"} else if owner==holder.character {"60.00"} else {"40.00"};
+            assert_eq!(entry.get::<_,String>("amount"),expected);
+            assert_eq!(entry.get::<_,i32>("account_key"),ACCOUNT_CASH);
+            assert_eq!(entry.get::<_,i64>("reference_id"),corp);
+        }
         let before = fingerprint(&test_db, corp, holder.character).await;
         assert!(matches!(rpc(&mut client, "corpRegistry", "PayoutDividend", &[Value::Int(1), Value::Float(10.0)], Some(corp)).await, Err(CallError::User { .. })));
         assert_eq!(fingerprint(&test_db, corp, holder.character).await, before);

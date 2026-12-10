@@ -48,7 +48,7 @@ fn sleeper_name(name: &str) -> bool {
 }
 
 fn combat_candidate(d: &infinity_sde::dungeons::Dungeon, name: Option<&str>, faction: i64, difficulty: (i64, i64), gated: bool, sleeper: bool) -> bool {
-    d.archetype.as_deref() == Some(ARCHETYPE_COMBAT) && d.faction_id == Some(faction)
+    d.archetype == Some(ARCHETYPE_COMBAT) && d.faction_id == Some(faction)
         && (difficulty.0..=difficulty.1).contains(&d.difficulty.unwrap_or(1))
         && d.gated == gated && d.has_name && (!sleeper || name.is_some_and(sleeper_name))
 }
@@ -60,7 +60,7 @@ pub(super) fn pick_combat_dungeon(sde: &infinity_sde::Sde, faction: i64, difficu
     }).collect();
     pick(&candidates).map(|d| DungeonPick { id: d.id, name_id: d.name_id, difficulty: d.difficulty.unwrap_or(1) })
 }
-pub(super) fn new_site(system: i64, pos: infinity_core::vector::V3, kind: Kind, strength_attr: i64, ease: f64, taken: &mut HashSet<String>) -> Site {
+pub(super) fn new_site(id: i64, system: i64, pos: infinity_core::vector::V3, kind: Kind, strength_attr: i64, ease: f64, taken: &mut HashSet<String>) -> Site {
     let target = target_id(taken);
     taken.insert(target.clone());
     // Overlay deviation: 4 AU for strong signals, up to 8 AU for weak ones
@@ -68,7 +68,7 @@ pub(super) fn new_site(system: i64, pos: infinity_core::vector::V3, kind: Kind, 
     let deviation = 4.0 * AU + (1.0 - ease.clamp(0.0, 1.0)) * 4.0 * AU;
     let overlay_pos = if kind == Kind::Signature { offset(pos, rand01() * deviation) } else { pos };
     Site {
-        id: NEXT_SITE_ID.fetch_add(1, Ordering::Relaxed),
+        id,
         target,
         system,
         pos,
@@ -93,7 +93,7 @@ pub(super) fn new_site(system: i64, pos: infinity_core::vector::V3, kind: Kind, 
 }
 
 /// One combat site for the system: an anomaly or a (gated) signature.
-pub(super) fn combat_site(sde: &infinity_sde::Sde, system: i64, info: &SystemInfo, kind: Kind, taken: &mut HashSet<String>) -> Result<Option<Site>, CallError> {
+pub(super) fn combat_site(id: i64, sde: &infinity_sde::Sde, system: i64, info: &SystemInfo, kind: Kind, taken: &mut HashSet<String>) -> Result<Option<Site>, CallError> {
     let jspace = (1..=6).contains(&info.class);
     let (faction, range) = if jspace {
         let lo = (info.class + 1) / 2 + 1; // C1-2: 2, C3-4: 3, C5-6: 4
@@ -110,7 +110,7 @@ pub(super) fn combat_site(sde: &infinity_sde::Sde, system: i64, info: &SystemInf
     let Some(d) = pick_combat_dungeon(sde, faction, range, gated, jspace) else { return Ok(None) };
     let pos = exploration_site_position(sde, system);
     let ease = [1.0, 0.8, 0.6, 0.5, 0.4][(d.difficulty.clamp(1, 5) - 1) as usize];
-    let mut site = new_site(system, pos, kind, STRENGTH_ALL, ease, taken);
+    let mut site = new_site(id, system, pos, kind, STRENGTH_ALL, ease, taken);
     site.dungeon_id = Some(d.id);
     site.name_id = d.name_id;
     site.archetype = Some(24);
@@ -159,14 +159,15 @@ pub(super) async fn wormhole_pair(
     let nebula = |id| sde.map.system(id).and_then(|s| s.region_id)
         .and_then(|id| sde.map.region(id)).and_then(|r| r.nebula_id).unwrap_or(0);
     let born = filetime_now();
-    let mut here = new_site(system, exploration_site_position(sde, system), Kind::Signature, STRENGTH_WORMHOLE, WORMHOLE_SCAN_EASE, taken);
+    let ids = infinity_storage::dao::exploration::reserve_site_ids(db, 2).await.map_err(db_err)?;
+    let mut here = new_site(ids[0], system, exploration_site_position(sde, system), Kind::Signature, STRENGTH_WORMHOLE, WORMHOLE_SCAN_EASE, taken);
     if !destination_targets.contains_key(&dest_system) {
         let mut used: HashSet<String> = infinity_storage::dao::exploration::sites(db, dest_system).await.map_err(db_err)?
             .into_iter().map(|s| s.target).collect();
         used.extend(system_sites(dest_system).into_iter().map(|s| s.target));
         destination_targets.insert(dest_system, used);
     }
-    let mut there = new_site(dest_system, exploration_site_position(sde, dest_system), Kind::Signature, STRENGTH_WORMHOLE, WORMHOLE_SCAN_EASE, destination_targets.get_mut(&dest_system).unwrap());
+    let mut there = new_site(ids[1], dest_system, exploration_site_position(sde, dest_system), Kind::Signature, STRENGTH_WORMHOLE, WORMHOLE_SCAN_EASE, destination_targets.get_mut(&dest_system).unwrap());
     let base = Wormhole {
         type_id,
         dest_system,
@@ -199,7 +200,7 @@ pub(super) fn load_lock() -> &'static tokio::sync::Mutex<()> {
 /// Bring a system's sites into memory: load what is stored (closing wormholes past their
 /// lifetime), generate the system's sites on its first visit ever, and put wormholes and
 /// site containers that were in space back into space.
-pub(super) async fn ensure_loaded(db: &Db, world: &Arc<World>, system: i64) -> Result<(), CallError> {
+pub(crate) async fn ensure_loaded(db: &Db, world: &Arc<World>, system: i64) -> Result<(), CallError> {
     // A process-level loaded flag never stands in for a live actor's cold scene.
     world.system(system).await.map_err(CallError::Internal)?;
     if state().loaded.contains(&system) {
@@ -209,13 +210,14 @@ pub(super) async fn ensure_loaded(db: &Db, world: &Arc<World>, system: i64) -> R
     if state().loaded.contains(&system) {
         return Ok(());
     }
-    if NEXT_SITE_ID.load(Ordering::Relaxed) == 0 {
-        let next = infinity_storage::dao::exploration::next_site_id(db).await.map_err(db_err)?;
-        NEXT_SITE_ID.store(next, Ordering::Relaxed);
-    }
-    // Wormholes past their lifetime close at both ends.
-    infinity_storage::dao::exploration::delete_expired(db, filetime_now()).await.map_err(db_err)?;
     let mut stored: Vec<Site> = infinity_storage::dao::exploration::sites(db, system).await.map_err(db_err)?.into_iter().map(site_from_row).collect();
+    let instances = infinity_storage::dao::dungeon_instances::for_system(db, system).await.map_err(db_err)?;
+    for site in &mut stored {
+        if let Some(instance) = instances.iter().find(|instance| instance.site_id == site.id) {
+            dungeons::instances::restore(db, site, instance.clone()).await?;
+        }
+    }
+    upgrades::restore_sites(db, &stored.iter().map(|site|site.id).collect::<Vec<_>>()).await?;
     for site in &mut stored {
         if site.dungeon_id.is_some() && site.content_version.is_none() {
             dungeons::bind_new(site)?;
@@ -230,7 +232,8 @@ pub(super) async fn ensure_loaded(db: &Db, world: &Arc<World>, system: i64) -> R
         } else {
             let info = system_info(world.sde(), system)?;
             let mut taken = stored.iter().map(|s| s.target.clone()).collect();
-            mining_sites(world.sde(), system, &info, &mut taken)?
+            let ids = infinity_storage::dao::exploration::reserve_site_ids(db, 4).await.map_err(db_err)?;
+            mining_sites(&mut ids.into_iter(), world.sde(), system, &info, &mut taken)?
         }
     } else {
         let taken = stored.iter().map(|s| s.target.clone()).collect();
@@ -243,17 +246,23 @@ pub(super) async fn ensure_loaded(db: &Db, world: &Arc<World>, system: i64) -> R
     if !generated {
         infinity_storage::dao::exploration::mark_generated(db, system, filetime_now()).await.map_err(db_err)?;
     }
+    for site in stored.iter().chain(&new).filter(|site| site.wormhole.is_some()) {
+        sites::load_wormhole_site(db, site).await?;
+    }
     {
         let mut st = state();
         for s in stored.iter().chain(new.iter()) {
-            st.sites.entry(s.id).or_insert_with(|| s.clone());
+            if s.wormhole.is_none() { st.sites.entry(s.id).or_insert_with(|| s.clone()); }
         }
         st.loaded.insert(system);
     }
+    // Index both loaded identity and any generated endpoints before expiry;
+    // the shared collapse owner removes the pair under its connection gate.
+    expire_wormholes(db, world).await?;
     // Back into space: wormholes someone had found, and spawned site containers.
     for s in &stored {
-        if let (true, Some(wormhole)) = (s.in_space, &s.wormhole) {
-            world.add_ship(system, wormhole_ball(s, wormhole)).await.map_err(CallError::Internal)?;
+        if s.in_space && s.wormhole.is_some() {
+            sites::restore_wormhole_ball(world, s.id).await?;
         }
         match (&s.containers, s.mining_field()) {
             // A mined field's rocks come back with the system's (services/mining); its
@@ -305,18 +314,21 @@ pub(super) async fn generate(db: &Db, sde: &infinity_sde::Sde, system: i64, mut 
         8 => (3, 1),
         _ => (4, 2),
     };
+    let hack_sites = if info.class == 9 { 2 } else { 1 };
+    // Cold generation reserves candidate slots once; missing candidates leave normal sequence gaps.
+    let ids = infinity_storage::dao::exploration::reserve_site_ids(db, anomalies + combat_sigs + 4 + hack_sites * 2).await.map_err(db_err)?;
+    let mut ids = ids.into_iter();
     for _ in 0..anomalies {
-        new.extend(combat_site(sde, system, &info, Kind::Anomaly, &mut taken)?);
+        new.extend(combat_site(ids.next().expect("reserved anomaly slot"), sde, system, &info, Kind::Anomaly, &mut taken)?);
     }
     for _ in 0..combat_sigs {
-        new.extend(combat_site(sde, system, &info, Kind::Signature, &mut taken)?);
+        new.extend(combat_site(ids.next().expect("reserved signature slot"), sde, system, &info, Kind::Signature, &mut taken)?);
     }
-    new.extend(mining_sites(sde, system, &info, &mut taken)?);
+    new.extend(mining_sites(&mut ids, sde, system, &info, &mut taken)?);
     // A data and a relic site (two of each in null-sec).
-    let hack_sites = if info.class == 9 { 2 } else { 1 };
     for _ in 0..hack_sites {
         for relic in [false, true] {
-            new.extend(hack_site(sde, system, &info, relic, &mut taken)?);
+            new.extend(hack_site(ids.next().expect("reserved hacking slot"), sde, system, &info, relic, &mut taken)?);
         }
     }
     // Wormholes: a static out of wormhole space to known space or deeper, and in known
@@ -340,18 +352,18 @@ pub(super) async fn generate(db: &Db, sde: &infinity_sde::Sde, system: i64, mut 
 }
 
 /// Ore anomalies everywhere, ice fields in some of known space, gas clouds to scan for.
-pub(super) fn mining_sites(sde: &infinity_sde::Sde, system: i64, info: &SystemInfo, taken: &mut HashSet<String>) -> Result<Vec<Site>, CallError> {
+pub(super) fn mining_sites(ids: &mut impl Iterator<Item = i64>, sde: &infinity_sde::Sde, system: i64, info: &SystemInfo, taken: &mut HashSet<String>) -> Result<Vec<Site>, CallError> {
     use crate::space::asteroids::Field;
     let jspace = (1..=6).contains(&info.class);
     let mut out = vec![];
     for _ in 0..if info.class == 9 { 2 } else { 1 } {
-        out.extend(mining_site(sde, system, info, Field::Ore, taken)?);
+        out.extend(mining_site(ids.next().expect("reserved ore slot"), sde, system, info, Field::Ore, taken)?);
     }
     if !jspace && rand01() < infinity_config::game().exploration.ice_site_chance {
-        out.extend(mining_site(sde, system, info, Field::Ice, taken)?);
+        out.extend(mining_site(ids.next().expect("reserved ice slot"), sde, system, info, Field::Ice, taken)?);
     }
     if jspace || info.class != 7 || rand01() < infinity_config::game().exploration.gas_site_chance {
-        out.extend(mining_site(sde, system, info, Field::Gas, taken)?);
+        out.extend(mining_site(ids.next().expect("reserved gas slot"), sde, system, info, Field::Gas, taken)?);
     }
     Ok(out)
 }
@@ -367,15 +379,15 @@ fn hack_name(name: &str, prefix: &str) -> bool {
 fn hack_candidates<'a>(
     dungeons: impl Iterator<Item = &'a infinity_sde::dungeons::Dungeon>,
     name: impl Fn(i64) -> Option<&'a str>,
-    faction: i64, archetype: &str, prefix: &str,
+    faction: i64, archetype: i64, prefix: &str,
 ) -> Vec<&'a infinity_sde::dungeons::Dungeon> {
     let mut eligible = Vec::new();
     let mut preferred = Vec::new();
     let mut fallback = Vec::new();
     for d in dungeons.filter(|d| d.faction_id == Some(faction)) {
-        let is_preferred = d.archetype.as_deref() == Some(archetype);
+        let is_preferred = d.archetype == Some(archetype);
         if is_preferred && d.has_name { fallback.push(d); }
-        if matches!(d.archetype.as_deref(), Some("24" | "44" | "45"))
+        if matches!(d.archetype, Some(ARCHETYPE_COMBAT | ARCHETYPE_RELIC | ARCHETYPE_DATA))
             && d.name_id.and_then(&name).is_some_and(|text| hack_name(text, prefix)) {
             eligible.push(d);
             if is_preferred { preferred.push(d); }
@@ -385,7 +397,7 @@ fn hack_candidates<'a>(
 }
 
 /// An ore or ice anomaly, or a gas signature, named after one of the build's sites.
-pub(super) fn mining_site(sde: &infinity_sde::Sde, system: i64, info: &SystemInfo, field: crate::space::asteroids::Field, taken: &mut HashSet<String>) -> Result<Option<Site>, CallError> {
+pub(super) fn mining_site(id: i64, sde: &infinity_sde::Sde, system: i64, info: &SystemInfo, field: crate::space::asteroids::Field, taken: &mut HashSet<String>) -> Result<Option<Site>, CallError> {
     use crate::space::asteroids::Field;
     let jspace = (1..=6).contains(&info.class);
     let (archetype, needle, suffix) = match field {
@@ -393,9 +405,8 @@ pub(super) fn mining_site(sde: &infinity_sde::Sde, system: i64, info: &SystemInf
         Field::Ice => (ARCHETYPE_ICE, "Belt", false),
         Field::Gas => (ARCHETYPE_GAS, if jspace { "Reservoir" } else { " Nebula" }, !jspace),
     };
-    let archetype_text = archetype.to_string();
     let candidates: Vec<_> = sde.dungeons.iter().filter(|d| {
-        d.archetype.as_deref() == Some(archetype_text.as_str())
+        d.archetype == Some(archetype)
             && d.name_id.and_then(|id| sde.localization.english(id))
                 .is_some_and(|name| mining_name(name, needle, suffix))
     }).collect();
@@ -404,7 +415,7 @@ pub(super) fn mining_site(sde: &infinity_sde::Sde, system: i64, info: &SystemInf
         Field::Gas => (Kind::Signature, STRENGTH_LADAR, if jspace { 0.6 } else { 0.8 }),
         _ => (Kind::Anomaly, STRENGTH_GRAVIMETRIC, 1.0),
     };
-    let mut site = new_site(system, exploration_site_position(sde, system), kind, strength, ease, taken);
+    let mut site = new_site(id, system, exploration_site_position(sde, system), kind, strength, ease, taken);
     site.dungeon_id = Some(r.id);
     site.name_id = r.name_id;
     site.archetype = Some(archetype);
@@ -418,7 +429,7 @@ pub(super) fn mining_site(sde: &infinity_sde::Sde, system: i64, info: &SystemInf
 }
 
 /// A data or relic site: the faction's (or the Sleepers') hackable ruins.
-pub(super) fn hack_site(sde: &infinity_sde::Sde, system: i64, info: &SystemInfo, relic: bool, taken: &mut HashSet<String>) -> Result<Option<Site>, CallError> {
+pub(super) fn hack_site(id: i64, sde: &infinity_sde::Sde, system: i64, info: &SystemInfo, relic: bool, taken: &mut HashSet<String>) -> Result<Option<Site>, CallError> {
     let jspace = (1..=6).contains(&info.class);
     let faction = if jspace { 500021 } else { pirate_faction(info.faction, info.region) };
     // Retail naming by security: Local/Crumbling (high), Regional/Decayed (low),
@@ -437,10 +448,10 @@ pub(super) fn hack_site(sde: &infinity_sde::Sde, system: i64, info: &SystemInfo,
     let candidates = hack_candidates(sde.dungeons.iter(), |id| sde.localization.english(id), faction, archetype, prefix);
     let Some(r) = pick(&candidates) else { return Ok(None) };
     let strength = if relic { STRENGTH_MAGNETOMETRIC } else { STRENGTH_RADAR };
-    let mut site = new_site(system, exploration_site_position(sde, system), Kind::Signature, strength, ease, taken);
+    let mut site = new_site(id, system, exploration_site_position(sde, system), Kind::Signature, strength, ease, taken);
     site.dungeon_id = Some(r.id);
     site.name_id = r.name_id;
-    site.archetype = Some(if relic { 44 } else { 45 });
+    site.archetype = Some(archetype);
     site.faction = Some(faction);
     site.difficulty = tier.clamp(1, 4);
     dungeons::bind_new(&mut site)?;
@@ -456,11 +467,11 @@ pub(super) fn candidate_ids(sde: &Sde) -> HashSet<i64> {
             || combat_candidate(dungeon, name, 500021, (2, 5), false, true) {
             ids.insert(dungeon.id);
         }
-        if let (Some(archetype), Some(name)) = (dungeon.archetype.as_deref(), name) {
+        if let (Some(archetype), Some(name)) = (dungeon.archetype, name) {
             let mining = match archetype {
-                "27" => mining_name(name, "Deposit", false) || mining_name(name, "Perimeter", false),
-                "28" => mining_name(name, "Belt", false),
-                "30" => mining_name(name, "Reservoir", false) || mining_name(name, " Nebula", true),
+                ARCHETYPE_ORE => mining_name(name, "Deposit", false) || mining_name(name, "Perimeter", false),
+                ARCHETYPE_ICE => mining_name(name, "Belt", false),
+                ARCHETYPE_GAS => mining_name(name, "Reservoir", false) || mining_name(name, " Nebula", true),
                 _ => false,
             };
             if mining { ids.insert(dungeon.id); }
@@ -479,3 +490,7 @@ pub(super) fn candidate_ids(sde: &Sde) -> HashSet<i64> {
 
 #[cfg(all(test, feature = "tests-content"))]
 mod tests;
+
+#[cfg(all(test, feature = "tests-content", feature = "tests-ships", feature = "tests-combat"))]
+#[path = "landing/tests/combat.rs"]
+mod achievement_combat;

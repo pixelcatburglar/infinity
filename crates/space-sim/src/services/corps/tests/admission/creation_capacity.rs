@@ -267,7 +267,7 @@ async fn gm_zero_capacity_keeps_ceo_and_refuses_join_without_changing_npc_projec
         let npc_limit = npc.member_limit.unwrap_or(infinity_core::consts::CORPORATION_UNLIMITED_MEMBER_LIMIT);
         let kwargs = Value::Dict(vec![]);
         let args = [Value::Int(npc_id)];
-        let call = Call { service: "corpmgr", method: "GetPublicInfo", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+        let call = Call { request: None, service: "corpmgr", method: "GetPublicInfo", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
         let before = crate::services::universe::dispatch(&mut client, &call).await.unwrap().unwrap();
         let Value::Instance(_, fields) = &before else { panic!("expected corporation row") };
         assert_eq!(fields.get("line").unwrap().items().unwrap()[19], Value::Int(npc_limit));

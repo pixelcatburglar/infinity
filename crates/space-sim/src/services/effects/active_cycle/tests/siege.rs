@@ -103,7 +103,7 @@ async fn mutated_siege(space: &mut InSpace, sde: &infinity_sde::Sde, db: &crate:
     space.fixture.items.push(source_item);
     let mutator: i64 = db.query_one(insert, &[&mutator_type, &owner, &ship, &FLAG_CARGO, &1_i64, &false]).await.unwrap().get("item_id");
     space.fixture.items.push(mutator);
-    let created = crate::services::dispatch(&mut space.client, &infinity_service::call::Call {
+    let created = crate::services::dispatch(&mut space.client, &infinity_service::call::Call { request: None,
         service: "dynamicItemService", method: "CreateDynamicItem",
         args: &[Value::Int(mutator), Value::Int(source_item)], kwargs: &Value::Dict(vec![]), bound: false, bind_params: None,
     }).await.expect("CreateDynamicItem");
@@ -137,7 +137,7 @@ async fn wait_movement(space: &InSpace, ready: fn(&space::Ball) -> bool) {
 
 async fn ship_call(space: &mut InSpace, method: &str, args: &[Value]) -> CallResult {
     let bind = Value::list([Value::Int(space.system), Value::Int(i64::from(infinity_core::consts::GROUP_SOLAR_SYSTEM))]);
-    crate::services::dispatch(&mut space.client, &infinity_service::call::Call {
+    crate::services::dispatch(&mut space.client, &infinity_service::call::Call { request: None,
         service: "ship", method, args, kwargs: &Value::Dict(vec![]), bound: true, bind_params: Some(&bind),
     }).await
 }
@@ -227,7 +227,7 @@ async fn siege_dynamic_result_inherits_source_rows_and_retires_its_paid_generati
         unfit(&mut space.client, space.module, space.fixture.ship).await.expect("ordinary module leaves its slot");
         let bind = Value::tuple([Value::Int(space.fixture.ship)]);
         let kwargs = Value::dict([("flag", Value::Int(i64::from(flag)))]);
-        crate::services::dispatch(&mut space.client, &infinity_service::call::Call {
+        crate::services::dispatch(&mut space.client, &infinity_service::call::Call { request: None,
             service: crate::services::inventory::INVENTORY, method: "Add",
             args: &[Value::Int(owned), Value::Int(space.fixture.ship)], kwargs: &kwargs, bound: true, bind_params: Some(&bind),
         }).await.expect("created item uses the fitting path");

@@ -1,7 +1,28 @@
 {
-  "version": "1",
-  "source": "Server-authored sovereignty policy",
+  "version": "4",
+  "source": "Server-authored sovereignty policy; initial prime is server-authored noon UTC, not a reconstructed retail default. Reconnaissance uses the SDE Sovereignty Hub and hacking/archaeology skills; board tier is server-authored.",
   "capital_cooldown_seconds": 2592000,
+  "capital_transition_seconds": 604800,
+  "prime_delay_seconds": 172800,
+  "prime_min_hour": 9,
+  "prime_max_hour": 21,
+  "initial_prime_hour": 12,
+  "window_seconds": 64800,
   "self_destruct_seconds": 1200,
-  "capture_checkpoint_seconds": 5
+  "capture_checkpoint_seconds": 5,
+  "recon": {
+    "hub_type_id": 32458,
+    "board_tier": 3,
+    "analyzer_skills": [21718, 13278]
+  },
+  "campaign": {
+    "reinforcement_seconds": 172800,
+    "initial_nodes": 4,
+    "score_per_node": 7,
+    "initial_defender_score": 60,
+    "growth_seconds": 300,
+    "growth_probability": 0.2,
+    "per_system_limit": 5,
+    "total_limit": 20
+  }
 }

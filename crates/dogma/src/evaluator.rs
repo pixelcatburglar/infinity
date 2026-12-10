@@ -5,11 +5,16 @@
 //! resonance floor applied only at the public value boundary. Mirrors
 //! `dogma/const.py`, `dogma/effects/modifiers.py`,
 //! `dogma/attributes/stackingNurfedAttribute.py` and
-//! `dogma/attributes/skillLevelAttribute.py`. Modifier rows, attribute
+//! `dogma/attributes/skillLevelAttribute.py` and fitted-item selection in
+//! `dogma/baseDogmaLocation.py`. Drones register separately from fitted items:
+//! location-required-skill modifiers exclude them, while owner-required-skill
+//! modifiers retain their drone targets. Modifier rows, attribute
 //! defaults and type data come from the SDE the parent fit holds; operand
 //! reads and the memo keep raw guarded results, and absent nodes or
 //! attributes stay zero. Projection lifetime and overload activation are not
-//! managed here; callers provide the fit snapshot.
+//! managed here; callers provide the fit snapshot. Loaded focused scripts
+//! exclude the field generator's five bubble-mode rows. A projected micro-jump
+//! spool applies its own-ship signature row to its explicit receiving hull.
 
 use super::*;
 use infinity_core::consts::dogma::{
@@ -18,14 +23,14 @@ use infinity_core::consts::dogma::{
     ATTR_STRUCTURE_EM_DAMAGE_RESONANCE, ATTR_STRUCTURE_EXPLOSIVE_DAMAGE_RESONANCE, ATTR_STRUCTURE_KINETIC_DAMAGE_RESONANCE, ATTR_STRUCTURE_THERMAL_DAMAGE_RESONANCE,
     EFFECT_AFTERBURNER, EFFECT_MICROWARPDRIVE, EFFECT_ONLINE,
 };
+use infinity_core::consts::dogma::interdiction::ATTR_SPEED_BOOST_FACTOR;
+use infinity_core::consts::dogma::{EFFECT_MICRO_JUMP_DRIVE, EFFECT_WARP_DISRUPT_SPHERE};
 use infinity_core::consts::{CATEGORY_CHARGE, CATEGORY_IMPLANT, CATEGORY_SKILL, CATEGORY_SUBSYSTEM};
 
 /// SDE dogma effect category: active.
 const EFFECT_CATEGORY_ACTIVE: i32 = 1;
 /// SDE dogma effect category: online.
 const EFFECT_CATEGORY_ONLINE: i32 = 4;
-/// SDE dgmAttributeTypes: speedBoostFactor.
-const ATTR_SPEED_BOOST_FACTOR: i32 = 567;
 /// Dogma effect category: targeted.
 const EFFECT_CATEGORY_TARGET: i32 = 2;
 /// Dogma effect category: overload.
@@ -80,15 +85,33 @@ impl Evaluator {
         self.value_guarded(key, attr, &mut HashSet::new())
     }
 
+    /// Apply the resident modifiers to a caller-owned base without reading or
+    /// replacing this root's ordinary memo. Operand reads still use the shared
+    /// guarded evaluator. Used when a skill modifies an external resource's
+    /// probability rather than the character's zero default.
+    pub fn value_with_base(&self, key: Key, attr: i32, base: f64) -> f64 {
+        self.apply_root(key, attr, base, &mut HashSet::from([(key, attr)]))
+    }
+
     /// Whether `key` carries an authored source for `attr`: an override, a type
     /// attribute, or an attribute default. The same inputs `base` reads.
     /// Missing nodes and absent attributes keep the historical zero result, so
     /// the resonance floor bounds only values that actually exist.
     fn attribute_present(&self, key: Key, attr: i32) -> bool {
         let Some(node) = self.nodes.get(&key) else { return false };
+        self.node_attribute_explicitly_present(node, attr)
+            || self.sde.dogma.attribute(attr).is_some_and(|meta| meta.default_value.is_some())
+    }
+
+    /// Whether `key` explicitly carries `attr` on its type or instance.
+    /// Attribute metadata defaults alone do not declare this capability.
+    pub fn attribute_explicitly_present(&self, key: Key, attr: i32) -> bool {
+        self.nodes.get(&key).is_some_and(|node| self.node_attribute_explicitly_present(node, attr))
+    }
+
+    fn node_attribute_explicitly_present(&self, node: &Node, attr: i32) -> bool {
         node.overrides.binary_search_by_key(&attr, |entry| entry.0).is_ok()
             || node.data_position.is_some_and(|i| self.sde.types.at_position(i).fit_attribute(attr).is_some())
-            || self.sde.dogma.attribute(attr).is_some_and(|meta| meta.default_value.is_some())
     }
 
     /// Effective `attr` of a charge of `type_id` as if it were loaded in
@@ -109,7 +132,7 @@ impl Evaluator {
     }
 
 
-    fn value_guarded(&self, key: Key, attr: i32, visiting: &mut HashSet<(Key, i32)>) -> f64 {
+    pub(crate) fn value_guarded(&self, key: Key, attr: i32, visiting: &mut HashSet<(Key, i32)>) -> f64 {
         // The adaptive hardener's already-effective operand overlay wins
         // before the memo; it is never inserted into the memo itself.
         if let Some(operand) = self.reactive_armor_operand(key, attr) { return operand; }
@@ -134,7 +157,9 @@ impl Evaluator {
             self.collect_modifiers(key, node, attr, visiting, SourceScope::All, &mut mods);
         }
         if key == Key::Ship { mods.extend(self.propulsion(attr, visiting)); }
-        apply(base, &mods)
+        let value = apply(base, &mods);
+        let bonus = self.system_warp_bonus(key, attr, visiting);
+        if bonus == 0.0 { value } else { value + bonus }
     }
 
     /// Collect every modifier of `attr` that `scope` admits onto `target`, which
@@ -168,9 +193,17 @@ impl Evaluator {
                     }
                 } else {
                     for (effect, m) in data.modifiers(&self.sde.dogma, attr) {
+                        // A loaded focused script owns the activation. The
+                        // field's five Python modifiers belong to bubble mode
+                        // only, even though the module active bit is shared.
+                        if effect.effect_id == EFFECT_WARP_DISRUPT_SPHERE
+                            && matches!(source, Key::Module(id) if self.nodes.contains_key(&Key::Charge(id))) { continue; }
                         if !chance_enabled(&self.selected_effects, source, data, effect) || !effect_running(source, node, effect.effect_id, effect.effect_category.unwrap_or(0), &m.domain) { continue; }
                         if !self.applies_to(source, m, key, target) { continue; }
-                        let value = self.value_guarded(source, m.modifying, visiting);
+                        let mut value = self.value_guarded(source, m.modifying, visiting);
+                        if effect.effect_category == Some(EFFECT_CATEGORY_OVERLOAD) {
+                            value = self.system_overload_operand(value, m.op);
+                        }
                         mods.push((m.op, value, !stackable && !stacking_exempt(data.category_id.unwrap_or(0))));
                     }
                 }
@@ -185,6 +218,7 @@ impl Evaluator {
         }
         if scope == SourceScope::All {
             self.runtime_modifiers(key, target, attr, mods);
+            self.collect_system_modifiers(key, target, attr, mods);
         }
     }
 
@@ -237,7 +271,10 @@ fn bounded(attr: i32, value: f64) -> f64 {
 
 fn effect_running(source: Key, node: &Node, effect_id: i32, category: i32, domain: &str) -> bool {
     if matches!(source, Key::Projected(_)) {
-        return node.projected_effect == Some(effect_id) && domain == "targetID";
+        // A mobile micro-jump spool lends the drive's own-ship signature
+        // penalty to its receiving hull; other projections remain target-only.
+        return node.projected_effect == Some(effect_id)
+            && (domain == "targetID" || (effect_id == EFFECT_MICRO_JUMP_DRIVE && domain == "shipID"));
     }
     // The SDE categorizes online as active, but the client's OnlineEffect
     // lifecycle applies its modifiers while the module is online, not active.
@@ -261,6 +298,7 @@ fn category_matches(required: Option<i32>, actual: Option<i32>) -> bool {
 fn modifier_applies(source: Key, receiver: Option<Key>, m: &Modifier, target: Key, node: &Node, group: Option<i32>, required: bool) -> bool {
     let domain = match m.domain.as_str() {
         "itemID" => Some(source),
+        "shipID" if matches!(source, Key::Projected(_)) => receiver,
         "shipID" => Some(Key::Ship),
         "charID" => Some(Key::Char),
         "targetID" if matches!(source, Key::Projected(_)) => receiver,
@@ -280,7 +318,7 @@ fn modifier_applies(source: Key, receiver: Option<Key>, m: &Modifier, target: Ke
         "ItemModifier" => domain == Some(target),
         "LocationModifier" => located,
         "LocationGroupModifier" => located && m.group.is_some() && m.group == group,
-        "LocationRequiredSkillModifier" => located && required,
+        "LocationRequiredSkillModifier" => located && !matches!(target, Key::Drone(_)) && required,
         "OwnerRequiredSkillModifier" => domain == Some(Key::Char) && (node.location == Location::Ship || matches!(target, Key::Ship | Key::Drone(_))) && required,
         _ => false,
     }

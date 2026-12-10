@@ -12,6 +12,7 @@ impl System {
     pub(crate) fn claim_npc_wreck(&mut self, expected: &NpcWreckIdentity, access: NpcWreckAccess,
         operation: NpcWreckOperation) -> NpcWreckLookup<NpcWreckGuard> {
         let root = expected.root;
+        if self.structure_access_held(root) { return NpcWreckLookup::Busy(None); }
         {
             let Some(entry) = self.npc_wrecks.roots.get(&root) else { return NpcWreckLookup::Absent };
             if let Some(slot) = &entry.claim { return NpcWreckLookup::Busy(Some(slot.claim.clone())); }

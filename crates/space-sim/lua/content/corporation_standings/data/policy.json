@@ -1,0 +1,7 @@
+{
+    "version": "1",
+    "minimum_membership_days": 7,
+    "membership": "current_continuous",
+    "values": "nonzero_raw",
+    "aggregation": "arithmetic_mean"
+}

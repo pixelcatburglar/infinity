@@ -2,7 +2,7 @@ use super::*;
 use crate::services::{self}; use infinity_service::call::CallError;
 
 fn call<'a>(service: &'a str, method: &'a str, args: &'a [Value], kwargs: &'a Value) -> Call<'a> {
-    Call { service, method, args, kwargs, bound: false, bind_params: None }
+    Call { request: None, service, method, args, kwargs, bound: false, bind_params: None }
 }
 
 fn wire(value: Value) -> Value { marshal::loads(&marshal::dumps(&value)).unwrap() }

@@ -124,7 +124,7 @@ impl BayFixture {
     async fn call_bound(&mut self, method: &str, args: &[Value], params: &Value) -> CallResult {
         let before = self.snapshot().await;
         let kwargs = Value::None;
-        let result = crate::services::dispatch(&mut self.f.client, &Call { service: "ship", method, args, kwargs: &kwargs, bound: true, bind_params: Some(params) }).await;
+        let result = crate::services::dispatch(&mut self.f.client, &Call { request: None, service: "ship", method, args, kwargs: &kwargs, bound: true, bind_params: Some(params) }).await;
         if result.is_err() { assert_eq!(before, self.snapshot().await, "refusal mutated fixture state"); }
         result
     }

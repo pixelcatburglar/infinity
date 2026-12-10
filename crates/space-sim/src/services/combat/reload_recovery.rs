@@ -5,7 +5,8 @@
 //! reads `game.pending_reloads` and `game.items`. Reload timers remain in memory and
 //! are not resumed: surviving ships get charges back in the owned source hold or ship cargo.
 //! A missing ship has lost its in-flight charges, so recovery deletes the reservation only.
-//! Reload reservations belong to the taker once ammunition is reserved.
+//! Reload reservations belong to the taker once ammunition is reserved; refunds
+//! preserve the original optional soul-binding owner independently of custody.
 
 use std::{collections::BTreeMap, sync::Arc};
 
@@ -113,7 +114,7 @@ async fn refund_destination(tx: &(impl Executor + ?Sized), sde: &Sde, row: &pend
 pub(in crate::services) struct RefundPreparation {
     pending: Vec<pending_reloads::PendingReload>,
     destinations: BTreeMap<i64, (i64, i32)>,
-    deposits: BTreeMap<(i64, i64, i32, i32), DepositPreparation>,
+    deposits: BTreeMap<(i64, i64, i32, i32, Option<i64>), DepositPreparation>,
     parents: BTreeMap<i64, crate::services::inventory::destination::ParentSnapshot>,
     sources: BTreeMap<i64, Option<infinity_storage::dao::items::loading::Item>>,
     requests: Vec<LockRequest>,
@@ -158,9 +159,9 @@ impl RefundPreparation {
             let (location, flag, non_hull) = refund_destination(ex, sde, row).await?;
             destinations.insert(row.reload_id, (location, flag));
             let destination = crate::services::inventory::destination::Destination::owned(row.owner_id, location, flag);
-            let key = (row.owner_id, location, flag, row.type_id);
+            let key = (row.owner_id, location, flag, row.type_id, row.binding_owner);
             if !deposits.contains_key(&key) {
-                let prep = DepositPreparation::capture(ex, sde, &destination, row.type_id).await?;
+                let prep = DepositPreparation::capture(ex, sde, &destination, row.type_id, row.binding_owner).await?;
                 if let Some(request) = prep.candidate_request() { requests.push(request); }
                 deposits.insert(key, prep);
             }
@@ -225,11 +226,11 @@ pub(in crate::services) async fn return_pending<X: Send>(tx: &(impl Executor + ?
 async fn return_locked<X: Send>(tx: &(impl Executor + ?Sized), sde: &Arc<Sde>, outbox: &mut Outbox<X>, rows: Vec<pending_reloads::PendingReload>, ship_exists: bool, locks: &LockedItems<'_>, refund: &mut RefundPreparation) -> Result<Vec<crate::services::items::DepositReceipt>, CallError> {
     let refuse = || notify_error(messages::ITEM_NOT_AT_ORIGINAL_LOCATION);
     if rows.iter().any(|row| !refund.pending.contains(row)) { return Err(refuse()); }
-    let mut groups = BTreeMap::<(i64, i64, i64, i32, i32), Vec<pending_reloads::PendingReload>>::new();
+    let mut groups = BTreeMap::<(i64, i64, i64, i32, i32, Option<i64>), Vec<pending_reloads::PendingReload>>::new();
     for row in rows {
         if ship_exists {
             let (location, flag, _) = refund_destination(tx, sde, &row).await?;
-            groups.entry((row.owner_id, row.ship_id, location, flag, row.type_id)).or_default().push(row);
+            groups.entry((row.owner_id, row.ship_id, location, flag, row.type_id, row.binding_owner)).or_default().push(row);
         } else if pending_reloads::take(tx, row.reload_id).await.map_err(db_err)?.as_ref() != Some(&row) {
             return Err(refuse());
         }
@@ -237,7 +238,7 @@ async fn return_locked<X: Send>(tx: &(impl Executor + ?Sized), sde: &Arc<Sde>, o
     let mut receipts = Vec::new();
     let snapshots: Vec<_> = refund.parents.values().cloned().collect();
     let guard = crate::services::inventory::destination::ParentGuard::revalidate(locks, &snapshots)?;
-    for ((owner, ship, location, flag, type_id), rows) in groups {
+    for ((owner, ship, location, flag, type_id, binding_owner), rows) in groups {
         let total = rows.iter().try_fold(0_i128, |sum, row| sum.checked_add(i128::from(row.quantity)))
             .ok_or_else(|| notify_error(messages::INSUFFICIENT_AMMUNITION))?;
         let quantity = i64::try_from(total).ok().filter(|quantity| *quantity > 0)
@@ -247,7 +248,7 @@ async fn return_locked<X: Send>(tx: &(impl Executor + ?Sized), sde: &Arc<Sde>, o
                 source.owner_id == row.owner_id && row.source_location_id == location && (infinity_service::items::custody::is_ordinary_container(sde, source.type_id)
                     || (source.category_id == i64::from(infinity_core::consts::CATEGORY_SHIP) && row.source_flag == flag)))
         }).map(|row| row.reload_id).collect();
-        let prep = refund.deposits.get_mut(&(owner, location, flag, type_id)).ok_or_else(refuse)?;
+        let prep = refund.deposits.get_mut(&(owner, location, flag, type_id, binding_owner)).ok_or_else(refuse)?;
         let parent = guard.contains_parent(location).then_some(&guard);
         let replaced = crate::services::inventory::hold_storage::Replaced { items: &[], reloads: &group_ids };
         receipts.push(deposit_prepared(tx, sde, outbox, prep, quantity, ship, Some(locks), parent, replaced, crate::services::inventory::hold_storage::CapacitySource::Current).await?);

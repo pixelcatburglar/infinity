@@ -21,7 +21,7 @@ async fn lock(f: &mut Fixture, target: i64) -> Result<()> {
         effect_fixture::gm_value(&mut f.client, f.ship, attr, 1_000_000.0).await;
     }
     let args = [Value::Int(target)]; let kwargs = Value::None;
-    let call = Call { service: "dogmaIM", method: "AddTarget", args: &args, kwargs: &kwargs, bound: true, bind_params: None };
+    let call = Call { request: None, service: "dogmaIM", method: "AddTarget", args: &args, kwargs: &kwargs, bound: true, bind_params: None };
     crate::services::dogma::dispatch(&mut f.client, &call).await.map_err(|e| anyhow!("target lock: {e:?}"))?;
     let owner = f.owner;
     wait_until(f, "target lock", move |_| crate::services::combat::targeting_charges::targets_of(owner).contains(&target).then_some(())).await?;
@@ -182,10 +182,20 @@ async fn salvage_orders_transport_custody_and_restore() -> Result<()> {
         ensure!(root.get::<_, i64>("owner_id") == OWNER_UNOWNED && root.get::<_, i64>("location_id") == f.system, "refused scoop moved the root");
         ensure!(ids(&load_items(&f.db, &f.sde, ItemQuery::Location(d4)).await?) == ids(&aboard), "refused scoop moved the cargo");
         // The owner scoops the same drone: cargo delivers with the root move.
+        while rx.try_recv().is_ok() {}
         ensure!(f.call("ship", "ScoopDrone", &scoop_args).await.map_err(|e| anyhow!("owner scoop: {e:?}"))? == Value::None, "owner scoop refused");
         let root = f.db.query_one("SELECT owner_id,location_id,flag_id FROM game.items WHERE item_id=$1", &[&d4]).await?;
         ensure!((root.get::<_, i64>("owner_id"), root.get::<_, i64>("location_id"), root.get::<_, i32>("flag_id")) == (f.owner, f.ship, FLAG_DRONE_BAY), "scoop did not bay the root");
         ensure!(load_items(&f.db, &f.sde, ItemQuery::LocationFlags(f.ship, &[FLAG_CARGO])).await?.iter().any(|i| aboard.iter().any(|b| b.item_id == i.item_id)), "scoop dropped cargo");
+        let delivered: Vec<_> = std::iter::from_fn(|| rx.try_recv().ok()).collect();
+        for before in &aboard {
+            let current = load_items(&f.db, &f.sde, ItemQuery::Id(before.item_id)).await?.pop().context("scooped cargo row")?;
+            let expected = vec![infinity_service::items::item_row(&current),
+                infinity_service::items::item_change_dict([(infinity_core::consts::IX_LOCATION_ID, Value::Int(d4)),
+                    (infinity_core::consts::IX_FLAG, Value::Int(i64::from(before.flag_id)))]), Value::None];
+            ensure!(delivered.iter().any(|(event, args)| event == "OnItemChange" && *args == expected),
+                "ScoopDrone lost committed child cargo notice {}", before.item_id);
+        }
         // A cold restore loses controller and order but never durable cargo.
         ensure!(f.call("ship", "LaunchDrones", &launch_args(d4)).await.map_err(|e| anyhow!("relaunch: {e:?}"))? == Value::Dict(vec![(Value::Int(d4), Value::list([Value::Int(d4)]))]), "relaunch refused");
         wreck(&f, wreck_ty, f.owner, 5_000.0).await?;

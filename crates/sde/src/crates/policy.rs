@@ -2,7 +2,8 @@
 //! The entries are a server policy inferred from localized descriptions, not
 //! official client tables. This module validates SDE references and structure;
 //! it performs no random selection or inventory writes. Preview uses the
-//! inclusive range minimum and never draws.
+//! inclusive range minimum and never draws; opening authorizes only exact,
+//! race-independent fixed-all rewards, retaining their binding policy.
 use crate::types::Types;
 use anyhow::{bail, Context, Result};
 use serde::Deserialize;
@@ -149,6 +150,15 @@ fn checked_total(entries: &[Entry], draws: u32) -> Result<()> {
 }
 
 impl Policy {
+    pub(super) fn ordinary_rewards(&self) -> Option<Vec<super::Choice>> {
+        if self.mode != Mode::FixedAll || self.entries.iter().any(|entry| entry.min != entry.max || entry.race.is_some()) {
+            return None;
+        }
+        Some(self.entries.iter().map(|entry| super::Choice {
+            type_id: entry.type_id, quantity: entry.min, soulbound: entry.soulbound,
+        }).collect())
+    }
+
     pub(super) fn preview(&self, race_id: Option<i32>) -> Vec<(i32, i64)> {
         let mut out = Vec::new();
         let mut add = |e: &Entry| { if ((self.mode == Mode::FixedAll || self.mode == Mode::FixedWeighted) || e.probability.unwrap_or(1.0) > 0.0) && e.race.is_none_or(|race| Some(race) == race_id) { out.push((e.type_id, e.min)); } };

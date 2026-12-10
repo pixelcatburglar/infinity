@@ -94,7 +94,7 @@ async fn bastion_admits_once_and_keeps_the_bonus_until_retirement() {
             let identity = infinity_service::identity::Identity::from_session(&space.client.session);
             let docked = crate::services::ship::dock(&identity, &space.client.db, &space.client.world, Some(system), station, None::<&mut crate::client::Client>).await;
             assert!(mode_refused(match docked { Err(error) => error, Ok(_) => panic!("dock accepted") }), "live mode refuses dock");
-            let jump = crate::services::ship::Jump { through: station, guid: "effects.JumpOut", other_type: None, dest_system: dest, pos: [0.0; 3] };
+            let jump = crate::services::ship::Jump { through: station, source_gate: None, guid: "effects.JumpOut", other_type: None, dest_system: dest, pos: [0.0; 3] };
             let jumped = crate::services::ship::jump_out_and_arrive(&mut space.client, system, ship, character, jump).await;
             assert!(mode_refused(match jumped { Err(error) => error, Ok(_) => panic!("jump accepted") }), "live mode refuses jump");
             assert_eq!(fx_count(&mut events, module, 1), 1, "one current effect start");

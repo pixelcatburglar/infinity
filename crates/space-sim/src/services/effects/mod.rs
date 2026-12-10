@@ -87,4 +87,4 @@ pub(crate) enum EffectKind {
     BreachControl,
 }
 
-#[cfg(all(test, any(feature = "tests-combat", feature = "tests-content", feature = "tests-effects", feature = "tests-ships", feature = "tests-slash")))] pub(in crate::services) mod tests;
+#[cfg(all(test, any(feature = "tests-combat", feature = "tests-content", feature = "tests-effects", feature = "tests-ships", feature = "tests-slash", feature = "tests-social")))] pub(in crate::services) mod tests;

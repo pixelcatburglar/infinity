@@ -63,7 +63,7 @@ async fn scoop_and_relaunch_preserve_hull_contents_and_carrier_session() {
         let content = cargo(&b, target, owner).await;
         let (module_type, charge_type) = crate::services::combat::targeting_charges::tests::compatible_ammunition(&b.f.sde);
         let module = creation::rookie_ship(&b.f.db, module_type, owner, target, FLAG_FITTING_FIRST).await.unwrap();
-        combat::apply_loads(&b.f.db, target, &[(module, FLAG_FITTING_FIRST, charge_type, 3, 0)]).await.unwrap();
+        assert!(combat::apply_loads(&b.f.db, target, &[(module, FLAG_FITTING_FIRST, charge_type, 3, 0, None)]).await.unwrap());
         infinity_storage::dao::items::ship_assembly::begin_new(&b.f.db, &[target]).await.unwrap();
         assert!(inventory::rename(&b.f.db, target, "Recovered hull", owner, b.kind, b.f.system, 0, 64).await.unwrap());
         let fit = crate::services::fit::Fit::load(&b.f.db, b.f.sde.clone(), owner, target).await.unwrap();
@@ -77,6 +77,10 @@ async fn scoop_and_relaunch_preserve_hull_contents_and_carrier_session() {
         assert!(ship_configuration::patch(&b.f.db, target, owner, &Patch { maintenance_fleet: Some(true), ..Patch::default() }).await.unwrap());
         let configuration = ship_configuration::get(&b.f.db, target).await.unwrap().unwrap();
         let online = b.f.world.online_session(owner);
+        let (tx, mut notices) = tokio::sync::mpsc::unbounded_channel();
+        b.f.client.notify_tx = tx.clone();
+        crate::space::session_change::test_support::register_elapsed(&b.f.world, owner, tx);
+        b.f.world.set_online_session(owner, online.clone());
         let db = b.f.db.clone();
         assert_eq!(character_before_items(&db, owner, &[target, host], async {
             b.call("ScoopToSMA", &[Value::Int(target)]).await.unwrap()
@@ -84,6 +88,12 @@ async fn scoop_and_relaunch_preserve_hull_contents_and_carrier_session() {
         let stored = row(&b, target).await;
         assert_eq!((stored.owner_id, stored.location_id, stored.flag_id, stored.quantity, stored.singleton),
             (owner, host, FLAG_SHIP_HANGAR, 1, true));
+        let item = infinity_service::items::enrich_item(&b.f.sde, stored).unwrap();
+        let expected = vec![infinity_service::items::item_row(&item),
+            infinity_service::items::item_change_dict([(infinity_core::consts::IX_LOCATION_ID, Value::Int(b.f.system)),
+                (infinity_core::consts::IX_FLAG, Value::Int(0))]), Value::None];
+        assert!(std::iter::from_fn(|| notices.try_recv().ok()).any(|(event, args)| event == "OnItemChange" && args == expected),
+            "ScoopToSMA must deliver the committed hull movement to its owner");
         assert!(b.f.world.ball(b.f.system, target).await.is_none());
         assert_cargo(&b, content, target, owner).await;
         let fitted = row(&b, module).await;
@@ -184,7 +194,7 @@ async fn cancelled_scoop_waiter_and_lost_commit_result_settle_once() {
             let params = Value::tuple([Value::Int(system), Value::Int(GROUP_SOLAR_SYSTEM)]);
             let args = [Value::Int(target)];
             let kwargs = Value::None;
-            let call = Call { service: "ship", method: "ScoopToSMA", args: &args, kwargs: &kwargs, bound: true, bind_params: Some(&params) };
+            let call = Call { request: None, service: "ship", method: "ScoopToSMA", args: &args, kwargs: &kwargs, bound: true, bind_params: Some(&params) };
             let request = crate::services::dispatch(&mut b.f.client, &call);
             tokio::pin!(request);
             tokio::select! {
@@ -198,7 +208,7 @@ async fn cancelled_scoop_waiter_and_lost_commit_result_settle_once() {
             let params = Value::tuple([Value::Int(system), Value::Int(GROUP_SOLAR_SYSTEM)]);
             let args = [Value::Int(target)];
             let kwargs = Value::None;
-            let call = Call { service: "ship", method: "ScoopToSMA", args: &args, kwargs: &kwargs, bound: true, bind_params: Some(&params) };
+            let call = Call { request: None, service: "ship", method: "ScoopToSMA", args: &args, kwargs: &kwargs, bound: true, bind_params: Some(&params) };
             let competing = crate::services::dispatch(&mut b.f.client, &call);
             let release_and_retire = async {
                 gate.lose_result().await.unwrap();

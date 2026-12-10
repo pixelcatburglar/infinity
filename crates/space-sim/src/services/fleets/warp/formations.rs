@@ -90,6 +90,7 @@ pub(super) fn plan(
     let (point, object_radius, min_range) = match destination {
         WarpDestination::Ordinary { point, object_radius, min_range } => (point, object_radius, min_range),
         WarpDestination::Exact(point) => (point, None, 0.0),
+        WarpDestination::Site { point, min_range, .. } => (point, None, min_range),
     };
     let to_target = space::sub(point, commander.pos);
     let f = if space::dot(to_target, to_target) == 0.0 { X } else { space::norm(to_target) };

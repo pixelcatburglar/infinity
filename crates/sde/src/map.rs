@@ -7,7 +7,7 @@
 //! `is_public_system` and `public_systems` expose public solar-system
 //! membership: a static-map member inside the client's known-space or wormhole
 //! ID ranges. The raw `systems` view keeps every row.
-//! Normalized system, celestial, NPC station and agent names are indexed at
+//! Normalized system, celestial, NPC station and NPC owner names are indexed at
 //! startup from native English/Chinese labels and map naming inputs. Exact names
 //! precede unique partial matches; punctuation and whitespace separate words.
 
@@ -79,7 +79,7 @@ pub struct Map {
     stations: Vec<Station>,
     celestials: Vec<Celestial>,
     system_index: HashMap<i64, usize>,
-    location_names: Vec<(String, i64)>,
+    location_names: Vec<(String, i64, String)>,
     region_index: HashMap<i64, usize>,
     constellation_index: HashMap<i64, usize>,
     stargate_index: HashMap<i64, usize>,
@@ -126,7 +126,10 @@ impl Map {
     ) -> anyhow::Result<Self> {
         let system_index = systems.iter().enumerate().map(|(i, r)| (r.solar_system_id, i)).collect();
         let mut location_names: Vec<_> = systems.iter()
-            .filter_map(|row| row.name.as_ref().map(|name| (normalize_system_name(name), row.solar_system_id))).collect();
+            .filter_map(|row| row.name.as_ref().map(|name| (
+                normalize_system_name(name), row.solar_system_id,
+                crate::localization::normalize_search_name(name),
+            ))).collect();
         location_names.sort_unstable();
         let region_index = regions.iter().enumerate().map(|(i, r)| (r.region_id, i)).collect();
         let constellation_index = constellations.iter().enumerate().map(|(i, r)| (r.constellation_id, i)).collect();
@@ -155,7 +158,7 @@ impl Map {
         let name = normalize_system_name(text);
         Ok(self.find_name(&name, |id| self.system_index.contains_key(&id))?.and_then(|id| self.system(id)))
     }
-    /// Resolve the world domain before agents, preserving ambiguity within each.
+    /// Resolve the world domain before NPC owners, preserving ambiguity within each.
     /// Exact names precede unique partial matches; same-ID aliases are one match.
     pub fn find_location(&self, text: &str) -> Result<Option<i64>, SystemNameAmbiguous> {
         let name = normalize_system_name(text);
@@ -163,20 +166,20 @@ impl Map {
             || self.station_index.contains_key(&id) || self.celestial_index.contains_key(&id);
         let world = self.find_name(&name, &is_world)?;
         if world.is_some() { return Ok(world); }
-        self.find_name(&name, |id| !is_world(id))
+        self.find_name(&name, |id| !is_world(id) && !self.region_index.contains_key(&id) && !self.constellation_index.contains_key(&id))
     }
     fn find_name(&self, name: &str, accepts: impl Fn(i64) -> bool) -> Result<Option<i64>, SystemNameAmbiguous> {
         if name.is_empty() { return Ok(None); }
-        let start = self.location_names.partition_point(|(candidate, _)| candidate.as_str() < name);
+        let start = self.location_names.partition_point(|(candidate, _, _)| candidate.as_str() < name);
         let unique = |matches: &mut dyn Iterator<Item = i64>| {
             let Some(first) = matches.next() else { return Ok(None); };
             for id in matches { if id != first { return Err(SystemNameAmbiguous); } }
             Ok(Some(first))
         };
-        let exact = unique(&mut self.location_names[start..].iter().take_while(|(candidate, _)| candidate.as_str() == name)
-            .filter(|(_, id)| accepts(*id)).map(|(_, id)| *id))?;
+        let exact = unique(&mut self.location_names[start..].iter().take_while(|(candidate, _, _)| candidate.as_str() == name)
+            .filter(|(_, id, _)| accepts(*id)).map(|(_, id, _)| *id))?;
         if exact.is_some() { return Ok(exact); }
-        unique(&mut self.location_names.iter().filter(|(candidate, id)| candidate.contains(name) && accepts(*id)).map(|(_, id)| *id))
+        unique(&mut self.location_names.iter().filter(|(candidate, id, _)| candidate.contains(name) && accepts(*id)).map(|(_, id, _)| *id))
     }
     pub fn region(&self, id: i64) -> Option<&Region> { self.region_index.get(&id).map(|&i| &self.regions[i]) }
     pub fn constellation(&self, id: i64) -> Option<&Constellation> { self.constellation_index.get(&id).map(|&i| &self.constellations[i]) }
@@ -188,6 +191,10 @@ impl Map {
     }
     pub fn celestial(&self, id: i64) -> Option<&Celestial> { self.celestial_index.get(&id).map(|&i| &self.celestials[i]) }
     pub fn systems(&self) -> impl Iterator<Item = &SolarSystem> { self.systems.iter() }
+    /// Lowercase literal EN/ZH aliases prepared at startup, including composed station names.
+    pub fn names(&self) -> impl Iterator<Item = (i64, &str)> {
+        self.location_names.iter().map(|(_, id, name)| (*id, name.as_str()))
+    }
     pub fn stations(&self) -> impl Iterator<Item = &Station> { self.stations.iter() }
     pub fn all_celestials(&self) -> impl Iterator<Item = &Celestial> { self.celestials.iter() }
     pub fn celestials(&self, system: i64) -> impl Iterator<Item = &Celestial> { self.system_celestials.get(&system).into_iter().flatten().map(|&i| &self.celestials[i]) }

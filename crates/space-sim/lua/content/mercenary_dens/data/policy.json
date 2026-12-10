@@ -1,0 +1,40 @@
+{
+  "version": "2026.12-economy-2",
+  "den_types": [85230, 85980],
+  "skill_type": 85233,
+  "infomorph_type": 85746,
+  "absolute_maximum": 5,
+  "dens_per_skill_level": 1,
+  "activation_seconds": 600,
+  "deployment_range_m": 1250,
+  "fitting_range_m": 3000,
+  "skyhook_range_m": 10000,
+  "own_group_range_m": 1000000,
+  "control_tower_range_m": 100000,
+  "max_security": 0.0,
+  "launch_flags": [5, 155],
+  "evolution_seconds": 17280,
+  "production_seconds": 3600,
+  "capacity": 30000,
+  "reinforcement_seconds": 86400,
+  "jitter_seconds": 10800,
+  "base_yield_min": 65,
+  "base_yield_max": 100,
+  "stages": [
+    {"minimum": 0, "maximum": 19, "production_bonus_percent": 0, "workforce_percent": 0},
+    {"minimum": 20, "maximum": 39, "production_bonus_percent": 5, "workforce_percent": 0},
+    {"minimum": 40, "maximum": 69, "production_bonus_percent": 10, "workforce_percent": 10},
+    {"minimum": 70, "maximum": 99, "production_bonus_percent": 15, "workforce_percent": 20},
+    {"minimum": 100, "maximum": 100, "production_bonus_percent": 20, "workforce_percent": 40}
+  ],
+  "patrols": [
+    {
+      "den_type": 85980,
+      "corporation": 1000438,
+      "ships": [
+        {"type_id": 78891, "count": 1},
+        {"type_id": 78895, "count": 1}
+      ]
+    }
+  ]
+}

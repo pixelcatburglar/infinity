@@ -1,6 +1,7 @@
 //! Real Targeted and WarpArrived producers observed through the shared Lua host.
 
 mod fleet;
+mod legacy;
 
 use std::{future::Future, sync::Arc, time::Duration};
 use infinity_core::{
@@ -109,6 +110,7 @@ async fn npc(ctx: &super::Context, cursor: &mut usize) {
     let mut drone = ball(2, 1, None, 50.0);
     drone.owner_id = 10;
     let spec = crate::space::drone::DroneSpec { type_id: 1, bandwidth: 1.0, scan_resolution: 1.0,
+        cruise_speed: 0.0, chase_distance: 0.0,
         control_range: 100.0, max_target_range: 100.0, optimal_range: 50.0, orbit_range: 20.0,
         duration_ms: 1000.0, effect_id: None };
     s.insert(drone.clone());
@@ -142,11 +144,16 @@ pub(super) async fn run(ctx: &super::Context) {
     let mut cursor = ctx.events().await.len();
     warp(ctx, &mut cursor).await;
     npc(ctx, &mut cursor).await;
-    player(ctx, &mut cursor).await;
+    player(ctx, &mut cursor, false).await;
     fleet::run(ctx).await;
 }
 
-async fn player(ctx: &super::Context, cursor: &mut usize) {
+pub(super) async fn legacy_warp(ctx: &super::Context) {
+    let mut cursor = ctx.events().await.len();
+    player(ctx, &mut cursor, true).await;
+}
+
+async fn player(ctx: &super::Context, cursor: &mut usize, legacy_only: bool) {
     let db = &ctx.resources.db;
     let world = &ctx.resources.world;
     world.system(SYSTEM).await.unwrap();
@@ -174,6 +181,10 @@ async fn player(ctx: &super::Context, cursor: &mut usize) {
         let mut prepared = crate::services::ship::balls::piloted(db, ctx.resources.sde.clone(), &row, character, 0.0).await.unwrap();
         prepared.ball = ball(ship, ty, Some(character), 0.0);
         world.with(SYSTEM, move |s| prepared.install(s, |s, ball| s.add_ship(ball))).await.unwrap();
+        if legacy_only {
+            legacy::run(ctx, character, ship).await;
+            return;
+        }
         let row = infinity_storage::dao::items::space_ships::FreeShip { item_id: target, type_id: ty, owner_id: pilot, corporation_id: 1, alliance_id: -1, pos: [0.0; 3] };
         let mut prepared = crate::services::ship::balls::piloted(db, ctx.resources.sde.clone(), &row, pilot, 0.0).await.unwrap();
         prepared.ball = ball(target, ty, Some(pilot), 0.0);

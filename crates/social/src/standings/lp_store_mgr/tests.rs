@@ -6,7 +6,7 @@ fn offer() -> Offer {
         required_items: vec![RequiredItem { type_id: 11, quantity: 2 }, RequiredItem { type_id: 12, quantity: 1 }, RequiredItem { type_id: 11, quantity: 3 }] }
 }
 fn item(id: i64, kind: i32, quantity: i64) -> Item {
-    Item { item_id: id, type_id: kind, owner_id: 1, location_id: 2, flag_id: 4, quantity, singleton: false, group_id: 0, category_id: 0, custom_info: None }
+    Item { item_id: id, type_id: kind, owner_id: 1, location_id: 2, flag_id: 4, quantity, singleton: false, group_id: 0, category_id: 0, custom_info: None, binding_owner: None }
 }
 
 #[test]

@@ -2,7 +2,16 @@
 use marshal::Value;
 use infinity_core::messages;
 
+/// Identity of one authenticated transport request, retained across nested bound calls.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub struct RequestKey {
+    pub session_id: i64,
+    pub call_id: i64,
+}
+
 pub struct Call<'a> {
+    /// Absent for internal calls without an authenticated transport envelope.
+    pub request: Option<RequestKey>,
     pub service: &'a str,
     pub method: &'a str,
     pub args: &'a [Value],

@@ -64,6 +64,9 @@ Some keys switch behaviour on or off rather than set a number:
 
 | Key | Default | Effect |
 |---|---|---|
+| `game.fitting.max_ships_per_request` | `30` | Positive maximum number of hulls processed by one station `ship.FitShips` request. Requests outside `1..=max` are refused; ships within a batch commit individually. |
+| `characters.rename_enabled` | `true` | Enables character renaming and the client `character_rename_enabled` global flag. A persisted GM-granted rename chance is still required; disabling the feature does not erase chances. |
+| `game.safe_logoff.countdown_seconds` | `30` | Positive safe-logoff countdown in simulation seconds, bounded by the FILETIME duration range. Actor time, not elapsed wall time, decides completion; countdowns do not survive restart. |
 | `development.auto_register_accounts` | `true` | Create an account the first time an unknown name logs in. With `false`, an unknown name is refused like a wrong password. |
 | `development.auto_register_role` | `player` | Roles of accounts created that way: `player`, or `gm` for the GM roles as well |
 | `server.login_takeover` | `true` | A login to an account that is already online replaces the old session. With `false` the new login is refused and the old session stays; the client shows its generic "not accepting connections" message, because it has no "already logged in" message. |
@@ -111,17 +114,25 @@ While performance testing is enabled or `space.idle_unload_secs` is nonzero, the
 
 The expert systems the store sells are server content in `crates/space-sim/content/expert_system_store.json`, not a deployment setting: Mining Barge Operations for 15 PLEX and Brand Manager for 50 PLEX per item. These are observed historical retail prices, each recorded with its public source and the date it was observed; they are not a claim about current official prices. Other expert systems are not sold because no sourced price is known, and hidden or retired ones are never sold. Redeem tokens already bought stay deliverable after a product is no longer listed.
 
+## Corporation projects
+
+`[game.projects]` sets operational limits, not authored matching or reward policy. `capacity` defaults to 100 concurrent projects per corporation and must be positive. `create_dedup_secs` defaults to 30 and must be positive; within that window the same caller, application and canonical draft returns the previous project rather than funding a second one.
+
 ## Daily goals
 
 The `[game.daily_goals]` runtime policy uses these defaults; environment variables override the file:
 
 | Key | Environment variable | Default | Meaning |
 |---|---|---|---|
+| `enabled` | `DAILY_GOALS_ENABLED` | `true` | Admit new assignments and progress. False also refuses new payments, but keeps retained queries and reward claims available. |
+| `payments_enabled` | `DAILY_GOALS_PAYMENTS_ENABLED` | `true` | Admit new paid completions when `enabled` is true. Successful payment receipts remain replayable without another debit. |
 | `history_page_maximum` | `DAILY_GOALS_HISTORY_PAGE_MAXIMUM` | `100` | Maximum history page size; at least 25, the client batch size. |
 | `rollover_batch_size` | `DAILY_GOALS_ROLLOVER_BATCH_SIZE` | `64` | Positive maximum number processed per rollover batch by the shared persistent jobs mechanism. |
 | `qa_account_ids` | `DAILY_GOALS_QA_ACCOUNT_IDS` | `[]` | Unique positive account IDs eligible for QA; the empty default is closed. The environment value is comma-separated, with whitespace trimmed; an empty value clears the list. |
 
-These settings do not enable daily goals or configure content or rewards.
+Both deployment switches default to true to preserve the available daily gameplay. They are read once at startup; restart to apply changes. Handshake `config_vals` and `machoNet.GetGlobalConfig` advertise `ld-daily-goals-enabled-feature-flag` and `ld-daily-goal-payment-enabled-feature-flag` as `"1"`/`"0"` strings; the payment gate requires both switches. These settings never configure content or rewards.
+
+For a safe stop, set `enabled = false` but keep `lua.enabled = true`, the authenticated retained package archive and its database records. Existing goals and earned unclaimed rewards remain accessible through Get, history and Redeem. No new periods or progress are awarded during the stop. Disabling Lua itself unloads the executable Registry host; catalogue validation alone cannot execute retained policies, and daily requests are unavailable rather than falsely successful.
 
 ## Logs
 

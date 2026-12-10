@@ -31,6 +31,7 @@ pub(crate) async fn launch(c: &mut Client, call: &Call<'_>) -> CallResult {
     if !call.bound || c.session.int("stationid").is_some() || !bound.is_some_and(|v| v.len() == 2 && v[0].as_int() == Some(system) && v[1].as_int() == Some(GROUP_SOLAR_SYSTEM)) {
         return Err(notify_error(text::NOT_IN_SPACE));
     }
+    c.world.abort_safe_logoff(owner, crate::space::safe_logoff::Reason::Drones);
     let mut result = Vec::with_capacity(requests.len());
     for (id, count) in requests {
         let launched = match i32::try_from(count) {

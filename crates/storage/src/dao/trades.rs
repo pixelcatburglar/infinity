@@ -73,14 +73,6 @@ pub async fn clear_items(ex: &(impl Executor + ?Sized), trade: i64) -> Result<()
     Ok(())
 }
 
-/// Return the supplied IDs whose ancestor chain reaches an open trade container.
-pub async fn reserved(ex: &(impl Executor + ?Sized), ids: &[i64]) -> Result<Vec<i64>, Error> {
-    let rows = ex.query(
-        "WITH RECURSIVE ancestors(origin, id) AS (SELECT id, id FROM unnest($1::int8[]) AS ids(id) UNION SELECT a.origin, i.location_id FROM ancestors a JOIN game.items i ON i.item_id = a.id) SELECT DISTINCT a.origin FROM ancestors a JOIN game.trades t ON t.trade_id = a.id AND t.state = 'open' ORDER BY a.origin",
-        &[&ids],
-    ).await?;
-    Ok(rows.iter().map(|row| row.get("origin")).collect())
-}
 
 /// Move a validated root into or out of the trade container.
 pub async fn relocate(ex: &(impl Executor + ?Sized), id: i64, owner: i64, from: i64, to: i64, flag: i32) -> Result<bool, Error> {

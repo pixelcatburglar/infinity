@@ -316,7 +316,7 @@ async fn run_business(
     if let RewardDestination::Drone { item, .. } = destination {
         let destination = Destination::owned(character, *item, FLAG_CARGO);
         for (kind, _) in yields {
-            preparations.push(DepositPreparation::capture(ex, sde, &destination, *kind).await?);
+            preparations.push(DepositPreparation::capture(ex, sde, &destination, *kind, None).await?);
         }
     }
     // Acquire the persistent wreck closure and the reward destination as one
@@ -418,7 +418,7 @@ async fn run_business(
         RewardDestination::Ship { ship, capacity } => {
             for (kind, quantity) in yields {
                 deposit_held(ex, sde, outbox, &Destination::owned(character, *ship, FLAG_CARGO),
-                    *kind, *quantity, target, ship_locks.as_ref(), CapacitySource::Captured(*capacity)).await?;
+                    *kind, *quantity, target, ship_locks.as_ref(), CapacitySource::Captured(*capacity), None).await?;
                 settle_rows.refresh_cargo_on_commit(outbox);
             }
         }

@@ -74,7 +74,7 @@ pub(super) async fn vote_call(
 ) -> infinity_service::call::CallResult {
     crate::services::tests::fixture::organization_content(&client.db, &client.sde, &client.world).await;
     let kwargs = marshal::Value::Dict(vec![]);
-    let call = infinity_service::call::Call {
+    let call = infinity_service::call::Call { request: None,
         service: "voteManager", method, args, kwargs: &kwargs, bound: false, bind_params: None,
     };
     crate::services::dispatch(client, &call).await

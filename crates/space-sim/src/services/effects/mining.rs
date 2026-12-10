@@ -2,6 +2,8 @@
 //! Client dogma mining effects use the cycle-start fit when extracting ore.
 //! Rock identity is system-owned; storage and depletion are owned by services/mining.
 //! Effect animations are published through the system's ordered scene channel.
+//! Initial starts and delivered cycles enter the actor's retained checkpoint
+//! counters; repeats never journal a new event or invoke Lua themselves.
 use std::future::Future;
 use crate::services::effects::projection::ProjectionSource;
 use super::lifecycle::{Cycle, CycleOutcome, Module};
@@ -42,10 +44,23 @@ pub(super) fn validate(cx: &Ctx, fit: &infinity_dogma::Evaluator, module: &Modul
     }
 }
 
-pub(super) fn start(cx: &Ctx, cycle: &Cycle) -> CycleOutcome {
+pub(super) async fn start(cx: &Ctx, cycle: &Cycle) -> CycleOutcome {
     if let Some(rock) = cycle.target {
         if !targets_of(cx.char_id).contains(&rock) { return CycleOutcome::Stop("target lost"); }
         if cycle.cycles == 0 {
+            if cycle.effect.id != i64::from(EFFECT_MINING_CLOUDS) {
+                let (character, ship, module) = (cx.char_id, cx.ship_id, cycle.modules[0].id);
+                if !cx.world.with(cx.system_id, move |s| {
+                    let asteroid = s.rock_type(rock).and_then(|id| s.sde()?.types.get(id)?.category_id)
+                        == Some(infinity_core::consts::CATEGORY_ASTEROID);
+                    if !asteroid { return Ok(()); }
+                    s.reserve_mining_fact(character, ship, module)?;
+                    s.record_mining_fact(character, ship, module, true, true, infinity_core::time::filetime_now());
+                    Ok::<_, crate::space::combat_facts::Refusal>(())
+                }).await.is_some_and(|result| result.is_ok()) {
+                    return CycleOutcome::Stop("mining progress capacity");
+                }
+            }
             let modules = cycle.modules.clone();
             let (master, generation, duration, repeat, guid, is_offensive) = (cycle.modules[0].id, cycle.stop.clone(), cycle.duration_ms, cycle.repeat, guid(cycle.effect.id).to_owned(), cycle.effect.has(EffectFlag::Offensive));
             cx.world.post(cx.system_id, move |s| {

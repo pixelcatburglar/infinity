@@ -1,6 +1,6 @@
-//! Achievement checkpoint for `content_provider.py:AchievementDefinitionsProvider`.
-//! Uses server CDN content and descriptors, not World; it does not implement
-//! achievement progress or event processing.
+//! Achievement checkpoint for AchievementDefinitionsProvider.
+//! Uses the verified immutable catalogue and its original CDN bytes. State
+//! reads synchronize the same catalogue version through CheckVersionNotice.
 use anyhow::Result;
 use prost_reflect::DynamicMessage;
 use super::super::{context::HandlerContext, content::checkpoint_from_metadata};

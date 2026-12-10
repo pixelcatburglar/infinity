@@ -4,7 +4,7 @@
 
 use std::{collections::BTreeMap, sync::Arc};
 use infinity_core::{consts::{FLAG_HANGAR, IX_STACK_SIZE}};
-use {infinity_storage::dao::{characters, items::{loading::ItemQuery, quantities::{self, QuantityChange}}, ship_adaption, trades}, crate::{db::{Db, outbox::{self, Outbox}}, lua::content::{adaption::{self, Definitions}, protocol::{self, Identity as WireIdentity, Response}}, space::{NotifyTx, World}}}; use infinity_social::standings; use infinity_service::facts::{FactContext, FactOrigin, LoyaltyReason}; use infinity_service::call::{CallError, db_err, notify_error}; use infinity_service::identity::Identity;
+use {infinity_storage::dao::{characters, items::{loading::ItemQuery, quantities::{self, QuantityChange}}, ship_adaption}, crate::{db::{Db, outbox::{self, Outbox}}, lua::content::{adaption::{self, Definitions}, protocol::{self, Identity as WireIdentity, Response}}, space::{NotifyTx, World}}}; use infinity_social::standings; use infinity_service::facts::{FactContext, FactOrigin, LoyaltyReason}; use infinity_service::call::{CallError, db_err, notify_error}; use infinity_service::identity::Identity;
 use infinity_sde::Sde;
 use marshal::Value;
 use super::{policy::{self, Action, AdmittedPlan}, wire};
@@ -48,7 +48,7 @@ pub(crate) async fn commit(db: &Db, world: &World, sender: &NotifyTx, sde: Arc<S
                         let station = location.station.filter(|station| sde.map.station(*station).is_some())
                             .filter(|station| identity.station_id == Some(*station))
                             .ok_or_else(|| refusal(definitions, adaption::ITEM))?;
-                        if !trades::reserved(tx, &[item_id]).await.map_err(db_err)?.is_empty() { return Err(refusal(definitions, adaption::ITEM)); }
+                        if !infinity_storage::dao::items::reservations::reserved(tx, &[item_id]).await.map_err(db_err)?.is_empty() { return Err(refusal(definitions, adaption::ITEM)); }
                         let item = infinity_service::items::load_items(tx, &sde, ItemQuery::Id(item_id)).await.map_err(db_err)?.pop()
                             .ok_or_else(|| refusal(definitions, adaption::ITEM))?;
                         let amount = i64::from(*quantity);

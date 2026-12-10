@@ -36,7 +36,7 @@ fn notification_events(outbox: Outbox<OnlineChanged>, owner: i64) -> Vec<String>
     let mut operations = 0;
     let events = outbox.into_entries().into_iter().filter_map(|entry| match entry {
         Effect::Notification(Notification::DirectClient { event, .. } | Notification::Pilot { event, .. }) => Some(event),
-        Effect::Notification(Notification::Sender { .. } | Notification::Gateway(..) | Notification::Sovereignty(..) | Notification::ShipCosmetics(..)) => None,
+        Effect::Notification(Notification::Sender { .. } | Notification::Gateway(..) | Notification::Sovereignty(..) | Notification::ShipCosmetics(..) | Notification::SovUpgrades(..) | Notification::MercenaryDen(..) | Notification::PersistentDebris { .. }) => None,
         Effect::Operation(OnlineChanged::Character { owner: published, .. }) if published == owner => { operations += 1; None }
         Effect::Operation(_) => panic!("unexpected online reconciliation operation"),
     }).collect();
@@ -156,7 +156,7 @@ async fn extraction_failure_rolls_back_and_success_consumes_once() {
         online::dispatch_entries((), outbox, &world, |notification| {
             match &notification {
                 Notification::DirectClient { event, .. } | Notification::Pilot { event, .. } => events.push(event.clone()),
-                Notification::Sender { .. } | Notification::Gateway(..) | Notification::Sovereignty(..) | Notification::ShipCosmetics(..) => {}
+                Notification::Sender { .. } | Notification::Gateway(..) | Notification::Sovereignty(..) | Notification::ShipCosmetics(..) | Notification::SovUpgrades(..) | Notification::MercenaryDen(..) | Notification::PersistentDebris { .. } => {}
             }
             notification.dispatch(&world, Some(&mut *c))
         })?;

@@ -70,6 +70,7 @@ rand_distr = "=0.6.0"
 serde.workspace = true
 # Retained content fingerprints require the same exact f64 parsing in every build.
 serde_json = { workspace = true, features = ["float_roundtrip"] }
+serde_yaml_ng.workspace = true
 sha2.workspace = true
 pbkdf2 = "0.13"
 getrandom = "0.4"
@@ -80,4 +81,5 @@ toml = "0.8"
 [dev-dependencies]
 tracing-subscriber.workspace = true
 infinity-sde = { path = "../sde", features = ["test-support"] }
+infinity-storage = { path = "../storage", features = ["test-support"] }
 tokio = { workspace = true, features = ["test-util"] }

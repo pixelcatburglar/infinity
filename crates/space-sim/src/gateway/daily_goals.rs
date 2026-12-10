@@ -102,8 +102,9 @@ pub(super) async fn handle(ctx: &HandlerContext<'_>, world: &Arc<World>, name: &
     if name == ADMIN_PROGRESS && correlation.len() != UUID_LEN { return Err(invalid()); }
     let user = ctx.require_user()?;
     let identity = ctx.require_online()?;
-    let resources = Resources::from_world(world).map_err(error)?;
-    let config = ctx.config.game_config().daily_goals;
+    let mut resources = Resources::from_world(world).map_err(error)?;
+    let config = ctx.config.game.daily_goals.clone();
+    resources.config = config.clone();
     if name == ADMIN_PROGRESS {
         daily::admin::authorize(&resources, &identity, user, correlation, &config).await.map_err(error)?;
     }

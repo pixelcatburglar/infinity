@@ -2,8 +2,9 @@
 //! The client derives its tenant from token, startup, server and preferences in
 //! monolithconfig/__init__.py:328-344, normalizes it in publicGatewaySvc.py:69-74,
 //! and noticeConsumer.py:92-103,135-152 does not compare notice tenants.
-//! Routing resolves one current in-memory pilot per stream per notice; this is a
-//! deliberate linear cost, with no database access or locks held across awaits.
+//! Routing resolves one current in-memory pilot per stream per notice, unioning
+//! current corporation membership with persisted earned-right holders when supplied.
+//! This has no database access or locks held across awaits.
 
 pub(super) mod registry;
 pub(crate) use registry::NoticeHub;
@@ -38,6 +39,10 @@ pub struct GatewayNotice {
     /// with the write. Ordinary notices leave both unset.
     excluded_application: Option<[u8; UUID_LEN]>,
     allowed_characters: Option<Arc<[i64]>>,
+    /// Public title interest registered by an equipped-title query.
+    title_subject: Option<i64>,
+    /// Sorted persisted earned-right holders supplementing a corporation target.
+    retained_characters: Option<Arc<[i64]>>,
 }
 
 impl GatewayNotice {
@@ -60,12 +65,17 @@ impl GatewayNotice {
         let len = envelope.encoded_len_with_payload(&payload).checked_add(TIMESTAMP_ENCODED_GROWTH_BUDGET)
             .ok_or_else(|| GatewayError::Internal(anyhow::anyhow!("gateway notice exceeds gRPC frame limit")))?;
         u32::try_from(len).map_err(|_| GatewayError::Internal(anyhow::anyhow!("gateway notice exceeds gRPC frame limit")))?;
-        Ok(Self { target, uuid: uuid.into(), payload: payload.into(), excluded_application: None, allowed_characters: None })
+        Ok(Self { target, uuid: uuid.into(), payload: payload.into(), excluded_application: None, allowed_characters: None, title_subject: None, retained_characters: None })
     }
 
     pub(crate) fn retarget(&self, target: Target) -> Result<Self, GatewayError> {
         validate_target(&target)?;
-        Ok(Self { target, uuid: self.uuid.clone(), payload: self.payload.clone(), excluded_application: self.excluded_application, allowed_characters: self.allowed_characters.clone() })
+        Ok(Self { target, uuid: self.uuid.clone(), payload: self.payload.clone(), excluded_application: self.excluded_application, allowed_characters: self.allowed_characters.clone(), title_subject: self.title_subject, retained_characters: self.retained_characters.clone() })
+    }
+
+    pub(crate) fn observed_title(mut self, character: i64) -> Self {
+        self.title_subject = Some(character);
+        self
     }
 
     /// Narrow a corporation notice to the committed member snapshot and drop the
@@ -73,6 +83,13 @@ impl GatewayNotice {
     pub(crate) fn restrict_corporation(mut self, origin: Option<[u8; UUID_LEN]>, members: Arc<[i64]>) -> Self {
         self.excluded_application = origin;
         self.allowed_characters = Some(members);
+        self
+    }
+    /// Supplement a corporation target with sorted, unique persisted earned-right
+    /// holders. Current membership is resolved at dispatch, never subtracted here.
+    /// Existing application exclusions and character allowlists still narrow both.
+    pub(crate) fn with_retained_characters(mut self, characters: Arc<[i64]>) -> Self {
+        self.retained_characters = Some(characters);
         self
     }
 

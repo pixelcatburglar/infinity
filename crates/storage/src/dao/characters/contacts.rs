@@ -1,8 +1,8 @@
 //! Persistent personal contacts and blocks for the client address book
 //! (`eve/client/script/ui/shared/neocom/addressBook/addressbookService.py`). Uses `game.char_contacts`
 //! and `game.char_blocked`; reverse watcher lookups include only watchlisted contacts.
-//! Label management, transactions and notifications belong to callers and are not
-//! implemented here.
+//! Personal label masks share definitions in `game.org_labels`; the caller owns
+//! authorization, transactions and client cache behavior.
 
 use crate::Executor;
 use crate::Error;
@@ -37,6 +37,10 @@ pub async fn list(ex: &(impl Executor + ?Sized), char_id: i64) -> Result<Vec<Con
         &[&char_id],
     ).await?;
     Ok(rows.iter().map(Contact::from_row).collect())
+}
+
+pub async fn contains(ex: &(impl Executor + ?Sized), char_id: i64, contact_id: i64) -> Result<bool, Error> {
+    Ok(ex.query_opt("SELECT 1 FROM game.char_contacts WHERE char_id = $1 AND contact_id = $2", &[&char_id, &contact_id]).await?.is_some())
 }
 
 pub async fn blocked(ex: &(impl Executor + ?Sized), char_id: i64) -> Result<Vec<i64>, Error> {
@@ -123,4 +127,23 @@ pub async fn set_blocked(ex: &(impl Executor + ?Sized), char_id: i64, ids: &[i64
         }
     }
     Ok(contacts)
+}
+
+/// Serialize label definitions and masks with other character mutations, authorizing
+/// the selected character against the authenticated account in the same statement.
+pub async fn lock_label_owner(ex: &(impl Executor + ?Sized), char_id: i64, user_id: i64) -> Result<bool, Error> {
+    Ok(ex.query_opt("SELECT character_id FROM game.characters WHERE character_id=$1 AND user_id=$2 AND NOT deleted FOR UPDATE", &[&char_id, &user_id]).await?.is_some())
+}
+
+pub async fn clear_label(ex: &(impl Executor + ?Sized), char_id: i64, label: i64) -> Result<u64, Error> {
+    ex.execute("UPDATE game.char_contacts SET label_mask=label_mask & ~$2::bigint WHERE char_id=$1 AND label_mask & $2 <> 0", &[&char_id, &label]).await
+}
+
+pub async fn change_labels(ex: &(impl Executor + ?Sized), char_id: i64, ids: &[i64], mask: i64, assign: bool) -> Result<u64, Error> {
+    let sql = if assign {
+        "UPDATE game.char_contacts SET label_mask=label_mask | $3 WHERE char_id=$1 AND contact_id=ANY($2)"
+    } else {
+        "UPDATE game.char_contacts SET label_mask=label_mask & ~$3::bigint WHERE char_id=$1 AND contact_id=ANY($2)"
+    };
+    ex.execute(sql, &[&char_id, &ids, &mask]).await
 }

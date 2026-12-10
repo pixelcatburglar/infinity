@@ -30,6 +30,7 @@ async fn activate(c: &mut Client, call: &Call<'_>) -> CallResult {
                 .map(|(_, room, index)| (site.clone(), *room, *index))).ok_or_else(refused)?
     };
     let definition = definition(&site)?;
+    if !instances::active(&site) { return Err(refused()); }
     let gate = definition.room(room_id).and_then(|room| room.gates.get(gate_index)).ok_or_else(refused)?;
     if gate.requires_clear && definition.waves.iter().any(|wave| wave.room == room_id && !site.run.cleared.contains(&wave.key)) {
         return Err(notify_error(messages::exploration::GATE_LOCKED));
@@ -52,6 +53,7 @@ async fn activate(c: &mut Client, call: &Call<'_>) -> CallResult {
             return Err(user_error(messages::MSG_DUN_GATE_TOO_FAR_AWAY, vec![("maxdist".into(), Value::Float(gate.range))]));
         }
         if (!gate.allowed_types.is_empty() && !gate.allowed_types.contains(&hull.type_id))
+            || (!gate.allowed_groups.is_empty() && hull.group_id.is_none_or(|group| !gate.allowed_groups.contains(&group)))
             || (!gate.allowed_races.is_empty() && hull.race_id.is_none_or(|race| !gate.allowed_races.contains(&race))) {
             return Err(user_error(messages::MSG_DUN_SHIP_CANNOT_WARP, Vec::new()));
         }
@@ -88,7 +90,8 @@ async fn current(c: &Client) -> CallResult {
         let definition = definition(&site)?;
         if let Some(room) = definition.rooms.iter().find(|room| (0..3).all(|axis|
             position[axis] >= site.pos[axis] + room.bounds[0][axis] && position[axis] <= site.pos[axis] + room.bounds[1][axis])) {
-            return Ok(Value::tuple([Value::Int(definition.id), Value::Int(room.id), Value::Int(site.id), Value::Dict(Vec::new())]));
+            let instance = super::instances::identifier_for(&site);
+            return Ok(Value::tuple([Value::Int(definition.id), Value::Int(room.id), instance, super::instances::values(&site, &definition)]));
         }
     }
     Ok(Value::None)

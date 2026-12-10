@@ -35,7 +35,7 @@ async fn consumed_reservation_never_resurrects_charges() {
         // Reservation whose weapon and source both live inside the doomed tree:
         // deleting the tree consumes the row, so a late completion finds
         // nothing and loads no charges.
-        let doomed = pending_reloads::insert(&db, owner, ship, module, flag, charge_type, 3, FLAG_CARGO, ship).await.unwrap();
+        let doomed = pending_reloads::insert(&db, owner, ship, module, flag, charge_type, 3, FLAG_CARGO, ship, None).await.unwrap();
         let lost_sde = sde.clone();
         db.transaction(|tx, _: &mut Outbox| {
             let sde = lost_sde.clone();
@@ -47,7 +47,7 @@ async fn consumed_reservation_never_resurrects_charges() {
         assert!(loading::load_items(&db, ItemQuery::Id(ship)).await.unwrap().is_empty());
         assert!(pending_reloads::take(&db, doomed).await.unwrap().is_none(), "the loss consumed the reservation row");
         let (notify, mut rx) = tokio::sync::mpsc::unbounded_channel();
-        let load = PendingLoad { owner: f.owner, reload_ids: vec![doomed], external_sources: vec![], external_facts: vec![], load: (module, flag, charge_type, 3, 0) };
+        let load = PendingLoad { owner: f.owner, reload_ids: vec![doomed], external_sources: vec![], external_facts: vec![], load: (module, flag, charge_type, 3, 0, None) };
         apply_loads(&f.db, &f.world, &notify, f.ship, vec![load]).await.unwrap();
         assert_eq!(loaded(&f.db, f.ship, flag).await.unwrap(), None, "a consumed reservation must not resurrect charges");
         assert!(rx.try_recv().is_err());
@@ -77,13 +77,13 @@ async fn external_batch_refuses_any_missing_reservation_while_internal_batch_ski
         let (notify, mut rx) = tokio::sync::mpsc::unbounded_channel();
         // Physical-external batch: removing either row refuses the whole batch.
         for remove_physical in [true, false] {
-            let physical = pending_reloads::insert(&f.db, f.owner, f.ship, module, flag, charge_type, 2, FLAG_CARGO, source).await.unwrap();
-            let native = pending_reloads::insert(&f.db, f.owner, f.ship, module, flag, charge_type, 1, FLAG_CARGO, f.ship).await.unwrap();
+            let physical = pending_reloads::insert(&f.db, f.owner, f.ship, module, flag, charge_type, 2, FLAG_CARGO, source, None).await.unwrap();
+            let native = pending_reloads::insert(&f.db, f.owner, f.ship, module, flag, charge_type, 1, FLAG_CARGO, f.ship, None).await.unwrap();
             let fact = pending_reloads::for_ship(&f.db, f.ship).await.unwrap().into_iter().find(|row| row.reload_id == physical).unwrap();
             let before = pending_reloads::for_ship(&f.db, f.ship).await.unwrap();
             if remove_physical { pending_reloads::take(&f.db, physical).await.unwrap(); }
             else { pending_reloads::take(&f.db, native).await.unwrap(); }
-            let load = PendingLoad { owner: f.owner, reload_ids: vec![physical, native], external_sources: vec![source], external_facts: vec![fact], load: (module, flag, charge_type, 3, 0) };
+            let load = PendingLoad { owner: f.owner, reload_ids: vec![physical, native], external_sources: vec![source], external_facts: vec![fact], load: (module, flag, charge_type, 3, 0, None) };
             assert!(apply_loads(&f.db, &f.world, &notify, f.ship, vec![load]).await.is_err(), "a missing row in an external batch must refuse");
             assert!(pending_reloads::for_ship(&f.db, f.ship).await.unwrap() == if remove_physical { vec![before.into_iter().find(|row| row.reload_id == native).unwrap()] } else { vec![before.into_iter().find(|row| row.reload_id == physical).unwrap()] }, "the surviving reservation row must stay untouched");
             assert_eq!(loaded(&f.db, f.ship, flag).await.unwrap(), None);
@@ -92,12 +92,12 @@ async fn external_batch_refuses_any_missing_reservation_while_internal_batch_ski
         }
         // No physical external route: missing rows are skipped and the surviving
         // internal row still completes without resurrecting anything.
-        let gone = pending_reloads::insert(&f.db, f.owner, f.ship, module, flag, charge_type, 2, FLAG_CARGO, f.ship).await.unwrap();
-        let kept = pending_reloads::insert(&f.db, f.owner, f.ship, module, flag, charge_type, 4, FLAG_CARGO, f.ship).await.unwrap();
+        let gone = pending_reloads::insert(&f.db, f.owner, f.ship, module, flag, charge_type, 2, FLAG_CARGO, f.ship, None).await.unwrap();
+        let kept = pending_reloads::insert(&f.db, f.owner, f.ship, module, flag, charge_type, 4, FLAG_CARGO, f.ship, None).await.unwrap();
         pending_reloads::take(&f.db, gone).await.unwrap();
-        let load = PendingLoad { owner: f.owner, reload_ids: vec![gone, kept], external_sources: vec![], external_facts: vec![], load: (module, flag, charge_type, 4, 0) };
+        let load = PendingLoad { owner: f.owner, reload_ids: vec![gone, kept], external_sources: vec![], external_facts: vec![], load: (module, flag, charge_type, 4, 0, None) };
         apply_loads(&f.db, &f.world, &notify, f.ship, vec![load]).await.unwrap();
-        assert_eq!(loaded(&f.db, f.ship, flag).await.unwrap(), Some((charge_type, 4)));
+        assert_eq!(loaded(&f.db, f.ship, flag).await.unwrap(), Some((charge_type, 4, None)));
         assert!(pending_reloads::for_ship(&f.db, f.ship).await.unwrap().is_empty());
         infinity_storage::dao::items::combat::delete_charge(&f.db, f.ship, flag).await.unwrap();
         // Recovery must not resurrect charges for a ship whose reservation is
@@ -130,7 +130,7 @@ async fn loss_preparation_takes_hulls_before_nonhulls_across_source_ancestry() {
         let source_box = transfers::insert(&f.db, box_type, f.owner, other_hull, FLAG_CARGO, 1).await.unwrap();
         f.db.execute("UPDATE game.items SET singleton=true WHERE item_id=$1", &[&source_box]).await.unwrap();
         let source_stack = transfers::insert(&f.db, cargo_type, f.owner, source_box, FLAG_CARGO, 4).await.unwrap();
-        pending_reloads::insert(&f.db, f.owner, f.ship, f.ship, 1, cargo_type, 1, FLAG_CARGO, source_stack).await.unwrap();
+        pending_reloads::insert(&f.db, f.owner, f.ship, f.ship, 1, cargo_type, 1, FLAG_CARGO, source_stack, None).await.unwrap();
         // Hold the newest hull's row to prove the fence acquires every hull
         // before touching a nonhull row anywhere in the request set.
         let config = crate::tests::database::test_database().to_pg_config().unwrap();

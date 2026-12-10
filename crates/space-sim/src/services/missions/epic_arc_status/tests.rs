@@ -5,7 +5,7 @@ use crate::services::tests::{client, fixture};
 async fn availability(c: &mut Client, agent: i64, expected: bool) {
     let args = [Value::Int(agent)];
     let kwargs = Value::None;
-    let call = Call { service: "epicArcStatus", method: "AgentHasEpicMissionsForCharacter", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+    let call = Call { request: None, service: "epicArcStatus", method: "AgentHasEpicMissionsForCharacter", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
     let before = fixture::mission_fingerprint(&c.db, c.session.int("charid").unwrap()).await.unwrap();
     let result = crate::services::dispatch(c, &call).await.unwrap();
     assert_eq!(marshal::loads(&marshal::dumps(&result)).unwrap(), Value::Bool(expected));
@@ -66,19 +66,19 @@ async fn availability_uses_character_progress_without_mutation() {
         availability(&mut c, branch.2, false).await;
         let kwargs = Value::None;
         let qa_args = [Value::Int(target_agent)];
-        let qa = Call { service: "agentMgr", method: "GetPlausibleMissionIDs", args: &qa_args, kwargs: &kwargs, bound: false, bind_params: None };
+        let qa = Call { request: None, service: "agentMgr", method: "GetPlausibleMissionIDs", args: &qa_args, kwargs: &kwargs, bound: false, bind_params: None };
         let value = crate::services::dispatch(&mut c, &qa).await.unwrap();
         assert_eq!(marshal::loads(&marshal::dumps(&value)).unwrap(), Value::list([]));
         let bad = [Value::str("bad")];
         for args in [&[][..], &bad[..]] {
-            let call = Call { service: "epicArcStatus", method: "AgentHasEpicMissionsForCharacter", args, kwargs: &kwargs, bound: false, bind_params: None };
+            let call = Call { request: None, service: "epicArcStatus", method: "AgentHasEpicMissionsForCharacter", args, kwargs: &kwargs, bound: false, bind_params: None };
             assert!(matches!(crate::services::dispatch(&mut c, &call).await, Err(CallError::User { .. })));
         }
         let arg = [Value::Int(target_agent)];
-        let call = Call { service: "epicArcStatus", method: "AgentHasEpicMissionsForCharacter", args: &arg, kwargs: &kwargs, bound: false, bind_params: None };
+        let call = Call { request: None, service: "epicArcStatus", method: "AgentHasEpicMissionsForCharacter", args: &arg, kwargs: &kwargs, bound: false, bind_params: None };
         c.session.apply(vec![("charid", Value::None)]);
         assert!(matches!(crate::services::dispatch(&mut c, &call).await, Err(CallError::User { .. })));
-        let unknown = Call { service: "epicArcStatus", method: "Unknown", args: &arg, kwargs: &kwargs, bound: false, bind_params: None };
+        let unknown = Call { request: None, service: "epicArcStatus", method: "Unknown", args: &arg, kwargs: &kwargs, bound: false, bind_params: None };
         assert!(dispatch(&c, &unknown).await.is_none());
     }).await;
     fixture::cleanup(&db, f).await.unwrap();

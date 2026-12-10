@@ -18,6 +18,7 @@ impl std::error::Error for StalePlan {}
 pub(crate) enum TransitionKind {
     Deployed, Claimed, Transferred, Neutralized, DestructRequested,
     DestructCancelled, DestructFinished, RecoveryCancelled,
+    CampaignDestroyed,
 }
 
 impl TransitionKind {
@@ -31,6 +32,7 @@ impl TransitionKind {
             Self::DestructCancelled => "destruct_cancelled",
             Self::DestructFinished => "destruct_finished",
             Self::RecoveryCancelled => "recovery_cancelled",
+            Self::CampaignDestroyed => "campaign_destroyed",
         }
     }
 }
@@ -63,7 +65,7 @@ pub(crate) struct HubPublication {
     pub capture: Option<CaptureRow>,
 }
 
-/// Current alliance policy and whether its capital system changed in this commit.
+/// Current alliance policy and whether its current/pending capital projection changed.
 #[derive(Clone, Debug)]
 pub(crate) struct CapitalPublication {
     pub policy: PolicyRow,
@@ -71,8 +73,11 @@ pub(crate) struct CapitalPublication {
 }
 
 impl CapitalPublication {
-    pub(crate) fn new(policy: PolicyRow, previous: Option<i64>) -> Self {
-        let changed = policy.current_capital_system != previous;
+    pub(crate) fn new(policy: PolicyRow, previous: &PolicyRow) -> Self {
+        let changed = policy.current_capital_system != previous.current_capital_system
+            || policy.pending_capital_system != previous.pending_capital_system
+            || policy.pending_capital_epoch != previous.pending_capital_epoch
+            || policy.pending_effective_at != previous.pending_effective_at;
         Self { policy, changed }
     }
 }
@@ -84,6 +89,17 @@ pub(crate) struct CommittedPublication {
     pub capitals: Vec<CapitalPublication>,
     /// Committed development-index rows carried by the same outbox variant.
     pub development: Vec<DevelopmentPublication>,
+    pub windows: Vec<infinity_storage::dao::sovereignty::windows::WindowRow>,
+    pub nodes: Vec<NodePublication>,
+    pub removed_nodes: Vec<(i64, i64)>,
+    pub campaigns: Vec<infinity_storage::dao::sovereignty::campaigns::CampaignRow>,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct NodePublication {
+    pub node: infinity_storage::dao::sovereignty::nodes::NodeRow,
+    pub campaign: infinity_storage::dao::sovereignty::campaigns::CampaignRow,
+    pub capture: CaptureRow,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

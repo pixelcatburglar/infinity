@@ -1,4 +1,4 @@
-//! Immutable checkpoint batches for actor-owned combat aggregates.
+//! Immutable checkpoint batches for actor-owned combat, mining and warp facts.
 //! These server facts have no client protocol; conversion to events runs on the
 //! checkpoint worker, without database access or live world state.
 
@@ -52,6 +52,11 @@ impl CombatFacts {
                 }
             }
         }
+        let scramble_count = count - row_count;
+        let mining_count = self.mining.rows.values().filter(|row| row.at > 0 && row.reservations == 0).count();
+        count = count.checked_add(mining_count).ok_or(Refusal::Overflow)?;
+        let action_count = self.action_slots.iter().flatten().filter(|slot| slot.accepted && slot.released && slot.batch.is_none()).count();
+        count = count.checked_add(action_count).ok_or(Refusal::Overflow)?;
         if count == 0 { return Ok(None); }
         if self.batches.len() >= self.handle_capacity { return Err(Refusal::Full); }
         let next_batch = self.next_batch.checked_add(1).ok_or(Refusal::Overflow)?;
@@ -59,7 +64,7 @@ impl CombatFacts {
         u32::try_from(count - 1).map_err(|_| Refusal::Overflow)?;
         let batch = self.next_batch;
         let mut rows = Vec::with_capacity(row_count);
-        let mut scrambles = Vec::with_capacity(count - row_count);
+        let mut scrambles = Vec::with_capacity(scramble_count);
         for slot in self.slots.iter_mut().flatten() {
             if slot.reservations != 0 || slot.sum.occurrences() == 0 { continue; }
             let active_until = match slot.state {
@@ -79,8 +84,11 @@ impl CombatFacts {
             let ordinal = (row_count + scrambles.len()) as u32;
             scrambles.push(CapturedScramble { segment, ordinal });
         }
+        let mut mining = Vec::with_capacity(mining_count);
+        mining.extend(self.mining.rows.extract_if(|_, row| row.at > 0 && row.reservations == 0).map(|(_, row)| row));
         self.dirty_unsealed_keys -= count;
-        let captured = Arc::new(CapturedFacts { runtime_epoch: self.runtime_epoch, system_id: self.system_id, batch, rows, scrambles });
+        let actions = self.capture_actions(batch, rows.len() + scrambles.len() + mining.len() * 2, action_count);
+        let captured = Arc::new(CapturedFacts { runtime_epoch: self.runtime_epoch, system_id: self.system_id, batch, rows, scrambles, mining, actions });
         self.batches.insert(batch, Arc::clone(&captured));
         self.next_batch = next_batch;
         self.next_slice = next_slice;
@@ -111,6 +119,8 @@ impl CombatFacts {
             self.scrambles.free.push(index);
             self.live_key_count -= 1;
         }
+        self.live_key_count -= captured.mining.len();
+        self.ack_actions(batch);
         true
     }
 }
@@ -121,7 +131,7 @@ impl CapturedFacts {
 
     /// Convert frozen rows only on the checkpoint worker, outside the actor.
     pub(crate) fn events(&self) -> Vec<CapturedEvent> {
-        let mut events = Vec::with_capacity(self.rows.len() + self.scrambles.len());
+        let mut events = Vec::with_capacity(self.rows.len() + self.scrambles.len() + self.mining.len() * 2 + self.actions.len());
         events.extend(self.rows.iter().map(|row| {
             let key = row.key;
             let ordinal = i64::from(row.ordinal);
@@ -157,6 +167,31 @@ impl CapturedFacts {
                 source: source.entity, target: segment.target, module_id: source.module_id, effect_id: source.effect_id, slices, intervals };
             CapturedEvent { identity, ordinal, event }
         }));
+        for row in &self.mining {
+            let mut append = |event| {
+                let ordinal = events.len() as i64;
+                let identity = CapturedIdentity { runtime_epoch: self.runtime_epoch, system_id: self.system_id, batch: self.batch, ordinal, slice: 0 };
+                events.push(CapturedEvent { identity, ordinal, event });
+            };
+            match row.key {
+                super::mining::Key::Mining(char_id, ship_id, module_id) => {
+                    if row.activations > 0 {
+                        append(GameEvent::MiningLaserActivated { char_id, ship_id, module_id, activation_count: row.activations, occurred_at: row.at });
+                    }
+                    if row.cycles > 0 {
+                        append(GameEvent::MiningCyclesCompleted { char_id, cycle_count: row.cycles, occurred_at: row.at });
+                    }
+                }
+                super::mining::Key::Warp(_) => {
+                    let warp = row.warp.clone().expect("completed warp");
+                    if let (Some(site_id), GameEvent::WarpCompleted { char_id, system_id, occurred_at, .. }) = (row.site, &warp) {
+                        append(GameEvent::DistributionSiteEntered { char_id: *char_id, site_id, system_id: *system_id, occurred_at: *occurred_at });
+                    }
+                    append(warp);
+                }
+            }
+        }
+        events.extend(self.action_events());
         events
     }
 }

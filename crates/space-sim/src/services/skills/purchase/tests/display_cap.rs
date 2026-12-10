@@ -32,13 +32,13 @@ async fn bound_purchase_debits_exact_balance_even_above_client_display_cap() {
             let initial_amount = infinity_core::isk::IskAmount::parse_decimal(&initial).unwrap();
             assert_eq!(characters::set(&test_db, f.character, initial_amount).await.unwrap(), infinity_storage::dao::wallets::WalletMutation::Applied(initial_amount));
             let kwargs = Value::None;
-            let cash_call = infinity_service::call::Call { service: "account", method: "GetCashBalance", args: &[], kwargs: &kwargs, bound: false, bind_params: None };
+            let cash_call = infinity_service::call::Call { request: None, service: "account", method: "GetCashBalance", args: &[], kwargs: &kwargs, bound: false, bind_params: None };
             let cash_before = crate::services::dispatch(&mut c, &cash_call).await.unwrap();
             let before: String = test_db.query_one("SELECT balance::text AS exact FROM game.characters WHERE character_id=$1", &[&f.character]).await.unwrap().get("exact");
             let books_before: i64 = test_db.query_one("SELECT count(*) AS n FROM game.items WHERE owner_id=$1 AND type_id=$2", &[&f.character, &skill]).await.unwrap().get("n");
             assert_eq!(books_before, 0);
             let args = [Value::list([Value::Int(i64::from(skill))])];
-            let call = infinity_service::call::Call { service: super::super::super::SKILL_HANDLER, method: "PurchaseSkills", args: &args, kwargs: &kwargs, bound: true, bind_params: None };
+            let call = infinity_service::call::Call { request: None, service: super::super::super::SKILL_HANDLER, method: "PurchaseSkills", args: &args, kwargs: &kwargs, bound: true, bind_params: None };
             let response = super::super::super::dispatch(&mut c, &call).await.unwrap().unwrap();
             assert_eq!(response, Value::list([Value::Int(i64::from(skill))]));
             let exact_price = infinity_core::isk::IskAmount::from_isk(price).unwrap().decimal();
@@ -48,7 +48,7 @@ async fn bound_purchase_debits_exact_balance_even_above_client_display_cap() {
             let journal = test_db.query_one("SELECT j.journal_id, j.amount = -$2::text::numeric AS amount_ok, j.balance_after = $3::text::numeric AS balance_ok, j.balance_after::float8 AS balance FROM game.wallet_journal j JOIN game.wallet_accounts a ON a.account_id=j.account_id WHERE a.owner_id=$1", &[&f.character, &exact_price, &after]).await.unwrap();
             assert!(journal.get::<_, bool>("amount_ok") && journal.get::<_, bool>("balance_ok"));
             let journal_args = [Value::Int(ACCOUNT_CASH.into()), Value::None, Value::None, Value::Bool(false)];
-            let journal_call = infinity_service::call::Call { service: "account", method: "GetTransactions", args: &journal_args, kwargs: &kwargs, bound: false, bind_params: None };
+            let journal_call = infinity_service::call::Call { request: None, service: "account", method: "GetTransactions", args: &journal_args, kwargs: &kwargs, bound: false, bind_params: None };
             let native = crate::services::dispatch(&mut c, &journal_call).await.unwrap();
             let native = marshal::loads(&marshal::dumps(&native)).unwrap();
             let Value::List(rows) = native else { panic!("expected journal list") };

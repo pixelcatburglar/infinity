@@ -76,7 +76,7 @@ fn repairable_client_capture_v1() {
     let life = super::super::service_life::damage_dict(&damage);
     let row = infinity_service::items::item_row(&Item { item_id: old.get(), type_id: member.type_id, owner_id: character,
         location_id: group.destination_station, flag_id: FLAG_HANGAR, quantity: 1, singleton: true,
-        group_id: 1, category_id: 1, custom_info: None });
+        group_id: 1, category_id: 1, custom_info: None, binding_owner: None });
     let input = marshal::Value::List(vec![row.clone()]);
     let result = super::super::refurbishment_result(&[(old.get(), row)], &damage);
     let encode = |value: &marshal::Value| {

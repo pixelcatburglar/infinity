@@ -1,93 +1,76 @@
-//! Pure contract creation fee calculator, mirroring `eve/common/script/util/contractscommon.py`
-//! (`CalcContractFees` and `CalculateDeposit`) and the private override in
-//! `eve/client/script/ui/shared/neocom/contracts/createContractWnd.py` (`GetFeeTextAndAmounts`).
-//! Money, duration and effective skill levels are supplied by the caller; no tables are read.
-//! Faction-warfare fee upgrades are unsupported and treated as level zero.
-
+//! Exact-cent contract fees matching contractscommon.CalcContractFees.
+//! Client fee policy truncates base fees to whole ISK before the duration multiplier.
+//! Prices and fees are i128 cents; rates are integer millionths. No tables are read.
+//! Faction-warfare upgrades remain level zero.
 use super::TYPE_COURIER;
 
-/// `eve/common/script/util/contractscommon.py:13`: const_conSalesTax.
-const SALES_TAX_RATE: f64 = 0.01;
-/// `eve/common/script/util/contractscommon.py:89`: accounting reduction per level.
-const ACCOUNTING_RATE_REDUCTION: f64 = 0.001;
-/// `eve/common/script/util/contractscommon.py:14`: const_conSalesTaxMinimum.
-const SALES_TAX_MINIMUM: f64 = 10_000.0;
-/// `eve/common/script/util/contractscommon.py:15`: const_conSalesTaxMaximum.
-const SALES_TAX_MAXIMUM: f64 = 1_000_000_000.0;
-/// `eve/common/script/util/contractscommon.py:93`: accounting maximum reduction per level.
-const ACCOUNTING_CAP_REDUCTION: f64 = 0.1;
-/// `eve/common/script/util/contractscommon.py:16`: const_conBrokersFee.
-const BROKER_RATE: f64 = 0.004;
-/// `eve/common/script/util/contractscommon.py:95`: broker relations reduction per level.
-const BROKER_RATE_REDUCTION: f64 = 0.0002;
-/// `eve/common/script/util/contractscommon.py:17` and
-/// `eve/client/script/ui/shared/neocom/contracts/createContractWnd.py:634`: minimum and private fee.
-const BROKER_MINIMUM: f64 = 10_000.0;
-/// `eve/common/script/util/contractscommon.py:18`: const_conBrokersFeeMaximum.
-const BROKER_MAXIMUM: f64 = 100_000_000.0;
-/// `eve/common/script/util/contractscommon.py:102`: maximum reduction per broker level.
-const BROKER_CAP_REDUCTION_PER_LEVEL: f64 = 0.05;
-/// `eve/common/script/util/contractscommon.py:104`: extra-day fee multiplier.
-const BROKER_EXTRA_DAY_MULTIPLIER: f64 = 0.05;
-/// `eve/common/script/util/contractscommon.py:19`: const_conDeposit.
-const DEPOSIT_RATE: f64 = 0.01;
-/// `eve/common/script/util/contractscommon.py:20`: const_conDepositMinimum.
-const DEPOSIT_MINIMUM: f64 = 100_000.0;
-/// `eve/common/script/util/contractscommon.py:21`: const_conDepositMaximum.
-const DEPOSIT_MAXIMUM: f64 = 100_000_000.0;
-/// `eve/common/script/util/contractscommon.py:69`: courier base cost multiplier.
-const COURIER_MULTIPLIER: f64 = 0.1;
-/// `eve/common/script/util/contractscommon.py:75`: courier minimum divisor.
-const COURIER_DEPOSIT_DIVISOR: f64 = 10.0;
-/// `eve/common/script/util/contractscommon.py:86`: minutes per day.
-const MINUTES_PER_DAY: f64 = 1440.0;
+/// contractscommon rates represented in millionths, including courier's tenth multiplier.
+pub const RATE_SCALE: i128 = 1_000_000;
+/// contractscommon monetary unit and minimum/cap amounts, expressed in cents.
+const CENTS_PER_ISK: i128 = 100;
+const SALES_MINIMUM: i128 = 1_000_000;
+const SALES_MAXIMUM: i128 = 100_000_000_000;
+const BROKER_MINIMUM: i128 = 1_000_000;
+const BROKER_MAXIMUM: i128 = 10_000_000_000;
+const DEPOSIT_MINIMUM: i128 = 10_000_000;
+const DEPOSIT_MAXIMUM: i128 = 10_000_000_000;
+/// contractscommon duration units and extra-day rate (one twentieth).
+const MINUTES_PER_DAY: i128 = 1440;
+const EXTRA_DAY_DIVISOR: i128 = 20;
+/// contractscommon.const_conSalesTax and accounting's per-level rate reduction.
+const SALES_RATE: i128 = 10_000;
+const ACCOUNTING_RATE_REDUCTION: i128 = 1000;
+/// contractscommon accounting maximum reduction: one tenth per skill level.
+const ACCOUNTING_CAP_DIVISOR: i128 = 10;
+/// contractscommon.const_conBrokersFee and broker relations' per-level reduction.
+const BROKER_RATE: i128 = 4000;
+const BROKER_RATE_REDUCTION: i128 = 200;
+/// contractscommon broker maximum reduction: one twentieth per skill level.
+const BROKER_CAP_DIVISOR: i128 = 20;
+/// contractscommon.const_conDeposit, expressed in millionths.
+const DEPOSIT_RATE: i128 = 10_000;
+/// contractscommon courier fee multiplier: one tenth of the normal public fees.
+const COURIER_DIVISOR: i128 = 10;
 
 pub struct Fees {
-    pub sales_tax: f64,
-    pub sales_tax_rate: f64,
-    pub sales_tax_maximum: f64,
-    pub brokers_fee: f64,
-    pub deposit: f64,
+    pub sales_tax: i128,
+    pub sales_tax_rate: i128,
+    pub sales_tax_maximum: i128,
+    pub brokers_fee: i128,
+    pub deposit: i128,
 }
 
-/// Apply the creation-time tax rate and maximum to a sale, including the client minimum.
-/// A zero rate represents a private contract and is exempt from tax.
-pub fn sales_tax_amount(base: f64, rate: f64, maximum: f64) -> f64 {
-    if rate == 0.0 {
-        return 0.0;
-    }
-    (base * rate).max(SALES_TAX_MINIMUM).min(maximum).trunc()
+// Cap before multiplication so even numeric(36,2)'s maximum cannot overflow.
+// All rates are nonnegative integer millionths and every cap is a whole ISK.
+fn base_fee(base: i128, rate: i128, minimum: i128, maximum: i128) -> i128 {
+    if rate == 0 { return 0; }
+    let capped = base.min(maximum * RATE_SCALE / rate + RATE_SCALE);
+    (capped * rate / RATE_SCALE).max(minimum).min(maximum) / CENTS_PER_ISK * CENTS_PER_ISK
 }
 
-/// Caller supplies a supported contract kind, finite nonnegative money and skill levels 0..=5.
-pub fn calculate(
-    kind: i32,
-    private: bool,
-    price: f64,
-    reward: f64,
-    minutes: i128,
-    accounting: i32,
-    broker_relations: i32,
-) -> Fees {
+/// Apply creation-time tax terms; private contracts have rate zero.
+pub fn sales_tax_amount(base: i128, rate: i128, maximum: i128) -> i128 {
+    base_fee(base, rate, SALES_MINIMUM, maximum)
+}
+
+/// Caller validates nonnegative cents, supported kind and skill levels 0..=5.
+pub fn calculate(kind: i32, private: bool, price: i128, reward: i128, minutes: i128, accounting: i32, broker_relations: i32) -> Fees {
     if private {
-        return Fees { sales_tax: 0.0, sales_tax_rate: 0.0, sales_tax_maximum: 0.0, brokers_fee: BROKER_MINIMUM, deposit: 0.0 };
+        return Fees { sales_tax: 0, sales_tax_rate: 0, sales_tax_maximum: 0, brokers_fee: BROKER_MINIMUM, deposit: 0 };
     }
-
     let base = price.max(reward);
-    let multiplier = if kind == TYPE_COURIER { COURIER_MULTIPLIER } else { 1.0 };
-    let additional_days = ((minutes as f64 / MINUTES_PER_DAY).trunc()) - 1.0;
-    let sales_tax_rate = (SALES_TAX_RATE - f64::from(accounting) * ACCOUNTING_RATE_REDUCTION) * multiplier;
-    let sales_tax_maximum = SALES_TAX_MAXIMUM * (1.0 - f64::from(accounting) * ACCOUNTING_CAP_REDUCTION);
+    let divisor = if kind == TYPE_COURIER { COURIER_DIVISOR } else { 1 };
+    let sales_tax_rate = (SALES_RATE - i128::from(accounting) * ACCOUNTING_RATE_REDUCTION) / divisor;
+    let sales_tax_maximum = SALES_MAXIMUM * (ACCOUNTING_CAP_DIVISOR - i128::from(accounting)) / ACCOUNTING_CAP_DIVISOR;
     let sales_tax = sales_tax_amount(base, sales_tax_rate, sales_tax_maximum);
-    let broker_rate = (BROKER_RATE - f64::from(broker_relations) * BROKER_RATE_REDUCTION) * multiplier;
-    let broker_cap = BROKER_MAXIMUM * (1.0 - f64::from(broker_relations) * BROKER_CAP_REDUCTION_PER_LEVEL);
-    let brokers_fee = (base * broker_rate).max(BROKER_MINIMUM).min(broker_cap).trunc()
-        * (1.0 + additional_days * BROKER_EXTRA_DAY_MULTIPLIER);
-    let deposit_minimum = if kind == TYPE_COURIER { DEPOSIT_MINIMUM / COURIER_DEPOSIT_DIVISOR } else { DEPOSIT_MINIMUM };
-    let deposit = (base * (DEPOSIT_RATE * multiplier)).max(deposit_minimum).min(DEPOSIT_MAXIMUM).trunc();
-
+    let broker_rate = (BROKER_RATE - i128::from(broker_relations) * BROKER_RATE_REDUCTION) / divisor;
+    let broker_cap = BROKER_MAXIMUM * (BROKER_CAP_DIVISOR - i128::from(broker_relations)) / BROKER_CAP_DIVISOR;
+    let broker = base_fee(base, broker_rate, BROKER_MINIMUM, broker_cap);
+    let duration = EXTRA_DAY_DIVISOR + minutes / MINUTES_PER_DAY - 1;
+    // Whole-ISK truncation above is required by the client, then duration is exact cents.
+    let brokers_fee = broker * duration / EXTRA_DAY_DIVISOR;
+    let deposit = base_fee(base, DEPOSIT_RATE / divisor, DEPOSIT_MINIMUM / divisor, DEPOSIT_MAXIMUM);
     Fees { sales_tax, sales_tax_rate, sales_tax_maximum, brokers_fee, deposit }
 }
 
-#[cfg(test)]
-mod tests;
+#[cfg(test)] mod tests;

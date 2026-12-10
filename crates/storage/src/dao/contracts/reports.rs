@@ -38,7 +38,7 @@ pub async fn escrow(ex: &(impl Executor + ?Sized), me: i64, auction: i32, outsta
               quantities AS (SELECT ci.type_id, sum(ci.quantity::float8) AS quantity FROM game.contract_items ci
                   JOIN game.contracts k USING (contract_id)
                   WHERE (CASE WHEN k.for_corp THEN k.issuer_corp_id ELSE k.issuer_id END) = $1 AND ci.in_crate AND k.status IN ($3, $4) GROUP BY ci.type_id)
-         SELECT isk.isk, quantities.type_id, quantities.quantity FROM isk LEFT JOIN quantities ON true",
+         SELECT isk.isk::float8 AS isk, quantities.type_id, quantities.quantity FROM isk LEFT JOIN quantities ON true",
         &[&me, &auction, &outstanding, &in_progress],
     ).await?;
     let mut escrow = Escrow { isk: 0.0, items: Vec::new() };

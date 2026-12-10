@@ -1,12 +1,14 @@
-//! Actor-owned bounded aggregates for accepted combat effects.
-//! The client supplies no ledger protocol. Facts remain in memory until the
-//! existing system checkpoint journals them; no timer, database, or Lua runs here.
+//! Actor-owned bounded aggregates and complete per-action combat facts, plus
+//! mining counters and natural-warp terminals. Aggregate keys and action slots
+//! share one admission budget; checkpoint workers alone allocate journal DTOs.
 
 pub(crate) mod boundaries;
 mod capture;
 pub(crate) use capture::CapturedEvent;
 mod lethal;
+mod actions;
 mod replay;
+mod mining;
 pub(crate) mod reservation;
 pub(crate) mod scramble;
 
@@ -19,6 +21,7 @@ use infinity_service::facts::FactContext;
 use boundaries::Boundaries;
 use replay::Replay;
 use scramble::{CapturedScramble, ScrambleStore};
+use actions::{ActionSlot, CapturedActions};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct CombatSource {
@@ -84,6 +87,7 @@ struct CapturedRow {
 }
 pub(super) struct CapturedFacts {
     runtime_epoch: u64, system_id: i64, batch: u64, rows: Vec<CapturedRow>, scrambles: Vec<CapturedScramble>,
+    mining: Vec<mining::Row>, actions: Vec<CapturedActions>,
 }
 pub(super) struct CombatFacts {
     runtime_epoch: u64, system_id: i64, key_capacity: usize, handle_capacity: usize,
@@ -92,6 +96,9 @@ pub(super) struct CombatFacts {
     batches: HashMap<u64, Arc<CapturedFacts>>, scope_cleanup_needed: bool, scrambles: ScrambleStore,
     /// Incoming receipts, not yet visible as qualification scopes.
     arrival_scopes: HashMap<i64, boundaries::Boundary>,
+    mining: mining::Store,
+    action_slots: Vec<Option<ActionSlot>>,
+    free_actions: Vec<usize>,
 }
 impl CombatFacts {
     pub fn new(runtime_epoch: u64, system_id: i64, key_capacity: usize, handle_capacity: usize) -> Self {
@@ -100,7 +107,8 @@ impl CombatFacts {
             free_slots: Vec::with_capacity(key_capacity), live_key_count: 0, dirty_unsealed_keys: 0,
             next_slice: 0, next_batch: 0, boundaries: Boundaries::new(),
             replay: Replay::new(key_capacity), batches: HashMap::with_capacity(handle_capacity), scope_cleanup_needed: false,
-            scrambles: ScrambleStore::default(), arrival_scopes: Default::default() }
+            scrambles: ScrambleStore::default(), arrival_scopes: Default::default(), mining: Default::default(),
+            action_slots: Vec::with_capacity(key_capacity), free_actions: Vec::with_capacity(key_capacity) }
     }
     pub fn runtime_epoch(&self) -> u64 { self.runtime_epoch }
     pub fn is_dirty(&self) -> bool { self.dirty_unsealed_keys != 0 }
@@ -113,6 +121,7 @@ impl CombatFacts {
     /// `batch_count` do not cover. Read-only; used by the NPC sleep admission.
     pub(in crate::space) fn has_pending_attempts(&self) -> bool {
         self.replay.has_pending_attempts() || self.slots.iter().flatten().any(|slot| slot.reservations != 0)
+            || self.action_slots.iter().flatten().any(|slot| slot.batch.is_none() && !slot.accepted)
     }
     pub fn register_source(&mut self, activation: [u8; 16], generation: u64, first_sequence: u64) -> Result<(), Refusal> {
         if u64::from_be_bytes(activation[8..].try_into().expect("fixed activation")) != generation { return Err(Refusal::Invalid); }

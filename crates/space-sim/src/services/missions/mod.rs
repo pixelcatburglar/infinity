@@ -26,6 +26,10 @@
 //! clear of planets.
 //! Operators configure basic mission rewards, site placement and NPC spawn distances.
 //! Epic arc rewards continue to come from mission data.
+//! Space-agent links use persistent server-placed scenes, not mission sites.
+//! Career completion queries report false until career-chain progression is supported.
+//! Research agents expose persistent, lazily accrued projects and datacore exchanges;
+//! their dialogue never enters ordinary delivery or epic-arc mission selection.
 mod agent_mgr;
 mod epic_arc_status;
 pub(crate) mod gm;
@@ -33,6 +37,8 @@ mod mechanics;
 mod mission_tracker_mgr;
 mod sites;
 mod runtime;
+mod space_agents;
+mod research;
 
 use mechanics::*;
 use sites::{despawn, ensure_site, objective_done};
@@ -55,11 +61,11 @@ use std::sync::{Mutex, OnceLock};
 use tracing::info;
 use infinity_social::missions::{Agent, Kind, Mission, STATE_OFFERED, STATE_ACCEPTED};
 #[cfg(all(test, feature = "tests-content"))]
-use infinity_social::missions::TYPE_CREDITS;
+use infinity_core::consts::TYPE_CREDITS;
 use infinity_social::missions::protocol::*;
 
 /// Owner of mission NPCs from dungeons without a faction (Guristas Pirates).
-const GENERIC_NPC_CORP: i64 = 1000127;
+pub(crate) const GENERIC_NPC_CORP: i64 = 1000127;
 /// A ship this close to a site's centre (m) is in it.
 const SITE_RADIUS: f64 = 100_000.0;
 /// Server design: fallback station radius in metres when its ball is unavailable.
@@ -102,3 +108,6 @@ pub async fn dispatch(c: &mut Client, call: &Call<'_>) -> Option<CallResult> {
 }
 
 #[cfg(all(test, feature = "tests-content"))] mod tests;
+#[cfg(all(test, feature = "tests-social"))]
+#[path = "tests/project_fixture.rs"]
+pub(in crate::services) mod project_fixture;

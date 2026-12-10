@@ -1,0 +1,43 @@
+{
+  "version": "mercenary-activities-r1",
+  "generation_seconds": 259200,
+  "capacity": 3,
+  "expiry_seconds": 345600,
+  "reward_version": "mercenary-activities-reward-r1",
+  "development_impact": 10,
+  "anarchy_impact": -20,
+  "infomorph_bonus": 350,
+  "entry_type": 10124,
+  "gate_type": 17831,
+  "beacon_type": 86239,
+  "gate_range": 2500.0,
+  "gate_position": [0.0, 0.0, 7500.0],
+  "beacon_position": [0.0, 6000.0, 0.0],
+  "arrival": [0.0, 0.0, -6000.0],
+  "combat_origin": [10000000.0, 0.0, 0.0],
+  "bounds": [[-150000.0, -150000.0, -150000.0], [150000.0, 150000.0, 150000.0]],
+  "wave_position": [6000.0, 3000.0, -6000.0],
+  "member_spacing": 6000.0,
+  "templates": [
+    {
+      "dungeon_id": 12356, "name_id": 872442, "description_id": 872443, "dungeon_name_id": 871012, "lobby": 30600, "combat_room": 30601, "npc_corporation": 1000162,
+      "waves": [[{"type_id": 86604, "count": 2}], [{"type_id": 86605, "count": 2}], [{"type_id": 86606, "count": 1}], [{"type_id": 86607, "count": 1}]],
+      "boss_loot": {"npc_type": 86607, "type_id": 85746, "quantity": 1, "chance": 1.0}
+    },
+    {
+      "dungeon_id": 12367, "name_id": 872444, "description_id": 872445, "dungeon_name_id": 871459, "lobby": 30615, "combat_room": 30616, "npc_corporation": 1000287,
+      "waves": [[{"type_id": 86448, "count": 2}], [{"type_id": 86451, "count": 2}], [{"type_id": 86512, "count": 2}], [{"type_id": 86454, "count": 1}]],
+      "boss_loot": {"npc_type": 86454, "type_id": 85746, "quantity": 1, "chance": 1.0}
+    },
+    {
+      "dungeon_id": 12368, "name_id": 872446, "description_id": 872447, "dungeon_name_id": 871465, "lobby": 30618, "combat_room": 30617, "npc_corporation": 1000274,
+      "waves": [[{"type_id": 86477, "count": 2}], [{"type_id": 86482, "count": 2}], [{"type_id": 86490, "count": 1}], [{"type_id": 86703, "count": 1}]],
+      "boss_loot": {"npc_type": 86703, "type_id": 85746, "quantity": 1, "chance": 1.0}
+    },
+    {
+      "dungeon_id": 12369, "name_id": 872448, "description_id": 872449, "dungeon_name_id": 871467, "lobby": 30619, "combat_room": 30620, "npc_corporation": 1000161,
+      "waves": [[{"type_id": 86458, "count": 2}], [{"type_id": 86460, "count": 2}], [{"type_id": 86461, "count": 1}], [{"type_id": 86462, "count": 1}]],
+      "boss_loot": {"npc_type": 86462, "type_id": 85746, "quantity": 1, "chance": 1.0}
+    }
+  ]
+}

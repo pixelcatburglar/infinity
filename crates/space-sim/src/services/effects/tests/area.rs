@@ -177,7 +177,7 @@ async fn bomb_flies_before_dealing_raw_damage_to_launcher_and_consumes_one_charg
         let mut cycle = fixture::BombCycle::new(cx, module_id, weapon, delay);
         cycle.start().await.expect("bomb cycle");
         test_world.flush_positions().await.unwrap();
-        assert_eq!(loaded(&test_db, f.ship, FLAG_HI_SLOT_FIRST).await.ok().unwrap(), Some((ammo, 1)));
+        assert_eq!(loaded(&test_db, f.ship, FLAG_HI_SLOT_FIRST).await.ok().unwrap(), Some((ammo, 1, None)));
         crate::services::crimewatch::control::set_safety(&test_db, &test_world, f.character,
             crate::services::crimewatch::control::SafetyLevel::Full).await.unwrap();
         assert_eq!(test_world.ball(1, f.ship).await.unwrap().health[0], 1.0);
@@ -353,7 +353,7 @@ async fn vorton_spends_one_charge_and_limits_arcs_around_primary() {
         }).await.expect("vorton damage reports");
         assert_eq!(reports.len(), 2);
         test_world.flush_positions().await.unwrap();
-        assert_eq!(loaded(&test_db, f.ship, FLAG_HI_SLOT_FIRST).await.ok().unwrap(), Some((ammo, 1)));
+        assert_eq!(loaded(&test_db, f.ship, FLAG_HI_SLOT_FIRST).await.ok().unwrap(), Some((ammo, 1, None)));
         for (index, id) in ids.into_iter().enumerate() {
             let ball = test_world.ball(1, id).await.unwrap();
             let fraction = npc_health_fraction(&ball, 0).unwrap();
@@ -569,7 +569,7 @@ async fn defender_no_target_preserves_loaded_charge_and_permit() {
         nominal_start: 0, other: None, repair_amount: 0.0, illegal: false, source_membership: None, target_type: None, inputs: Default::default() };
     cycle = fixture::capture_cycle(cycle).await;
     assert!(matches!(behaviors::on_cycle_start(&cx, &mut cycle, false).await.unwrap(), crate::services::effects::lifecycle::CycleOutcome::Stop("no Defender target")));
-    assert_eq!(crate::services::combat::targeting_charges::loaded(&db, f.ship, FLAG_HI_SLOT_FIRST).await.unwrap().map(|(_, quantity)| quantity), Some(1));
+    assert_eq!(crate::services::combat::targeting_charges::loaded(&db, f.ship, FLAG_HI_SLOT_FIRST).await.unwrap().map(|(_, quantity, _)| quantity), Some(1));
     assert!(world.with(1, |s| !s.loaded_outstanding()).await.unwrap());
     {
         let mut state = combat::state();

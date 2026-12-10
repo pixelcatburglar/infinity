@@ -4,8 +4,8 @@
 //! `game.alliances`, `game.corporations`, `game.alliance_applications` and
 //! `game.alliance_history`.
 //! Mutual wars are supported separately; the alliance's bills are read and paid
-//! by the executor's accountants through services/bills. Ordinary capital
-//! changes and prime time are not.
+//! by the executor's accountants through services/bills. Sovereignty policy is
+//! executed by the authenticated content adapter; social governance stays here.
 use infinity_core::time::{filetime_now};
 use super::*;
 /// A member corporation backs `candidate`; a strict majority of current member
@@ -145,11 +145,38 @@ pub(super) async fn dispatch(c: &mut Client, call: &Call<'_>) -> Option<CallResu
     let me = c.session.int("charid").unwrap_or(0);
     let (db, world) = (&c.db, &*c.world);
     let int = |i: usize| call.args.get(i).and_then(|v| v.as_int()).unwrap_or(0);
+    if matches!(call.method, "GetAlliance" | "GetAlliancePublicInfo") {
+        let alliance = if call.bound { bound_alliance(c, call).unwrap_or(0) } else { int(0) };
+        if alliance > 0 {
+            let resources = crate::services::sovereignty::Resources { db: c.db.clone(), sde: c.sde.clone(), world: c.world.clone() };
+            if let Err(error) = crate::services::sovereignty::policy::council::advance_if_due(&resources, alliance).await { return Some(Err(error)); }
+        }
+    }
     if let Some(result) = infinity_social::alliances::alliance_registry::public(db, call).await { return Some(result); }
     // ---- bound to an alliance ----
     let alliance = bound_alliance(c, call)?;
+    if let Some(request) = infinity_social::corps::corp_registry::org_social::decode(call) {
+        return Some(match request {
+            Ok(request) => infinity_social::orgs::execute(db, me, infinity_social::orgs::Owner::Alliance(alliance), request,
+                |value, outbox: Outbox| dispatch_world(value, outbox, world)).await,
+            Err(error) => Err(error),
+        });
+    }
     if let Some(result) = infinity_social::alliances::alliance_registry::read(db, me, alliance, call).await { return Some(result); }
     Some(match call.method {
+        "GetCapitalSystemInfo" => {
+            let valid = call.bound && call.args.is_empty()
+                && (matches!(call.kwargs, Value::None) || matches!(call.kwargs, Value::Dict(entries) if entries.is_empty()))
+                && matches!(call.bind_params, Some(Value::Tuple(parts)) if matches!(parts.as_slice(), [Value::Int(id),Value::Int(1)] if *id == alliance));
+            match infinity_storage::dao::characters::members::organization(db, me).await {
+                Ok(Some(org)) if valid && org.alliance_id == Some(alliance) =>
+                    crate::services::sovereignty::queries::read(db, &c.sde, crate::services::sovereignty::queries::Query::CapitalSystemInfo { alliance_id: alliance }).await,
+                Ok(_) => Err(notify_error(messages::INSUFFICIENT_ROLE_FOR_OPERATION)),
+                Err(error) => Err(db_err(error)),
+            }
+        }
+        "SetCapitalSystem" | "CancelCapitalSystemTransition" | "GetPrimeTimeInfo" | "SetPrimeHour" =>
+            Err(notify_error(infinity_core::messages::sovereignty::POLICY_UNAVAILABLE)),
         // UpdateAlliance(description, url)
         "UpdateAlliance" => {
             let corp = match membership(db, me).await { Ok((corp, _)) => corp, Err(error) => return Some(Err(error)) };

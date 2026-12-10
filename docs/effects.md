@@ -1,5 +1,155 @@
 # Effects
 
+## Low-shield penetration and active-module client inputs
+
+The fitted combat condition caches effective `shieldUniformity` (attribute 484)
+at the existing fit-publication boundary, alongside hit points and resonances.
+Only an explicit type attribute or instance override enables this input.
+Attribute metadata alone, including the SDE default of zero, is not an explicit
+entity source: an entity without either source uses uniformity one. A nonfinite
+effective value also uses one; finite sourced values are clamped to `[0, 1]`.
+This is not a ship/NPC/category whitelist. Skill modifiers apply to the
+explicitly sourced value through the ordinary dogma evaluator.
+Passive recharge returns the clamped level unchanged at zero elapsed time.
+Updating uniformity at the same shield anchor therefore does not introduce
+rounding drift into health or the penetration threshold.
+
+The server selects the following damage rule. For a fitted three-layer
+condition, let `U` be cached uniformity, `T = 1 - U`, and `R` the pre-hit shield
+fraction, clamped to `[0, 1]`. Only a positive-capacity, positive-charge shield
+with `0 < R < T` is eligible. Its bypass probability is
+`p = (T - R) / T`. One uniform sample `u` in `[0, 1)` is drawn while planning;
+exactly when `u < p`, the **entire hit's four-component raw damage vector**
+starts at armor instead of shield. Otherwise the entire hit follows ordinary
+shield-first absorption. This is a Bernoulli full-hit bypass, not a split hit:
+damage is never multiplied by `p` again. Each layer applies its own current
+resonances and preserves ordinary raw overdamage into the next layer.
+
+For a base uniformity of 0.75 and the Tactical Shield Manipulation skill's
+0.05-per-level modifier, levels 0 through V give thresholds 25/20/15/10/5/0 percent.
+At or above the threshold, at zero shield, or with uniformity one, no bypass
+sample is drawn. Flat absorption, fighter squadrons and forced-loss plans do
+not use this rule. The sampled outcome is frozen in the damage plan; committing
+or retrying that plan does not roll again. Armor damage observation, per-layer
+contributions and loss clamps use that same planned result.
+Shield-gated reinforcement targets are exempt: unreinforced mercenary dens,
+active mobile depots awaiting reinforcement, and shield-vulnerable skyhooks
+(including their shield-only child targets) drain shield instead of bypassing it.
+
+The client supplies attribute 484 and the skill information. The probability
+curve and full-hit Bernoulli policy above are this server's selected mechanics,
+not a retail formula recovered from client code. Hits add no database query,
+fit reload or extra damage-vector allocation for this policy.
+
+Ordinary shield boosting (effect 4), ancillary shield boosting (4936), the
+published shield hardener type 2281 (5230), and the local Tracking Computer
+type 15284 (4559) use the shared activation/publication pipeline. The client
+inputs are the real `OnGodmaShipEffect` activation/retirement tuple,
+`OnModuleAttributeChanges` effective attribute deltas, and `ShipGetInfo`
+snapshots. Shield repair publishes absolute remaining shield charge, not
+damage taken. Damage presentation travels through the ordinary
+`DoDestinyUpdate` / `OnDamageStateChange` event, whose state is
+`((shieldFraction, rechargeTau, time), armorFraction, hullFraction)`.
+Tracking script 29001 and the compatible published optimal-range script
+change the selected bonus dimensions through the loaded charge's `otherID`;
+the warp-disruption focusing script 29003 is not a range script.
+
+The original `godma.StateManager` owns effective resonance, tracking/range and
+effect-display caches. Its module-attribute consumer strips the event name and
+appends `scatterAttr=0`; `clientDogmaLocation` instead unpacks the full
+eight-field attribute tuple. The latter callback directly updates damage,
+online and heat attributes, **not** arbitrary resonance/tracking attributes.
+`michelle.Park` owns the received damage-state cache. Decoding a valid packet
+does not by itself establish that any of these service caches changed.
+
+The source capture scenarios under `client/tests/shield_active` freeze fixture
+inputs, inactive values and source operands before the first topic action,
+then retain actual selected-session TCP requests, replies and broadcasts for
+independent native replay. They cover both shield effects (including actual
+ancillary charge loading/consumption), four hardener resonances, and bare,
+tracking-script and range-script Tracking Computer transitions. The existing
+hardener capture also submits one controlled nonlethal fitted low-shield hit:
+its pre-action oracle uses fixed raw damage and inactive armor resonances/HP,
+while a test-only sample input selects bypass without changing production
+randomness. The real reservation/commit and production outcome completion
+publish the captured armor delta and Destiny damage state; shield stays
+positive and hull stays unchanged. Planner results are separate producer-state
+evidence, not the native oracle. Weapon application and the larger penetration
+matrix remain separate gameplay regressions.
+Native protocol validation uses the original marshal runtime and original
+`KeyVal` accessors; genuine service-cache/HUD execution is a separate lane,
+requiring the real initialized client services, session and graphical runtime.
+These are source contracts, not a claim that the scenarios, native replay or
+graphical walkthrough have been run.
+
+
+## Sovereignty upgrade system sources
+
+The committed `UpgradeEffectsSnapshot` is the only authority for active Hub
+upgrades. It retains the exact immutable content version and the actual ONLINE
+type IDs in priority order; configured-online and resource-production definitions
+do not independently grant ship effects. `space/upgrade_effects` replaces the
+whole source, fences older ownership epochs and effects revisions, and treats an
+empty current snapshot as withdrawal. The normal system loader restores the
+same source before admitting resident fits. No second registry or periodic fit
+reload is used.
+
+Stability modifiers enter the ordinary dogma evaluator as a permanent immutable
+source, separate from timed dbuff pulses. Existing hulls receive the ordinary
+fit-publication receipt: condition, capacitor, targeting and motion are rebased
+and owner attribute changes are emitted together. Arrivals receive the current
+source at combat admission; committed fitting changes retain it. Admission to a
+different system replaces, rather than carries, the previous system source.
+The external-input revision also fences cold readers prepared before a source
+change, including warp preparation.
+
+| Family | Actual consumer |
+| --- | --- |
+| Electric | `rechargeRate` ×0.8 through the effective capacitor recharge curve; maximum targeting and directional-scan ranges +25%, including `scanMgr.ConeScan`'s effective `maxDirectionalScanRange` cap |
+| Exotic | Target-lock scan resolution +25%; ordinary final fitted warp speed +2 AU/s, normalized through the live evaluated base warp speed after other modifiers |
+| Gamma | Resident shield capacity +5%, local and ancillary shield-booster amount +5%, and shared capacitor capacity +10% |
+| Plasma | Resident armor capacity +5%, local and ancillary armor-repair amount +5%, and actual running overload benefits +10% |
+
+Local repair selection uses the module's real SDE repair effects, not its name
+or a generic module-wide bonus; remote repairers are not local repairers.
+Overheat improvements scale each running overload modifier around that dogma
+operation's neutral operand. For example, a ten-percent improvement to a
+fifty-percent overload bonus produces a fifty-five-percent bonus, not a
+ten-percent multiplication of the final fitted value. It does not reduce rack
+damage or grant overload benefits while the module is not overloaded.
+
+Source compilation and publication run only on committed changes. Ship access,
+cycles, shots, NPC decisions and destiny ticks add zero SQL and zero Lua calls;
+the evaluator shares one `Arc` of source operands per system. Health, charges,
+heat and cargo retain their existing actor/checkpoint ownership.
+
+Site lifecycles are separate low-frequency work: regular clocks commit with
+allocation, while the shared `sov-upgrade.sites` jobs perform durable SQL for
+generation and per-site deadlines. Their database work is not a ship, NPC or
+actor-cycle hot path. A regular replacement is due at the later of actual clear
+time and previous spawn time plus its typed content interval.
+
+An actual eligible clear can produce a separate five-percent auxiliary site.
+It has its own durable lifetime job, no ordinary slot binding and no escalation
+chain, even when the selected Large layout ID is unchanged. Earned or partially
+earned container scenes retain their existing loot/linger lifetime across source
+withdrawal and ownership loss. A job's `completed` marker denotes detached
+cleanup, not a success decision or reward. Completed scanner entries are hidden
+in memory; restart restores their exact site jobs and preserves physical loot.
+
+Cynosural Navigation, Cynosural Suppression, Advanced Logistics and Supercapital
+Construction retain real installation, resource allocation, startup and ongoing
+fuel obligations. Their corresponding player facilities remain unsupported:
+the upgrade alone does not create a beacon, jammer, bridge or construction
+facility, and does not change NPC-station industry permissions.
+
+Focused source scenarios cover resident defense publication, entry, committed
+refit, departure, cold source recovery, stale-owner withdrawal, effective
+scanner visibility, capacitor capacity and real overload selection. Synthetic
+source fixtures exercise the engine boundary, not the installation economy or
+retail content balance. Native rendering and graphical client walkthroughs
+are separate verification boundaries.
+
 ## Ship cynosural fields
 
 Published ordinary, covert and industrial ship generators use the existing
@@ -93,10 +243,16 @@ session change and arrival; there is no substitute client.
 
 ## Conduit group jumps
 
-Black-ops and industrial anchors use the fitted online portal's effective
-passenger selector, group size and fuel consumption. Candidates must be live
-fleet members who accept Conduit jumps and satisfy the current hull, movement,
-cooldown and local-space rules within 10000 metres of the anchor's surface.
+An anchor with a positive fitted hull passenger selector and jump capability,
+including a carrier, uses the hull's selector, group size and fuel consumption
+without requiring a bridge module. When the hull selector is zero, black-ops
+and industrial anchors use the fitted online portal's effective passenger
+selector, group size and fuel consumption. Passenger eligibility uses the
+evaluated attribute named by that selector, not a static hull-group fallback;
+the carrier selector 5682 has an SDE default of one and explicit zero exclusions.
+Candidates must be live fleet members who accept Conduit jumps and satisfy the
+current hull, movement, cooldown and local-space rules within 10000 metres of
+the anchor's surface.
 Eligible characters are selected in character-ID order up to the passenger
 limit; the anchor does not occupy a passenger slot. An empty eligible set
 permits an anchor-only jump. After selection, a refusal rejects the whole
@@ -191,6 +347,98 @@ existing actor runtime inputs and resident fit; capacitor and health retain the
 shared snapshot authority. Restart or scene departure drops these transient
 inputs. Native client rendering has not been runtime-verified.
 
+
+## Ordinary Abyss room effects
+
+Ordinary Abyss rooms reuse the shared NPC combat, projectiles, resident dogma,
+DBuff and condition owners. Weather, clouds, towers and suppressors use their
+resolved SDE attributes and effect metadata. Environment sampling is actor-local:
+it does not query SQL or invoke Lua on each tick.
+
+A run retains its compiled content identity and sampled three-room plan.
+The 24 NPC families, 15 layouts, budgets, geometry and economic quantities are
+server-authored content, not recovered retail-private probabilities. Required
+NPC completion follows the accepted ordinary death record, never a despawn.
+
+Room departure removes its environment inputs before the shared transfer
+publishes the arriving ship. Boundary damage uses normal resistances and the
+same death settlement as combat; equality with the run deadline is failure.
+Terminal room reclamation retires actor deployables and cancels their lifecycle,
+expiry and terminal jobs before deleting their lifecycle and physical roots in
+the lease-release transaction. It does not fabricate ordinary Scoop receipts.
+
+An offline live ship keeps its resident condition and can still take damage.
+Restart evacuates durable survivors instead of restoring combat waves. Native
+rendering and end-to-end client UI coverage remain subject to the global
+verification boundary in [limitations](limitations.md).
+
+## Interdiction, ordinary components and mining clouds
+
+These source contracts do not establish executed server tests, native protocol
+compatibility or rendered effects.
+
+The unscripted `warpDisruptSphere` Python effect is the authority for its
+three ship penalties and two propulsion-group modifiers. The latter apply
+post-percent changes to group 46's `speedBoostFactor` (567, operand 1270) and
+`speedFactor` (20, operand 1164). The static effect export has no
+`modifierInfo` for effect 3380; these are recovered Python-effect semantics,
+not invented static rows. A loaded focused script must not enable these five
+unscripted penalties.
+
+Burst Jammers and Higgs Anchor rigs carry passive
+`higgsWarpBubbleImmuneRemoval` (6660). Its post-assignment of
+`warpBubbleImmune` from `warpBubbleImmuneModifier` follows the nullifier's
+pre-assignment and subsystem additions. This is a fitted passive counter,
+including an offline fitted Burst Jammer, not an invented mutual activation
+refusal. Hazard and corruption system exceptions still require real system
+state producers.
+
+Ordered actor processing also considers ships already in warp. It retains the
+existing destination-local 500 km catch geometry, re-evaluates current immunity
+and refuses candidates behind the ship or beyond either braking window.
+Retargeting changes cruise length and endpoint, not the original acceleration,
+peak speed or effect stamp; it adds no second warp-capacitor payment and does
+not teleport a landed ship back into a field.
+
+Mobile micro-jump units, scan inhibitors and observatories extend the existing
+deployment lifecycle, rather than acquiring a second inventory or deadline
+authority. Their operands come from startup-loaded space components. Published
+profiles for these three families have no Scoop component. Their running
+spools and cloak state are transient; durable deployment identity and expiry
+remain with the shared lifecycle.
+
+The micro-jump component publishes `component_microJumpDriver` as a FILETIME
+start or `None`. The original client derives its visual end from this value
+and `spoolUpDurationMillisec`; the timestamp is not a cooldown deadline.
+Admission and completion use the actual unit, range, ship membership, effective
+mass and scramble/movement state. Completion reuses the normal micro-jump
+movement path and 100 km client distance. No component cooldown is invented.
+
+Scan inhibition is an actor-memory query over active, unexpired physical
+blockers and sampled positions. It hides ships and deployables in range from
+directional and combat-probe results, but never hides a scan inhibitor itself,
+even inside another inhibitor's field. A lifecycle terminal withdraws coverage.
+
+Observatory pulses use the component interval and probability, with
+generation-fenced actor timers. Module cloaks have a fifteen-minute stable
+window under the current server policy; gate cloaks are not candidates.
+Recloaking establishes a new start. A successful pulse uses the existing
+module-cloak stop path. Cold restoration keeps deployment cadence without
+replaying missed pulses; cloak starts and active module cloaks are not restored
+from persistence.
+
+Mining cloud preparation reads the asteroid's positive `damageCloudChance`
+and `damageCloudType`, then evaluates the character-domain suppression
+modifiers against that asteroid probability in the resident evaluator. It does
+not multiply the character attribute's default zero. Deep Core Mining's real
+5372/5373 effects supply suppression. The current static export supplies no
+522/543/546 or 5372/5373 crystal rows, so no crystal-only reduction is invented.
+The referenced cloud type supplies radius and all four damage components.
+After successful extraction, one actor-local sample can deliver one shared
+area-damage pulse with canonical combat facts and loss settlement. This does
+not model a lingering cloud entity, repeated cloud damage or a recovered
+retail-private cloud lifetime. Cloud handling adds no recurring SQL reads or
+immediate persistence of actor-owned ship state.
 
 ## Architecture and activation
 
@@ -416,13 +664,14 @@ behaviour; modules whose active effect is not a turret are unaffected.
 
 ## Duration-bounded activations
 
-Four pure-modifier consumers run a bounded activation instead of a repeating
+Pure-modifier consumers run a bounded activation instead of a repeating
 cycle: the assault damage control (`moduleBonusAssaultDamageControl`), the
 emergency hull energizer (`emergencyHullEnergizer`), the signature radius
-suppressor (`targetSpectrumBreakerBonus`) and the interdiction nullifier
-(`interdictionNullifierBonus`). Each activation carries one
-module-item keyed record: `Pending` until the actor accepts it (no bonus,
-effect animation or cooldown), `Running` for the fitted duration, then
+suppressor (`targetSpectrumBreakerBonus`), the interdiction nullifier
+(`interdictionNullifierBonus`) and the warp core stabilizer (effect 8121).
+Each activation carries one module-item keyed record: `Pending` until the actor
+accepts it (no bonus, effect animation or cooldown), `Running` for the fitted
+duration, then
 `Cooling` for the module's fitted `moduleReactivationDelay`. Duration and
 delay are read from the fitted module at admission and acceptance.
 
@@ -442,7 +691,9 @@ is refused by the existing burnt validation. The suppressor reduces the
 ship's signature radius only; it does not break target locks. The nullifier
 runs its real single SDE cycle and a hundred-second
 `moduleReactivationDelay`, applying the ship's `warpBubbleImmune` bonus only
-while it runs. Records live in
+while it runs. The warp core stabilizer likewise applies its fitted bonus for
+its fitted duration; its fitted reactivation delay governs cooldown (150 seconds
+in the current SDE). Records live in
 shared combat memory only; surviving refits, ship swaps, system changes and
 logout need no database work on the running path and are cleared on server
 restart.
@@ -525,8 +776,11 @@ generation without starting an unpaid cycle. Eject, boarding and storing the
 active hull share one refusal while a fitted module's effective
 `disallowEarlyDeactivation` stays positive; forced loss and departure do not.
 The mode's XL turret, XL missile and capital local-repair modifiers reach
-those consumers on their next fitted-input capture. The self-burning
-capital invulnerability module stays unsupported.
+those consumers on their next fitted-input capture. Published Emergency Hull
+Energizers (types 40714-40718, effect 6484) already use the duration-bounded
+activation and module-burnout lifecycle; they are distinct from PANIC (6719).
+The separate type 60119 and its effect 8186 are unpublished in the installed
+static data and have no dedicated activation/burnout lifecycle.
 
 Mutation attribute ranges retain both source endpoints in their declared
 direction. Either endpoint may be larger; the server samples between them

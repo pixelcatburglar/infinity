@@ -1,7 +1,7 @@
 //! Shared test configuration initialization and actor-backed space snapshots.
 
 use std::sync::Once;
-#[cfg(any(feature = "tests-effects", feature = "tests-combat", feature = "tests-ships", feature = "tests-inventory", feature = "tests-skills", feature = "tests-economy", feature = "tests-social", feature = "tests-content", feature = "tests-slash", feature = "tests-services", feature = "tests-space", feature = "tests-lua", feature = "tests-storage", feature = "tests-gateway", feature = "tests-sde"))]
+#[cfg(any(feature = "tests-effects", feature = "tests-combat", feature = "tests-ships", feature = "tests-inventory", feature = "tests-skills", feature = "tests-economy", feature = "tests-social", feature = "tests-content", feature = "tests-slash", feature = "tests-services", feature = "tests-space", feature = "tests-lua", feature = "tests-storage", feature = "tests-gateway", feature = "tests-sde", feature = "tests-runtime"))]
 use std::future::Future;
 
 /// Authored catalogue bytes shared by synthetic static-data fixtures.
@@ -15,7 +15,7 @@ compile_error!("No runtime test domain selected; enable default features, tests-
 
 /// Poll an async test body while converting a panic into a result so owned
 /// database fixtures can be cleaned before the panic is resumed.
-#[cfg(any(feature = "tests-effects", feature = "tests-combat", feature = "tests-ships", feature = "tests-inventory", feature = "tests-skills", feature = "tests-economy", feature = "tests-social", feature = "tests-content", feature = "tests-slash", feature = "tests-services", feature = "tests-space", feature = "tests-lua", feature = "tests-storage", feature = "tests-gateway", feature = "tests-sde"))]
+#[cfg(any(feature = "tests-effects", feature = "tests-combat", feature = "tests-ships", feature = "tests-inventory", feature = "tests-skills", feature = "tests-economy", feature = "tests-social", feature = "tests-content", feature = "tests-slash", feature = "tests-services", feature = "tests-space", feature = "tests-lua", feature = "tests-storage", feature = "tests-gateway", feature = "tests-sde", feature = "tests-runtime"))]
 pub(crate) async fn catch_scenario(future: impl Future<Output = ()>) -> std::thread::Result<()> {
     let mut future = std::pin::pin!(future);
     std::future::poll_fn(|cx| match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| future.as_mut().poll(cx))) {
@@ -39,9 +39,13 @@ impl crate::space::World {
 }
 
 pub(crate) fn init_config() -> &'static infinity_config::game::GameConfig {
+    init_config_with(infinity_config::game::GameConfig::default())
+}
+
+/// Initialize a scenario's policy once, sharing the guard with default fixture setup.
+pub(crate) fn init_config_with(mut config: infinity_config::game::GameConfig) -> &'static infinity_config::game::GameConfig {
     static INIT: Once = Once::new();
     INIT.call_once(|| {
-        let mut config = infinity_config::game::GameConfig::default();
         config.space.collisions = true;
         // Exact test processes that exercise the production idle-stop control
         // channel opt in here; every other process keeps default behavior.

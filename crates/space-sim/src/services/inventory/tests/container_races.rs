@@ -85,7 +85,7 @@ async fn canonical_deposit_wins_last_space_against_move() {
     let pid = backend_pid(&holder).await;
     let mut winner_outbox: Outbox = Outbox::default();
     let deposited = crate::services::items::deposit(&holder, &sde, &mut winner_outbox,
-        &Destination::owned(actor.character, parent, FLAG_CARGO), charge, capacity, station).await.unwrap();
+        &Destination::owned(actor.character, parent, FLAG_CARGO), charge, capacity, station, None).await.unwrap();
     let winner_entries = winner_outbox.into_entries().len();
     let url = config.url.clone();
     let worker_sde = Arc::clone(&sde);

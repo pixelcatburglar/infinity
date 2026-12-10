@@ -24,14 +24,14 @@ async fn external_batch_checks_full_facts_and_every_missing_row() {
         test_db.execute("UPDATE game.items SET singleton=true WHERE item_id=$1", &[&source]).await.unwrap();
         let contents = transfers::insert(&test_db, charge_type, fixture.character, source, FLAG_CARGO, 7).await.unwrap();
         for variant in 0..7 {
-            let native = pending_reloads::insert(&test_db, fixture.character, fixture.ship, module_id, flag, charge_type, 2, FLAG_CARGO, fixture.ship).await.unwrap();
-            let physical = pending_reloads::insert(&test_db, fixture.character, fixture.ship, module_id, flag, charge_type, 3, FLAG_CARGO, source).await.unwrap();
-            let static_row = pending_reloads::insert(&test_db, fixture.character, fixture.ship, module_id, flag, charge_type, 1, infinity_core::consts::FLAG_HANGAR, station).await.unwrap();
+            let native = pending_reloads::insert(&test_db, fixture.character, fixture.ship, module_id, flag, charge_type, 2, FLAG_CARGO, fixture.ship, None).await.unwrap();
+            let physical = pending_reloads::insert(&test_db, fixture.character, fixture.ship, module_id, flag, charge_type, 3, FLAG_CARGO, source, None).await.unwrap();
+            let static_row = pending_reloads::insert(&test_db, fixture.character, fixture.ship, module_id, flag, charge_type, 1, infinity_core::consts::FLAG_HANGAR, station, None).await.unwrap();
             let rows = pending_reloads::for_ship(&test_db, fixture.ship).await.unwrap();
             let fact = rows.iter().find(|row| row.reload_id == physical).unwrap().clone();
             assert_eq!((fact.reload_id, fact.owner_id, fact.ship_id, fact.module_id, fact.flag_id, fact.type_id, fact.quantity, fact.source_flag, fact.source_location_id),
                 (physical, fixture.character, fixture.ship, module_id, flag, charge_type, 3, FLAG_CARGO, source));
-            let pending = PendingLoad { owner: fixture.character, reload_ids: vec![native, physical, static_row], external_sources: vec![source], external_facts: vec![fact], load: (module_id, flag, charge_type, 6, 0) };
+            let pending = PendingLoad { owner: fixture.character, reload_ids: vec![native, physical, static_row], external_sources: vec![source], external_facts: vec![fact], load: (module_id, flag, charge_type, 6, 0, None) };
             match variant {
                 1 => { pending_reloads::take(&test_db, native).await.unwrap(); }
                 2 => { pending_reloads::take(&test_db, physical).await.unwrap(); }
@@ -47,7 +47,7 @@ async fn external_batch_checks_full_facts_and_every_missing_row() {
             if variant == 0 {
                 outcome.unwrap();
                 assert!(pending_reloads::for_ship(&test_db, fixture.ship).await.unwrap().is_empty());
-                assert_eq!(loaded(&test_db, fixture.ship, flag).await.unwrap(), Some((charge_type, 6)));
+                assert_eq!(loaded(&test_db, fixture.ship, flag).await.unwrap(), Some((charge_type, 6, None)));
                 let (name, args) = rx.try_recv().unwrap();
                 assert_eq!(name, "OnGodmaPrimeItem");
                 super::charge_sync::assert_prime(&args, &sde, fixture.ship, flag, charge_type, 6);

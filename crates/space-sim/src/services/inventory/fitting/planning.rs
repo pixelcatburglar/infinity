@@ -13,7 +13,7 @@ pub(super) fn is_ordinary_slot(flag: i32) -> bool {
     (FLAG_FITTING_FIRST..=FLAG_FITTING_LAST).contains(&flag)
 }
 
-pub(super) fn is_rig_flag(flag: i32) -> bool {
+pub(in crate::services) fn is_rig_flag(flag: i32) -> bool {
     (FLAG_RIG_FIRST..=FLAG_RIG_LAST).contains(&flag)
 }
 
@@ -23,7 +23,7 @@ pub(super) fn is_subsystem_flag(flag: i32) -> bool {
 
 /// One `modulesByFlag` entry: a slot the saved fit wants filled.
 #[derive(Clone, Copy)]
-pub(super) struct SlotRequest {
+pub(in crate::services) struct SlotRequest {
     pub flag: i32,
     pub type_id: i32,
 }

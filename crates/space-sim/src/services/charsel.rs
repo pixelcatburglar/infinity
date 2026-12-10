@@ -12,7 +12,7 @@
 //! Final deletion is serialized with market writes and refuses open personal orders.
 
 use infinity_storage::dao::{accounts, characters, skills};
-use infinity_social::character::creation::{self, NewPilot, NAME_VALID};
+use infinity_social::character::{creation::{self, NewPilot}, names};
 use infinity_service::call::{db_err, trimmed_arg_text, Call, CallError, CallResult}; use infinity_service::values::keyval;
 use crate::client::{short, Client};
 use infinity_core::consts::{ACCOUNT_CASH, FALLBACK_ROOKIE_SHIP, FAR_FUTURE, FILETIME_SECOND, FILETIME_UNIX_EPOCH};
@@ -60,7 +60,7 @@ async fn character_rows(c: &Client) -> Result<Vec<Value>, CallError> {
                 ("shipTypeID", r.ship_type_id.map(|t| Value::Int(t as i64)).unwrap_or(Value::Int(FALLBACK_ROOKIE_SHIP as i64))),
                 ("gender", Value::Int(r.gender_id as i64)),
                 ("balanceChange", Value::Float(0.0)),
-                ("paperdollState", Value::Int(0)),
+                ("paperdollState", Value::Int(i64::from(r.paperdoll_state))),
                 // Skill training summary: nothing in training.
                 ("skillTypeID", Value::None),
                 ("toLevel", Value::None),
@@ -208,6 +208,15 @@ async fn select_character(c: &mut Client, char_id: i64) -> Result<(), CallError>
 
 pub async fn dispatch(c: &mut Client, call: &Call<'_>) -> CallResult {
     match call.method {
+        "UpdateCharacterGender" | "UpdateCharacterBloodline" => {
+            let observers = c.world.online_pilots();
+            let context = infinity_social::character::runtime::Context {
+                db: &c.db, sde: &c.sde, session: &c.session, runtime: &*c.world, user_id: c.login.user_id,
+            };
+            let update = infinity_social::character::recustomization::update(&context, call, &observers).await?;
+            super::character::profile_updates::apply(c, &update);
+            Ok(Value::None)
+        }
         // (userDetails, trainingDetails, characterDetails, wars)
         "GetCharacterSelectionData" => {
             let created = accounts::selection::creation_date(&c.db, c.login.user_id, FILETIME_SECOND, FILETIME_UNIX_EPOCH).await.map_err(db_err)?;
@@ -311,14 +320,14 @@ pub async fn dispatch(c: &mut Client, call: &Call<'_>) -> CallResult {
         // gatekeeper cohorts (feature flags) the user belongs to.
         "GetCohortsForUser" => Ok(Value::list([])),
 
-        "ValidateNameEx" => Ok(Value::Int(creation::name_code(&c.db, &trimmed_arg_text(call, 0)).await?)),
+        "ValidateNameEx" => Ok(Value::Int(names::name_code(&c.db, &trimmed_arg_text(call, 0)).await?)),
         "GetValidRandomName" => {
             const FIRST: [&str; 12] = [messages::RANDOM_FIRST_AREN, messages::RANDOM_FIRST_KAEL, messages::RANDOM_FIRST_SORA, messages::RANDOM_FIRST_VEYRA, messages::RANDOM_FIRST_TOMA, messages::RANDOM_FIRST_ILSA, messages::RANDOM_FIRST_DARO, messages::RANDOM_FIRST_MIRA, messages::RANDOM_FIRST_LUKAS, messages::RANDOM_FIRST_NADIA, messages::RANDOM_FIRST_JOREN, messages::RANDOM_FIRST_TESSA];
             const LAST: [&str; 12] = [messages::RANDOM_LAST_VALE, messages::RANDOM_LAST_OKARO, messages::RANDOM_LAST_THORNE, messages::RANDOM_LAST_KASSEN, messages::RANDOM_LAST_RUUN, messages::RANDOM_LAST_HALVIK, messages::RANDOM_LAST_MOREAU, messages::RANDOM_LAST_SANDOR, messages::RANDOM_LAST_IKONEN, messages::RANDOM_LAST_DRAKE, messages::RANDOM_LAST_ARVEL, messages::RANDOM_LAST_CASTOR];
             for _ in 0..RANDOM_NAME_ATTEMPTS {
                 let r = crate::handshake::rand_i64() as usize;
                 let name = messages::random_character_name(FIRST[r % FIRST.len()], LAST[(r / FIRST.len()) % LAST.len()], RANDOM_NAME_SUFFIX_START + (r / (FIRST.len() * LAST.len())) % RANDOM_NAME_SUFFIX_COUNT);
-                if creation::name_code(&c.db, &name).await? == NAME_VALID {
+                if names::name_code(&c.db, &name).await? == names::NAME_VALID {
                     return Ok(Value::unicode(name));
                 }
             }

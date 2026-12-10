@@ -23,6 +23,8 @@ pub async fn attributes(ex: &(impl SkillExecutor + ?Sized), sde: &Arc<Sde>, owne
 
 pub trait SkillEvents: Notifications {
     fn skill_trained(&mut self, history_id: i64, owner: i64, type_id: i32, level: i32);
+    fn skill_injected(&mut self, history_id: i64, owner: i64, type_id: i32, occurred_at: i64);
+    fn skill_training_started(&mut self, owner: i64, type_id: i32, level: i32, occurred_at: i64);
     fn skill_state_changed(&mut self, owner: i64);
 }
 

@@ -13,7 +13,7 @@ async fn guarded_deposit(
 ) -> Result<Item, CallError> {
     use infinity_storage::dao::items::parent_locks::LockStrength;
     use infinity_service::items::custody::{lock_items, parent_requests};
-    let mut prep = DepositPreparation::capture(tx, sde, destination, kind).await?;
+    let mut prep = DepositPreparation::capture(tx, sde, destination, kind, None).await?;
     let mut requests = parent_requests(sde, snapshot.ancestry.iter().map(|row| (row.item_id, row.type_id)), LockStrength::Update, LockStrength::Share)?;
     if infinity_service::items::custody::is_ordinary_container(sde, snapshot.item.type_id) {
         requests.push(infinity_storage::dao::items::parent_locks::LockRequest { item_id: snapshot.item.item_id, strength: LockStrength::Update });
@@ -47,13 +47,13 @@ async fn parent_guard_batch_stale_hull_and_rollback() {
                 let parent_snapshot = crate::services::inventory::destination::ParentSnapshot { item: snapshot, ancestry: infinity_storage::dao::items::deliveries::ancestry(tx, box_id).await.map_err(db_err)? };
                 let empty_locks = infinity_service::items::custody::lock_items(tx, &sde, &[], &[]).await?;
                 for (new_owner, new_location, new_flag) in [(owner + 1, station, FLAG_HANGAR), (owner, station + 1, FLAG_HANGAR), (owner, station, FLAG_CARGO)] {
-                    transfers::hand_over(tx, &[transfers::Transfer { item_id: box_id, owner: new_owner, location: new_location, flag: new_flag }], &[box_id], &empty_locks, &[box_id]).await.map_err(db_err)?;
+                    assert!(transfers::hand_over(tx, &[transfers::Transfer { item_id: box_id, owner: new_owner, location: new_location, flag: new_flag }], &[box_id], &empty_locks, &[box_id]).await.map_err(db_err)?);
                     if new_owner != owner {
-                        assert!(deposit(tx, &sde, outbox, &Destination::owned(owner, box_id, FLAG_CARGO), kind, 1, 0).await.is_err());
+                        assert!(deposit(tx, &sde, outbox, &Destination::owned(owner, box_id, FLAG_CARGO), kind, 1, 0, None).await.is_err());
                     }
                     let locks = infinity_service::items::custody::lock_items(tx, &sde, &[infinity_storage::dao::items::parent_locks::LockRequest { item_id: box_id, strength: infinity_storage::dao::items::parent_locks::LockStrength::Share }], &[]).await?;
                     assert!(ParentGuard::revalidate(&locks, std::slice::from_ref(&parent_snapshot)).is_err());
-                    transfers::hand_over(tx, &[transfers::Transfer { item_id: box_id, owner, location: station, flag: FLAG_HANGAR }], &[box_id], &empty_locks, &[box_id]).await.map_err(db_err)?;
+                    assert!(transfers::hand_over(tx, &[transfers::Transfer { item_id: box_id, owner, location: station, flag: FLAG_HANGAR }], &[box_id], &empty_locks, &[box_id]).await.map_err(db_err)?);
                 }
                 let destination = Destination::owned(owner, box_id, FLAG_CARGO);
                 let wrong_owner = Destination { capacity_owner: owner + 1, ..destination };
@@ -72,18 +72,18 @@ async fn parent_guard_batch_stale_hull_and_rollback() {
                 let missing = transfers::insert(tx, kind, owner, station, FLAG_HANGAR, 1).await.map_err(db_err)?;
                 inventory::delete(tx, missing).await.map_err(db_err)?;
                 assert!(guarded_deposit(tx, &sde, outbox, &Destination::owned(owner, missing, FLAG_CARGO), kind, 1, &parent_snapshot).await.is_err());
-                assert!(deposit(tx, &sde, outbox, &Destination::owned(owner, missing, FLAG_CARGO), kind, 1, 0).await.is_err());
-                deposit(tx, &sde, outbox, &Destination::owned(owner, station, FLAG_HANGAR), kind, 1, 0).await?;
+                assert!(deposit(tx, &sde, outbox, &Destination::owned(owner, missing, FLAG_CARGO), kind, 1, 0, None).await.is_err());
+                deposit(tx, &sde, outbox, &Destination::owned(owner, station, FLAG_HANGAR), kind, 1, 0, None).await?;
                 let office = transfers::insert(tx, kind, corporation, station, FLAG_HANGAR, 1).await.map_err(db_err)?;
                 infinity_storage::dao::offices::insert(tx, office, corporation, station, i64::MAX, 0).await.map_err(db_err)?;
-                deposit(tx, &sde, outbox, &Destination { item_owner: owner, capacity_owner: corporation, location: office, flag: FLAG_HANGAR }, kind, 1, 0).await.unwrap();
+                deposit(tx, &sde, outbox, &Destination { item_owner: owner, capacity_owner: corporation, location: office, flag: FLAG_HANGAR }, kind, 1, 0, None).await.unwrap();
                 let hull = infinity_storage::dao::items::creation::rookie_ship(tx, hull_kind, owner, station, FLAG_HANGAR).await.map_err(db_err)?;
                 infinity_storage::dao::items::dogma::set_override(tx, hull, infinity_core::consts::dogma::ATTR_CAPACITY, 1_000_000.0).await.map_err(db_err)?;
                 let fit = crate::services::fit::Fit::load_unpiloted(tx, sde.clone(), hull).await?;
                 let source = crate::services::inventory::hold_storage::CapacitySource::Captured(crate::services::inventory::hold_storage::HoldCapacity::capture(&fit, FLAG_CARGO)?);
-                deposit_with_capacity(tx, &sde, outbox, &Destination::owned(owner, hull, FLAG_CARGO), kind, 1, 0, Default::default(), source).await?;
+                deposit_with_capacity(tx, &sde, outbox, &Destination::owned(owner, hull, FLAG_CARGO), kind, 1, 0, Default::default(), source, None).await?;
                 let wrong = Destination::owned(owner + 1, hull, FLAG_CARGO);
-                assert!(deposit_with_capacity(tx, &sde, outbox, &wrong, kind, 1, 0, Default::default(), source).await.is_err());
+                assert!(deposit_with_capacity(tx, &sde, outbox, &wrong, kind, 1, 0, Default::default(), source, None).await.is_err());
                 Err(CallError::Internal(anyhow::anyhow!("rollback fixture")))
             })
         },
@@ -115,7 +115,7 @@ async fn guarded_take_and_corporate_audience() {
     fixture::assign_corporation(&db, denied.character, corp, 0).await.unwrap();
 
     let mut notices: Outbox = Outbox::default();
-    let receipt = deposit(&db, &sde, &mut notices, &Destination::owned(corp, station, FLAG_CORP_DELIVERIES), kind, 5, 0).await.unwrap();
+    let receipt = deposit(&db, &sde, &mut notices, &Destination::owned(corp, station, FLAG_CORP_DELIVERIES), kind, 5, 0, None).await.unwrap();
     let item = receipt.last();
     let recipients = |outbox: Outbox| -> Vec<i64> {
         outbox.into_entries().into_iter().map(|entry| match entry {
@@ -174,7 +174,7 @@ async fn personal_office_stack_notices_follow_office_viewers() {
         }).collect()
     };
     let mut notices: Outbox = Outbox::default();
-    let receipt = deposit(&db, &sde, &mut notices, &Destination { item_owner: owner.character, capacity_owner: corp, location: office, flag: FLAG_CORP_SAG1 }, kind, 5, 0).await.unwrap();
+    let receipt = deposit(&db, &sde, &mut notices, &Destination { item_owner: owner.character, capacity_owner: corp, location: office, flag: FLAG_CORP_SAG1 }, kind, 5, 0, None).await.unwrap();
     let item = receipt.last();
     assert_eq!((item.owner_id, item.location_id, item.flag_id, item.type_id, item.quantity), (owner.character, office, FLAG_CORP_SAG1, kind, 5));
     assert_eq!(recipients(notices), vec![viewer.character]);
@@ -209,7 +209,7 @@ async fn delivery_returns_new_and_merged_rows_at_docked_and_remote_stations() {
 
     for (station, expect_notice) in [(docked.station_id, true), (remote.station_id, false)] {
         let mut notices: Outbox = Outbox::default();
-        let first_receipt = deliver(&db, &sde, &mut notices, owner, station, kind, 5).await.unwrap();
+        let first_receipt = deliver(&db, &sde, &mut notices, owner, station, kind, 5, None).await.unwrap();
         let first = first_receipt.last();
         assert_eq!((first.owner_id, first.location_id, first.flag_id, first.type_id, first.quantity), (owner, station, FLAG_HANGAR, kind, 5));
         let entries = notices.into_entries();
@@ -218,7 +218,7 @@ async fn delivery_returns_new_and_merged_rows_at_docked_and_remote_stations() {
             assert!(matches!(&entries[0], Effect::Notification(Notification::Pilot { char_id, event, .. }) if *char_id == owner && event == "OnItemChange"));
         }
         let mut notices: Outbox = Outbox::default();
-        let merged_receipt = deliver(&db, &sde, &mut notices, owner, station, kind, 3).await.unwrap();
+        let merged_receipt = deliver(&db, &sde, &mut notices, owner, station, kind, 3, None).await.unwrap();
         let merged = merged_receipt.last();
         assert_eq!((merged.item_id, merged.owner_id, merged.location_id, merged.flag_id, merged.type_id, merged.quantity),
             (first.item_id, owner, station, FLAG_HANGAR, kind, 8));
@@ -251,7 +251,7 @@ async fn continued_deposit_crosses_stack_boundary() {
     let source = crate::services::inventory::hold_storage::CapacitySource::Captured(crate::services::inventory::hold_storage::HoldCapacity::capture(&fit, FLAG_CARGO).unwrap());
     let stack = transfers::insert(&tx, kind, owner, hull, FLAG_CARGO, i64::MAX - 3).await.unwrap();
     let destination = Destination::owned(owner, hull, FLAG_CARGO);
-    let mut prep = DepositPreparation::capture(&tx, &sde, &destination, kind).await.unwrap();
+    let mut prep = DepositPreparation::capture(&tx, &sde, &destination, kind, None).await.unwrap();
     let requests = [LockRequest { item_id: hull, strength: LockStrength::Update }, prep.candidate_request().unwrap()];
     let locks = lock_items(&tx, &sde, &requests, &[]).await.unwrap();
     let mut outbox: Outbox = Outbox::default();

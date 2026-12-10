@@ -36,7 +36,7 @@ pub struct LocationLabel {
     pub text: [Option<String>; 2],
 }
 
-/// An explicitly localized destination identity, such as an NPC agent.
+/// An explicitly localized identity: map division, system, entity or NPC agent.
 pub struct LocationName {
     pub item_id: i64,
     pub text: [Option<String>; 2],

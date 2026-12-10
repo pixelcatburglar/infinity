@@ -8,6 +8,7 @@ use std::{future::Future, sync::Arc};
 pub trait ManufacturingEvents: Send {
     fn manufacturing_installed(&mut self, char_id: i64, job_id: i64, owner_id: i64, owner_is_corporation: bool, product_type: i32, runs: i32, scheduled_quantity: i64, facility_id: i64, occurred_at: i64, context: FactContext);
     fn manufacturing_delivered(&mut self, char_id: i64, installer_id: i64, job_id: i64, owner_id: i64, owner_is_corporation: bool, product_type: i32, quantity: i64, facility_id: i64, output_location_id: i64, occurred_at: i64, context: FactContext);
+    fn industry_job_completed(&mut self, char_id: i64, delivered_by: i64, job_id: i64, owner_id: i64, activity_id: i32, successful_runs: i64, outputs: Vec<infinity_service::facts::IndustryOutput>, occurred_at: i64, context: FactContext);
 }
 
 pub trait IndustryRuntime<O>: Sync {

@@ -27,7 +27,7 @@ fn named_fitting(name: &str, description: &str, fit_data: Value) -> Value {
 
 async fn dispatch_method(client: &mut crate::client::Client, method: &str, args: Vec<Value>) -> CallResult {
     let kwargs = Value::Dict(vec![]);
-    let call = Call { service: "charFittingMgr", method, args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+    let call = Call { request: None, service: "charFittingMgr", method, args: &args, kwargs: &kwargs, bound: false, bind_params: None };
     crate::services::dispatch(client, &call).await
 }
 
@@ -35,13 +35,13 @@ async fn dispatch_method(client: &mut crate::client::Client, method: &str, args:
 async fn dispatch_save(client: &mut crate::client::Client, owner: i64, fits: Vec<(Value, Value)>) -> CallResult {
     let args = [Value::Int(owner), Value::Dict(fits)];
     let kwargs = Value::Dict(vec![]);
-    let call = Call { service: "charFittingMgr", method: "SaveManyFittings", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+    let call = Call { request: None, service: "charFittingMgr", method: "SaveManyFittings", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
     crate::services::dispatch(client, &call).await
 }
 
 async fn dispatch_args(client: &mut crate::client::Client, args: Vec<Value>) -> CallResult {
     let kwargs = Value::Dict(vec![]);
-    let call = Call { service: "charFittingMgr", method: "SaveManyFittings", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+    let call = Call { request: None, service: "charFittingMgr", method: "SaveManyFittings", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
     crate::services::dispatch(client, &call).await
 }
 

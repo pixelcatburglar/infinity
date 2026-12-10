@@ -154,7 +154,7 @@ async fn station_heal_repairs_fitted_damage_and_preserves_state() {
     }
     assert!(receiver.try_recv().is_err());
 
-    let reply = crate::services::dispatch(&mut c, &Call { service: "dogmaIM", method: "GetAllInfo",
+    let reply = crate::services::dispatch(&mut c, &Call { request: None, service: "dogmaIM", method: "GetAllInfo",
         args: &[Value::Bool(false), Value::Bool(true), Value::None], kwargs: &Value::Dict(vec![]), bound: false, bind_params: None }).await.ok().unwrap();
     let Some(Value::Dict(ship_info)) = value_field(&reply, "shipInfo") else { panic!("expected shipInfo") };
     let ship_info = ship_info.iter().find(|(k, _)| k.as_int() == Some(ship)).map(|(_, v)| v).unwrap();
