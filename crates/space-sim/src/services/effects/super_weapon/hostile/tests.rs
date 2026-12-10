@@ -52,7 +52,7 @@ async fn fire(space: &mut InSpace, effect: i32, point: V3) -> CallResult {
     let args = [Value::Int(space.module), Value::Int(i64::from(effect)),
         Value::tuple(point.into_iter().map(Value::Float).collect::<Vec<_>>())];
     let kwargs = Value::Dict(vec![]);
-    crate::services::super_weapon::dispatch(&mut space.client, &Call { service: "superWeaponMgr",
+    crate::services::super_weapon::dispatch(&mut space.client, &Call { request: None, service: "superWeaponMgr",
         method: "ActivateSinglePointTargetedModule", args: &args, kwargs: &kwargs, bound: false, bind_params: None }).await.unwrap()
 }
 async fn fuel(space: &InSpace) -> i64 {

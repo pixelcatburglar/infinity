@@ -9,6 +9,8 @@
 //! maps to it, so items of different sources share one damage-ordered queue.
 //! Requested counts must fit both authorized inventory and the selected
 //! items' component demand; only components actually used are consumed.
+//! Disassembly keeps bound and ordinary yields separate; bound refurbishment
+//! components bind only the items whose repairs actually consume them.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -110,12 +112,13 @@ async fn disassemble_for(
                 }
                 service_life::require_pristine(tx, &item_ids).await?;
                 let online = custody::online(tx, &item_ids).await.map_err(db_err)?;
-                if dao::trades::reserved(tx, &ids).await.map_err(db_err)?.iter().any(|_| true)
+                if infinity_storage::dao::items::reservations::reserved(tx, &ids).await.map_err(db_err)?.iter().any(|_| true)
                     || dao::industry::has_active_blueprint_job(tx, &ids).await.map_err(db_err)? {
                     return Err(reject_dis());
                 }
                 let sources = custody::dynamic_sources(tx, &item_ids).await.map_err(db_err)?;
-                let mut outputs: BTreeMap<i32, i64> = BTreeMap::new();
+                let bindings = dao::items::soul_bound::bindings(tx, &ids).await.map_err(db_err)?;
+                let mut outputs: BTreeMap<(i32, Option<i64>), i64> = BTreeMap::new();
                 for (i, item) in items.iter().enumerate() {
                     if !admitted.get(i).copied().unwrap_or(false) { return Err(reject_dis()); }
                     let authorized = custody_allowed(tx, &sde, item.item_id, me, Some(station), true)
@@ -138,7 +141,9 @@ async fn disassemble_for(
                     let per = (sde.repairable_ship.max_life() / sde.repairable_ship.restore_per_component()).floor();
                     if !per.is_finite() || per < 0.0 || per >= i64::MAX as f64 || item.quantity <= 0 { return Err(reject_dis()); }
                     let yield_qty = (per as i64).checked_mul(item.quantity).ok_or_else(reject_dis)?;
-                    let total = outputs.entry(component).or_default();
+                    let binding_owner = bindings.get(&item.item_id).copied();
+                    if binding_owner.is_some_and(|owner| owner != me || owner != out_owner) { return Err(reject_dis()); }
+                    let total = outputs.entry((component, binding_owner)).or_default();
                     *total = total.checked_add(yield_qty).ok_or_else(reject_dis)?;
                 }
                 // Output destination: personal or authorized corporate.
@@ -150,11 +155,11 @@ async fn disassemble_for(
                 }
                 if !quantities::apply(tx, &changes).await.map_err(db_err)? { return Err(reject_dis()); }
                 for item in &items { infinity_service::items::notify_item_removed(outbox, item.clone()); }
-                for (&type_id, &qty) in &outputs {
+                for (&(type_id, binding_owner), &qty) in &outputs {
                     if qty <= 0 { continue; }
                     crate::services::items::deposit(tx, &sde, outbox,
                         &Destination { item_owner: o_owner, capacity_owner: o_owner, location: o_loc, flag: o_flag },
-                        type_id, qty, 0).await?;
+                        type_id, qty, 0, binding_owner).await?;
                 }
                 Ok(items.iter().map(|item| item.item_id).collect::<Vec<_>>())
             })
@@ -258,7 +263,7 @@ async fn refurbish_for(
                     || row.flag_id != item.flag_id || row.quantity != item.quantity || row.singleton != item.singleton
                     || row.jump_clone_id.is_some())) { return Err(reject_ref()); }
                 let all_ids: Vec<_> = items.iter().chain(stacks_by_type.values().flatten()).map(|item| item.item_id).collect();
-                if !dao::trades::reserved(tx, &all_ids).await.map_err(db_err)?.is_empty()
+                if !infinity_storage::dao::items::reservations::reserved(tx, &all_ids).await.map_err(db_err)?.is_empty()
                     || dao::industry::has_active_blueprint_job(tx, &all_ids).await.map_err(db_err)? { return Err(reject_ref()); }
                 let item_ids: Vec<ItemId> = ids.iter()
                     .map(|&id| ItemId::new(id).ok_or_else(reject_ref))
@@ -308,6 +313,8 @@ async fn refurbish_for(
                     if count > available || count > needed { return Err(reject_ref()); }
                 }
                 let mut updates: BTreeMap<ItemId, f64> = BTreeMap::new();
+                let bindings = dao::items::soul_bound::bindings(tx, &all_ids).await.map_err(db_err)?;
+                let mut bind_repaired = BTreeMap::new();
                 let mut used: BTreeMap<i32, i64> = BTreeMap::new();
                 for (&comp, &count) in &counts {
                     let mut remaining = count;
@@ -316,6 +323,27 @@ async fn refurbish_for(
                         if sde.repairable_ship.component(*source_type) != Some(comp) { continue; }
                         let (take, remaining_damage) = allocation(*damage, restore, remaining)?;
                         if take <= 0 { continue; }
+                        let target = items.iter().find(|item| item.item_id == id.get()).ok_or_else(reject_ref)?;
+                        let mut binding_owner = bindings.get(&target.item_id).copied();
+                        let mut skip = used.get(&comp).copied().unwrap_or(0);
+                        let mut left = take;
+                        for stack in &stacks_by_type[&comp] {
+                            if left == 0 { break; }
+                            let available = stack.quantity - skip.min(stack.quantity);
+                            skip = skip.saturating_sub(stack.quantity);
+                            let consumed = available.min(left);
+                            if consumed > 0 {
+                                left -= consumed;
+                                if let Some(&owner) = bindings.get(&stack.item_id) {
+                                    if owner != me || owner != target.owner_id { return Err(reject_ref()); }
+                                    binding_owner = Some(owner);
+                                }
+                            }
+                        }
+                        if let Some(owner) = binding_owner {
+                            if owner != me || owner != target.owner_id { return Err(reject_ref()); }
+                            bind_repaired.insert(target.item_id, owner);
+                        }
                         *damage = remaining_damage;
                         remaining -= take;
                         let total = used.entry(comp).or_default();
@@ -329,6 +357,12 @@ async fn refurbish_for(
                     let expected = damages.get(&id).copied().unwrap_or(0.0);
                     if !life_dao::set_if(tx, id, Some(expected), new_damage).await.map_err(db_err)? {
                         return Err(notify_error(msg::STATE_CHANGED));
+                    }
+                }
+                for (item, owner) in bind_repaired {
+                    if !bindings.contains_key(&item) {
+                        dao::items::soul_bound::bind(tx, item, owner).await.map_err(db_err)?;
+                        infinity_service::soul_bound::notify_changed(outbox, item, owner, true);
                     }
                 }
                 // Consume only the components actually used, from hangar stacks.

@@ -116,6 +116,7 @@ fn resident_refresh_renews_deadline_and_keeps_drone_domains_separate() {
     use crate::space::drone::{DroneEffects, DroneSpec};
     system.insert(fixture_ball(5, 2, None));
     let spec = DroneSpec { type_id: 1, bandwidth: 5.0, scan_resolution: 100.0, control_range: 1000.0,
+        cruise_speed: 0.0, chase_distance: 0.0,
         max_target_range: 1000.0, optimal_range: 100.0, orbit_range: 50.0, duration_ms: 1000.0, effect_id: Some(1) };
     let effects: DroneEffects = std::sync::Arc::new(|_, _| None);
     system.register_drone(5, spec, effects, Some(1), Some(2), false);
@@ -524,6 +525,7 @@ async fn resident_drone_projections_publish_own_key_to_real_owner() {
     system.install_condition(SHIP, Condition { now: stats.max, stats, shield_at: 0 }, fit);
     system.insert(fixture_ball(DRONE, 2, None));
     let spec = DroneSpec { type_id: drone_type, bandwidth: 5.0, scan_resolution: 100.0, control_range: 1000.0,
+        cruise_speed: 0.0, chase_distance: 0.0,
         max_target_range: 1000.0, optimal_range: 100.0, orbit_range: 50.0, duration_ms: 1000.0, effect_id: Some(1) };
     let effects: DroneEffects = Arc::new(|_, _| None);
     system.register_drone(DRONE, spec, effects, Some(SHIP), Some(3), false);

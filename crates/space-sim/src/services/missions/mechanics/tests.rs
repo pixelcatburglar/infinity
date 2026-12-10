@@ -4,6 +4,7 @@ use super::*;
 use crate::services::tests::{client, fixture};
 use infinity_core::consts::{SKILL_SOCIAL, dogma::{ATTR_SOCIAL_BONUS, ATTR_SOCIAL_MUTATOR}};
 use infinity_social::missions::mechanics::{reward_quote, rewards};
+mod journal;
 
 /// SDE invTypes: Negotiation skill.
 const SKILL_NEGOTIATION: i32 = 3356;
@@ -124,7 +125,7 @@ async fn real_mission_settles_current_corporation_once_and_rolls_back_failure() 
         let bind = Value::Int(agent.id);
         for action in [ACT_ACCEPT, ACT_COMPLETE] {
             let args = [Value::Int(action)];
-            let call = infinity_service::call::Call { service: "agentMgr", method: "DoAction", args: &args, kwargs: &kwargs, bound: true, bind_params: Some(&bind) };
+            let call = infinity_service::call::Call { request: None, service: "agentMgr", method: "DoAction", args: &args, kwargs: &kwargs, bound: true, bind_params: Some(&bind) };
             assert!(super::super::dispatch(&mut client, &call).await.unwrap().is_ok());
         }
         assert_eq!(infinity_storage::dao::items::loading::load_items(&db, infinity_storage::dao::items::loading::ItemQuery::Id(first_stack)).await.unwrap().first().map(|item| item.quantity), Some(i64::MAX - 10));
@@ -189,6 +190,14 @@ async fn skill_quotes_freeze_and_social_gain_scales_completion() {
         test_db.execute(&format!("DROP TRIGGER {trigger} ON game.standing_history"), &[]).await.unwrap();
         test_db.execute(&format!("DROP FUNCTION game.{trigger}()"), &[]).await.unwrap();
         super::finish(&mut c, &mission, agent, None).await.unwrap();
+        let completions = crate::db::outbox::tests::events(&test_db, "MissionCompleted", f.character).await;
+        assert_eq!(completions.len(), 1, "rolled-back settlement emits no completion");
+        assert!(matches!(&completions[0], crate::lua::events::GameEvent::MissionCompleted {
+            char_id, agent_id, mission_id, details: Some(details),
+        } if *char_id == f.character && *agent_id == agent.id && *mission_id == mission.mission_id
+            && details.agent_division == agent.division_id && i64::from(details.agent_level) == agent.level
+            && details.agent_faction == agent.faction_id && details.occurred_at >= at));
+        assert!(crate::db::outbox::tests::events(&test_db, "EpicArcCompleted", f.character).await.is_empty(), "ordinary mission is not an epic arc");
         let policy = &infinity_config::game().standings;
         let (gain, limit) = (policy.mission_corp_gain * agent.level.max(1) as f64, infinity_social::standings::STANDING_LIMIT);
         let owners = [(agent.id, gain * policy.mission_agent_gain_multiplier), (agent.corp_id, gain), (agent.faction_id, gain / policy.mission_faction_gain_divisor)];
@@ -235,7 +244,7 @@ async fn skill_quotes_freeze_and_social_gain_scales_completion() {
         // The client sees the frozen integers; skills raised afterwards reprice neither offer.
         let m = super::mission_with(&c, agent.id).await.unwrap().unwrap();
         let (kwargs, bind) = (marshal::Value::None, marshal::Value::Int(agent.id));
-        let call = infinity_service::call::Call { service: "agentMgr", method: "GetMissionObjectiveInfo", args: &[], kwargs: &kwargs, bound: true, bind_params: Some(&bind) };
+        let call = infinity_service::call::Call { request: None, service: "agentMgr", method: "GetMissionObjectiveInfo", args: &[], kwargs: &kwargs, bound: true, bind_params: Some(&bind) };
         let marshal::Value::Dict(info) = super::super::dispatch(&mut c, &call).await.unwrap().unwrap() else { panic!("objective info must be a dict") };
         let field = |key: &str| info.iter().find(|(k, _)| *k == marshal::Value::str(key)).map(|(_, v)| v);
         assert_eq!(field("loyaltyPoints"), Some(&marshal::Value::Int(m.reward_lp)));

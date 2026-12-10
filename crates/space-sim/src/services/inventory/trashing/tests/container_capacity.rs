@@ -29,7 +29,7 @@ async fn trash_ship_releases_external_zero_capacity_source_without_refund() {
     let weapon = creation::rookie_ship(&db, module_type, owner.character, ship, FLAG_HI_SLOT_FIRST).await.unwrap();
     let source_hull = creation::rookie_ship(&db, hull_type, other.character, station, FLAG_HANGAR).await.unwrap();
     let source = creation::rookie_ship(&db, box_type, other.character, source_hull, FLAG_CARGO).await.unwrap();
-    let reservation = pending_reloads::insert(&db, owner.character, ship, weapon, FLAG_HI_SLOT_FIRST, charge, 1, FLAG_CARGO, source).await.unwrap();
+    let reservation = pending_reloads::insert(&db, owner.character, ship, weapon, FLAG_HI_SLOT_FIRST, charge, 1, FLAG_CARGO, source, None).await.unwrap();
     let before = loading::capacity_snapshot(&db, source).await.unwrap();
     let room = hold_storage::container_room(&client.sde, before.parent.as_ref().unwrap(), &before.items, &before.reloads).unwrap().unwrap();
     assert_eq!(room.capacity, crate::services::inventory::holds::CapacityLimit::Finite(0.0));
@@ -78,7 +78,7 @@ async fn trash_ship_releases_external_zero_capacity_source_without_refund() {
     let absent_ship = creation::rookie_ship(&db, hull_type, owner.character, station, FLAG_HANGAR).await.unwrap();
     let absent_weapon = creation::rookie_ship(&db, module_type, owner.character, absent_ship, FLAG_HI_SLOT_FIRST).await.unwrap();
     let absent_source = -absent_ship;
-    pending_reloads::insert(&db, owner.character, absent_ship, absent_weapon, FLAG_HI_SLOT_FIRST, charge, 1, FLAG_CARGO, absent_source).await.unwrap();
+    pending_reloads::insert(&db, owner.character, absent_ship, absent_weapon, FLAG_HI_SLOT_FIRST, charge, 1, FLAG_CARGO, absent_source, None).await.unwrap();
     assert!(loading::capacity_snapshot(&db, absent_source).await.unwrap().parent.is_none());
     assert_eq!(super::super::trash_items(&mut client, &[absent_ship], station).await.unwrap(), marshal::Value::list([]));
     assert!(pending_reloads::for_ship(&db, absent_ship).await.unwrap().is_empty());
@@ -119,7 +119,7 @@ async fn trash_weapon_releases_overfull_external_source_after_owner_change() {
         let volume = infinity_service::item_volume::item_volume(&client.sde, charge, false, 1, None).unwrap();
         let quantity = (cap / volume).floor() + 1.0;
         assert!(quantity.is_finite() && quantity <= f64::from(i32::MAX), "fixture needs a representable overfull reservation");
-        let reservation = pending_reloads::insert(&worker_db, owner.character, ship, weapon, FLAG_HI_SLOT_FIRST, charge, quantity as i64, FLAG_CARGO, source).await.unwrap();
+        let reservation = pending_reloads::insert(&worker_db, owner.character, ship, weapon, FLAG_HI_SLOT_FIRST, charge, quantity as i64, FLAG_CARGO, source, None).await.unwrap();
         let before = loading::capacity_snapshot(&worker_db, source).await.unwrap();
         let room = hold_storage::container_room(&client.sde, before.parent.as_ref().unwrap(), &before.items, &before.reloads).unwrap().unwrap();
         assert!(matches!(room.capacity, crate::services::inventory::holds::CapacityLimit::Finite(v) if v > 0.0) && room.used > match room.capacity { crate::services::inventory::holds::CapacityLimit::Finite(v) => v, crate::services::inventory::holds::CapacityLimit::Unlimited => unreachable!() });
@@ -182,7 +182,7 @@ async fn revoked_corporate_hangar_authority_refuses_trash_with_pending_source() 
         let weapon = creation::rookie_ship(&worker_db, module, corp, ship, FLAG_HI_SLOT_FIRST).await.unwrap();
         let source_hull = creation::rookie_ship(&worker_db, hull, actor.character, station, FLAG_HANGAR).await.unwrap();
         let source = creation::rookie_ship(&worker_db, box_type, actor.character, source_hull, FLAG_CARGO).await.unwrap();
-        pending_reloads::insert(&worker_db, actor.character, ship, weapon, FLAG_HI_SLOT_FIRST, charge, 1, FLAG_CARGO, source).await.unwrap();
+        pending_reloads::insert(&worker_db, actor.character, ship, weapon, FLAG_HI_SLOT_FIRST, charge, 1, FLAG_CARGO, source, None).await.unwrap();
         let before = crate::services::tests::fixture::market_fingerprint(&worker_db, &[actor.character, corp], &[actor.character]).await.unwrap();
         let pending = pending_reloads::for_ship(&worker_db, ship).await.unwrap();
         let (notify, mut events) = tokio::sync::mpsc::unbounded_channel();

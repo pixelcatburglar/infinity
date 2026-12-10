@@ -11,7 +11,9 @@
 //! never clears a guarded root, including one whose joint write succeeded.
 //! Module damage, burnout, loaded charges and general cargo fuel debits share
 //! this capture, transaction and membership acknowledgement. There is no
-//! per-cycle resource writer. Other ball state and persistent timers are unsupported.
+//! per-cycle resource writer. Stable activity NPC positions and remaining health
+//! share this checkpoint; committed dead members reject stale captures. Other
+//! ball state and persistent timers are unsupported.
 use super::*;
 use std::sync::atomic::Ordering;
 
@@ -62,6 +64,8 @@ struct SnapshotBatch {
     position_ids: Vec<i64>,
     condition_rows: Vec<(i64, [f64; 3], i64)>,
     attribute_ids: [i32; 3],
+    skyhook_repairs: Vec<(i64, i64, i64)>,
+    dungeon_members: Vec<infinity_storage::dao::dungeon_instances::Member>,
 }
 
 fn bounty_err(e: infinity_service::call::CallError) -> anyhow::Error {
@@ -116,7 +120,7 @@ async fn capture_snapshot(handle: &SystemHandle, db: &Db) -> Result<Arc<Snapshot
             handle.with(move |s| s.release_cargo_refresh(ship, membership)).await;
         }
     }
-    let (system, positions, conditions, squadrons, facts, loaded, unknown, guarded, modules, cargo) = handle.with(|s| {
+    let (system, positions, conditions, squadrons, facts, loaded, unknown, guarded, modules, cargo, skyhook_repairs) = handle.with(|s| {
         let (facts, at) = facts::prepare_fact_checkpoint(s).map_err(|error| anyhow::anyhow!("combat fact capture refused: {error:?}"))?;
         let positions = candidates(s).filter_map(|(id, generation)| s.ball(id).map(|ball| Position { id, generation, pos: ball.pos })).collect::<Vec<_>>();
         let captured: Vec<combat::squadron::DirtyConditionCapture> = match &facts {
@@ -131,22 +135,36 @@ async fn capture_snapshot(handle: &SystemHandle, db: &Db) -> Result<Arc<Snapshot
                 combat::squadron::DirtyConditionCapture::Squadron(squadron) => squadrons.push(squadron),
             }
         }
+        let skyhook_repairs=conditions.iter().filter_map(|condition| {
+            let row=s.skyhook_row(condition.item_id)?;
+            if row.item_id!=condition.item_id || row.repair_at.is_none() || row.reinforced_until.is_some() {return None;}
+            let at=s.skyhook_last_hit(row.item_id)?;
+            Some((row.item_id,row.revision,at+crate::services::skyhooks::deadlines::REPAIR_SECONDS*infinity_core::consts::FILETIME_SECOND))
+        }).collect();
         let guarded = s.deployables_ids();
-        Ok::<_, anyhow::Error>((s.id, positions, conditions, squadrons, facts, s.capture_dirty_loaded(&[]), s.unknown_loaded_keys(), guarded, s.capture_module_conditions(&[]), s.capture_cargo(&[], false)))
+        Ok::<_, anyhow::Error>((s.id, positions, conditions, squadrons, facts, s.capture_dirty_loaded(&[]), s.unknown_loaded_keys(), guarded, s.capture_module_conditions(&[]), s.capture_cargo(&[], false), skyhook_repairs))
     }).await.ok_or_else(|| anyhow::anyhow!("system actor stopped during space snapshot"))??;
     let bounties = handle.with(|s| s.capture_npc_bounties(None)).await.ok_or_else(|| anyhow::anyhow!("system actor stopped during space snapshot"))?.map_err(bounty_err)?;
     let observed = if guarded.is_empty() { std::collections::HashMap::new() } else { infinity_storage::dao::items::positions::versions(db, &guarded, system).await? };
     let deployables = handle.with(move |s| s.deployable_snapshot(&observed)).await.ok_or_else(|| anyhow::anyhow!("system actor stopped during deployable snapshot"))?;
     let position_ids: Vec<_> = positions.iter().map(|position| position.id).collect();
+    let dungeon_members = handle.with(|s| crate::services::exploration::dungeons::instances::checkpoint(s)).await
+        .ok_or_else(|| anyhow::anyhow!("system stopped during dungeon checkpoint"))?;
     let condition_rows: Vec<_> = conditions.iter().map(|condition| (condition.item_id, [condition.shield, condition.armor_damage, condition.hull_damage], condition.sampled_at)).collect();
-    Ok(Arc::new(SnapshotBatch { system, positions, conditions, squadrons, facts, loaded, modules, cargo, unknown, deployables, guarded, bounties, position_ids, condition_rows, attribute_ids: [infinity_core::consts::dogma::ATTR_SHIELD_CHARGE, infinity_core::consts::dogma::ATTR_ARMOR_DAMAGE, infinity_core::consts::dogma::ATTR_HULL_DAMAGE] }))
+    Ok(Arc::new(SnapshotBatch { system, positions, conditions, squadrons, facts, loaded, modules, cargo, unknown, deployables, guarded, bounties, position_ids, condition_rows, attribute_ids: [infinity_core::consts::dogma::ATTR_SHIELD_CHARGE, infinity_core::consts::dogma::ATTR_ARMOR_DAMAGE, infinity_core::consts::dogma::ATTR_HULL_DAMAGE], skyhook_repairs, dungeon_members }))
 }
 
 async fn persist_snapshot(db: &Db, batch: &Arc<SnapshotBatch>, mode: crate::db::transaction::CommitMode) -> Result<(std::collections::HashSet<i64>, Vec<i64>, Vec<infinity_storage::dao::items::charges::LoadedSlotKey>, Vec<super::system::persistence::WrittenRoot>, Vec<combat::squadron::SquadronSave>)> {
     db.transaction_with_commit::<_, _, infinity_storage::Error, crate::db::outbox::Outbox<()>, _, _, _>(mode, |tx, outbox| {
         let batch = Arc::clone(batch);
         Box::pin(async move {
+            let corporations = crate::services::projects::progress::frame_corporations(batch.facts.as_deref());
+            let actors = crate::services::projects::progress::frame_actors(batch.facts.as_deref());
+            infinity_storage::dao::projects::admission::source(tx, &corporations, &actors).await?;
             if let Some(facts) = &batch.facts { facts.append(outbox); }
+            for &(item, revision, repair_at) in &batch.skyhook_repairs {
+                infinity_storage::dao::skyhooks::checkpoint_repair(tx,item,revision,repair_at).await?;
+            }
             let mut roots: Vec<_> = batch.guarded.clone();
             roots.extend(batch.position_ids.iter().copied());
             roots.extend(batch.condition_rows.iter().map(|row| row.0));
@@ -191,6 +209,7 @@ async fn persist_snapshot(db: &Db, batch: &Arc<SnapshotBatch>, mode: crate::db::
                 .map_err(|error| infinity_storage::Error::Progress(bounty_err(error)))?;
             let squadron_saves = crate::services::combat::checkpoint_squadron_captures(tx, &batch.squadrons).await.map_err(|error| infinity_storage::Error::Progress(bounty_err(error)))?;
             if let Some(bounties) = &batch.bounties { bounties.write_in(tx).await.map_err(|error| infinity_storage::Error::Progress(bounty_err(error)))?; }
+            infinity_storage::dao::dungeon_instances::checkpoint(tx, &batch.dungeon_members).await?;
             Ok((written_positions, written_conditions, matched_loaded, written_deployables, squadron_saves))
         })
     }, |result, _| async move { Ok(result) }).await.map_err(Into::into)
@@ -236,7 +255,7 @@ async fn write_snapshot(handle: &SystemHandle, db: &Db, mode: crate::db::transac
         }
     }
     let batch = capture_snapshot(handle, db).await?;
-    if batch.positions.is_empty() && batch.conditions.is_empty() && batch.squadrons.is_empty() && batch.facts.is_none() && batch.loaded.is_empty() && batch.modules.is_empty() && batch.cargo.is_empty() && batch.bounties.is_none() && batch.deployables.is_empty() {
+    if batch.positions.is_empty() && batch.conditions.is_empty() && batch.squadrons.is_empty() && batch.facts.is_none() && batch.loaded.is_empty() && batch.modules.is_empty() && batch.cargo.is_empty() && batch.bounties.is_none() && batch.deployables.is_empty() && batch.dungeon_members.is_empty() {
         if !batch.unknown.is_empty() { reseed_unknown(handle, db, batch.system, batch.unknown.clone()).await; }
         return Ok(0);
     }
@@ -275,3 +294,24 @@ fn acknowledge(s: &mut System, positions: Vec<Position>, succeeded: &std::collec
 }
 
 #[cfg(all(test, feature = "tests-space"))] mod tests;
+
+impl super::World {
+    /// Seal immutable corporation or participant-actor source batches outside
+    /// terminal locks; never reconstruct their membership from current sessions.
+    pub(crate) async fn flush_project_sources(&self, corporations: &[i64], actors: &[i64]) -> Result<()> {
+        let handles: Vec<_> = infinity_core::poison::lock_or_exit(self.systems.lock())
+            .values().filter(|handle| !handle.is_closed()).cloned().collect();
+        for handle in handles {
+            let corporations = corporations.to_vec();
+            let actors = actors.to_vec();
+            let relevant = handle.with(move |system| {
+                let frame = capture_fact_checkpoint(system).map_err(|error| anyhow::anyhow!("project source capture: {error:?}"))?;
+                Ok::<_, anyhow::Error>(frame.as_ref().is_some_and(|frame| frame.events().any(|captured|
+                    crate::services::projects::progress::event_corporation(&captured.event).is_some_and(|corporation| corporations.contains(&corporation))
+                    || crate::services::projects::progress::event_actor(&captured.event).is_some_and(|actor| actors.contains(&actor)))))
+            }).await.ok_or_else(|| anyhow::anyhow!("system actor stopped during project source preparation"))??;
+            if relevant { flush(handle, self.db.clone()).await?; }
+        }
+        Ok(())
+    }
+}

@@ -2,10 +2,15 @@
 //! and `xmppchannelsettings.py`. Organization authority comes from current game
 //! membership, other session facts from the online pilot registry, local categories
 //! from the SDE map, and room metadata, ACLs and special MOTDs from
-//! `game.chat_channels`, `game.chat_channel_members` and `game.chat_system_motds`.
+//! `game.chat_channels`, `game.chat_channel_members`, `game.chat_gm_mutes` and `game.chat_system_motds`.
 //! Occupants and messages are runtime transport state. Restriction deadlines persist
-//! and use the durable scheduler. Passwords, corporation/alliance ACL grants,
-//! proxy-room ownership and client-preference nullsec blackout are unsupported.
+//! and use the durable scheduler. Organization subjects resolve current membership
+//! through the shared ACL projection. Salted room credentials use the shared
+//! password codec. Proxy-room ownership and client-preference blackout are unsupported.
+//! Private conversation invitations are journalled by their durable room identity;
+//! player-room invitations journal only a newly established invited membership.
+//! Active GM mutes overlay every successful admission, including owners, without
+//! granting membership or changing ordinary operator restrictions.
 use std::sync::Arc;
 use infinity_core::{consts::{ROLE_DIRECTOR, WORMHOLE_SYSTEM_END, WORMHOLE_SYSTEM_START, ZARZAKH_SYSTEM_ID}, messages::chat as text, session::OnlineSession};
 use {crate::{chat::{console, Hub}, db::{Db, outbox::{Effect, Outbox}}}, infinity_storage::{dao::{alliances, chat_channels as dao, characters::lookup}, Executor}};
@@ -35,13 +40,20 @@ pub(crate) const ROOKIE: &str = "help_rookie";
 #[derive(Clone, Debug)]
 pub(crate) struct Admission { pub affiliation: String, pub role: String, pub motd: String }
 #[derive(Clone, Debug)]
-pub(crate) struct RoomConfig { pub display_name: String, pub public: bool, pub moderated: bool, pub members_by_default: bool }
+pub(crate) struct RoomConfig { pub display_name: String, pub public: bool, pub moderated: bool, pub members_by_default: bool, pub password_hash: Option<Vec<u8>> }
 #[derive(Clone, Debug)]
 pub(crate) struct Affiliation { pub character_id: i64, pub affiliation: String }
 #[derive(Clone, Debug)]
 pub(crate) struct DiscoRoom { pub name: String, pub display_name: String, pub affiliation: String }
 
 fn forbidden() -> CallError { notify_error(text::FORBIDDEN) }
+fn acl_affiliation(value: &str) -> Result<dao::Affiliation, CallError> {
+    match value {
+        "none" => Ok(dao::Affiliation::None), "member" => Ok(dao::Affiliation::Member),
+        "admin" => Ok(dao::Affiliation::Admin), "outcast" => Ok(dao::Affiliation::Outcast),
+        _ => Err(invalid()),
+    }
+}
 fn invalid() -> CallError { notify_error(text::INVALID) }
 fn name_error(e: infinity_storage::Error) -> CallError {
     if matches!(&e, infinity_storage::Error::Postgres(p) if p.code() == Some(&tokio_postgres::error::SqlState::UNIQUE_VIOLATION)) { notify_error(text::NAME_TAKEN) } else { e.into() }
@@ -116,6 +128,28 @@ fn voice(c: &dao::Channel, m: Option<&dao::Member>, aff: &str, now: i64) -> &'st
 }
 
 pub(crate) async fn admit(db: &Db, sde: &Sde, session: &OnlineSession, channel: &str) -> Result<Option<Admission>, CallError> {
+    let admission = admit_authorized(db, sde, session, channel).await?;
+    let Some(mut admission) = admission else { return Ok(None); };
+    if infinity_storage::dao::chat_gm_mutes::active(db, channel, session.character_id, filetime_now()).await? {
+        admission.role = "visitor".into();
+    }
+    Ok(Some(admission))
+}
+
+/// XEP-0045 exempts affiliated members, administrators and owners from passwords.
+/// Existing occupants use `admit` so changing a secret does not expel them.
+pub(crate) async fn password_matches(db: &Db, channel: &str, admitted: &Admission, supplied: Option<&str>) -> Result<bool, CallError> {
+    if admitted.affiliation != "none" { return Ok(true); }
+    let Some(encoded) = dao::password_hash(db, channel).await? else { return Ok(true); };
+    let Some(supplied) = supplied.filter(|value| !value.is_empty()) else { return Ok(false); };
+    if supplied.chars().count() > PASSWORD_LIMIT { return Ok(false); }
+    super::super::password::verify(supplied.to_owned(), encoded).await
+}
+
+/// `xmppchannelsettings.py:308`: maximum password length in Unicode characters.
+pub(crate) const PASSWORD_LIMIT: usize = 20;
+
+async fn admit_authorized(db: &Db, sde: &Sde, session: &OnlineSession, channel: &str) -> Result<Option<Admission>, CallError> {
     let id = session.character_id;
     if id <= 0 { return Ok(None); }
     if let Some(recipient) = console::recipient(channel) {
@@ -136,7 +170,7 @@ pub(crate) async fn admit(db: &Db, sde: &Sde, session: &OnlineSession, channel: 
     }
     let Some(c) = dao::get(db, channel).await? else { return Ok(None); };
     if !valid_room(&c) { return Ok(None); }
-    let m = dao::member(db, channel, id).await?;
+    let m = dao::effective_member(db, channel, id).await?;
     let now = filetime_now();
     let aff = affiliation(&c, m.as_ref(), id, now);
     if !permitted(&c, m.as_ref(), id, now) { return Ok(None); }
@@ -199,7 +233,7 @@ pub(crate) async fn room_config(db: &Db, session: &OnlineSession, channel: &str)
         let channel = &*channel;
         let c = locked(tx, channel).await?;
         require_manager(tx, channel, id).await?;
-        Ok(RoomConfig { display_name: c.display_name, public: c.public, moderated: c.moderated, members_by_default: c.members_by_default })
+        Ok(RoomConfig { display_name: c.display_name, public: c.public, moderated: c.moderated, members_by_default: c.members_by_default, password_hash: dao::password_hash(tx, channel).await? })
     }) }, |value, _| async move { Ok(value) }).await
 }
 pub(crate) async fn configure(db: &Db, hub: &Hub, session: &OnlineSession, channel: &str, config: RoomConfig) -> Result<(), CallError> {
@@ -216,6 +250,8 @@ pub(crate) async fn configure(db: &Db, hub: &Hub, session: &OnlineSession, chann
             if c.display_name != config.display_name && (config.display_name.trim().is_empty() || config.display_name.contains('\0') || config.display_name.chars().count() > RENAME_LIMIT) { return Err(invalid()); }
             if id <= 0 || !dao::configure(tx, channel, id, config.public, config.moderated, config.members_by_default).await? { return Err(forbidden()); }
             if c.display_name != config.display_name && !dao::rename(tx, channel, id, &config.display_name).await.map_err(name_error)? { return Err(forbidden()); }
+            if config.password_hash.as_deref().is_some_and(|encoded| !super::super::password::encoded_valid(encoded)) { return Err(invalid()); }
+            dao::set_password(tx, channel, config.password_hash.as_deref()).await?;
             outbox.operation(ChatEffect::Refresh(c.name)); Ok(())
         })
     }, |v, o| dispatch(v, o, hub)).await
@@ -223,12 +259,16 @@ pub(crate) async fn configure(db: &Db, hub: &Hub, session: &OnlineSession, chann
 pub(crate) async fn affiliations(db: &Db, session: &OnlineSession, channel: &str) -> Result<Vec<Affiliation>, CallError> {
     let c = dao::get(db, channel).await?.filter(valid_room).ok_or_else(invalid)?;
     let me = session.character_id;
-    let member = dao::member(db, channel, me).await?;
+    let member = dao::effective_member(db, channel, me).await?;
     let now = filetime_now();
     if me <= 0 || !permitted(&c, member.as_ref(), me, now) { return Err(forbidden()); }
     let mut result = vec![Affiliation { character_id: c.owner_id, affiliation: "owner".into() }];
     result.extend(dao::members(db, channel).await?.into_iter().map(|m| Affiliation { character_id: m.character_id, affiliation: affiliation(&c, Some(&m), m.character_id, now).into() }));
     Ok(result)
+}
+pub(crate) async fn all_affiliations(db: &Db, session: &OnlineSession, channel: &str) -> Result<(Vec<Affiliation>, Vec<dao::OrganizationSubject>), CallError> {
+    let characters = affiliations(db, session, channel).await?;
+    Ok((characters, dao::organization_subjects(db, channel).await?))
 }
 pub(crate) async fn set_affiliation(db: &Db, hub: &Hub, session: &OnlineSession, channel: &str, target: i64, affiliation: &str) -> Result<(), CallError> {
     let affiliation = match affiliation {
@@ -246,7 +286,7 @@ pub(crate) async fn set_affiliation(db: &Db, hub: &Hub, session: &OnlineSession,
         let changed = match affiliation {
             "owner" => dao::transfer_owner(tx, channel, id, target).await?,
             "none" => match old.as_ref() { Some(m) if !matches!(m.voice, dao::Voice::Default) || m.voice_expires_at.is_some() || m.ban_expires_at.is_some() => dao::set_member(tx, channel, id, target, dao::Affiliation::None, false, m.voice).await?, Some(_) => dao::delete_member(tx, channel, id, target).await?, None => true },
-            _ => { let aff = match affiliation { "admin" => dao::Affiliation::Admin, "member" => dao::Affiliation::Member, "outcast" => dao::Affiliation::Outcast, _ => return Err(invalid()) }; dao::set_member(tx, channel, id, target, aff, old.as_ref().is_some_and(|m| m.invited), old.as_ref().map_or(dao::Voice::Default, |m| m.voice)).await? },
+            _ => dao::set_member(tx, channel, id, target, acl_affiliation(affiliation)?, old.as_ref().is_some_and(|m| m.invited), old.as_ref().map_or(dao::Voice::Default, |m| m.voice)).await?,
         };
         if !changed { return Err(forbidden()); }
         if affiliation == "owner" {
@@ -256,6 +296,29 @@ pub(crate) async fn set_affiliation(db: &Db, hub: &Hub, session: &OnlineSession,
         if affiliation == "outcast" { outbox.operation(ChatEffect::EvictMember(c.name.clone(), target)); }
         outbox.operation(ChatEffect::Refresh(c.name)); Ok(())
     }) }, |v, o| dispatch(v, o, hub)).await
+}
+
+/// Organization affiliations never confer ownership or create personal grants.
+pub(crate) async fn set_organization_affiliation(db: &Db, hub: &Hub, session: &OnlineSession, channel: &str, kind: &str, target: i64, affiliation: &str) -> Result<(), CallError> {
+    if !matches!(kind, "corporation" | "alliance") || target <= 0 { return Err(invalid()); }
+    if affiliation == "owner" { return Err(forbidden()); }
+    let aff = acl_affiliation(affiliation)?;
+    let id = session.character_id;
+    let channel: Arc<str> = Arc::from(channel);
+    let kind: Arc<str> = Arc::from(kind);
+    db.transaction(|tx, outbox: &mut Outbox<ChatEffect>| {
+        let channel = Arc::clone(&channel); let kind = Arc::clone(&kind);
+        Box::pin(async move {
+            let c = locked(tx, &channel).await?;
+            require_manager(tx, &channel, id).await?;
+            let subjects = dao::organization_subjects(tx, &channel).await?;
+            let was_admin = subjects.iter().any(|s| s.subject_kind == &*kind && s.subject_id == target && s.affiliation == dao::Affiliation::Admin);
+            if id != c.owner_id && (aff == dao::Affiliation::Admin || was_admin) { return Err(forbidden()); }
+            dao::set_organization_subject(tx, &channel, &kind, target, aff).await?;
+            outbox.operation(ChatEffect::Refresh(c.name));
+            Ok(())
+        })
+    }, |v, o| dispatch(v, o, hub)).await
 }
 pub(crate) async fn set_role(db: &Db, hub: &Hub, session: &OnlineSession, channel: &str, target: i64, role: &str) -> Result<(), CallError> {
     if !["participant", "visitor"].contains(&role) { return Err(forbidden()); }
@@ -269,7 +332,10 @@ pub(crate) async fn set_role(db: &Db, hub: &Hub, session: &OnlineSession, channe
         require_manager(tx, channel, id).await?;
         let old = dao::member(tx, channel, target).await?;
         let aff = old.as_ref().map_or(dao::Affiliation::None, |m| m.affiliation);
-        if (matches!(aff, dao::Affiliation::None) && !c.public) || matches!(aff, dao::Affiliation::Outcast | dao::Affiliation::Admin) || !dao::set_member(tx, channel, id, target, aff, old.as_ref().is_some_and(|m| m.invited), if muted { dao::Voice::Muted } else { dao::Voice::Voiced }).await? { return Err(forbidden()); }
+        let effective = dao::effective_member(tx, channel, target).await?;
+        let now = filetime_now();
+        let target_aff = affiliation(&c, effective.as_ref(), target, now);
+        if !permitted(&c, effective.as_ref(), target, now) || target_aff == "admin" || !dao::set_member(tx, channel, id, target, aff, old.as_ref().is_some_and(|m| m.invited), if muted { dao::Voice::Muted } else { dao::Voice::Voiced }).await? { return Err(forbidden()); }
         outbox.operation(ChatEffect::Refresh(c.name)); Ok(())
     }) }, |v, o| dispatch(v, o, hub)).await
 }
@@ -286,9 +352,15 @@ pub(crate) async fn invite(db: &Db, hub: &Hub, session: &OnlineSession, channel:
         } else {
             require_manager(tx, channel, id).await?;
             let now = filetime_now();
+            let effective = dao::effective_member(tx, channel, target).await?;
             let old = dao::member(tx, channel, target).await?;
-            if target == c.owner_id || banned(old.as_ref(), now) { return Err(forbidden()); }
+            if target == c.owner_id || banned(effective.as_ref(), now) { return Err(forbidden()); }
             if !dao::set_member(tx, channel, id, target, old.as_ref().map_or(dao::Affiliation::Member, |m| if matches!(m.affiliation, dao::Affiliation::None | dao::Affiliation::Outcast) { dao::Affiliation::Member } else { m.affiliation }), true, old.as_ref().map_or(dao::Voice::Default, |m| m.voice)).await? { return Err(forbidden()); }
+            if !old.as_ref().is_some_and(|member| member.invited) {
+                outbox.event(crate::lua::events::GameEvent::ConversationInvited {
+                    char_id: id, conversation_id: c.name.clone(), invitee_id: target,
+                });
+            }
         }
         outbox.operation(ChatEffect::Invite(target, c.name)); Ok(())
     }) }, |v, o| dispatch(v, o, hub)).await
@@ -313,7 +385,7 @@ pub(crate) async fn disco_list(db: &Db, session: &OnlineSession) -> Result<Vec<D
     let now = filetime_now();
     for c in dao::list_visible(db, session.character_id, now).await? {
         if !valid_room(&c) { continue; }
-        let m = dao::member(db, &c.name, session.character_id).await?;
+        let m = dao::effective_member(db, &c.name, session.character_id).await?;
         if !permitted(&c, m.as_ref(), session.character_id, now) { continue; }
         let aff = affiliation(&c, m.as_ref(), session.character_id, now).to_owned();
         rooms.push(DiscoRoom { name: c.name, display_name: c.display_name, affiliation: aff });
@@ -333,7 +405,14 @@ pub(super) async fn create_player(db: &Db, id: i64, name: &str) -> Result<String
 }
 pub(super) async fn create_private(db: &Db, id: i64, target: i64) -> Result<String, CallError> {
     if id == target { return Err(invalid()); }
-    db.transaction(|tx, _: &mut Outbox| Box::pin(async move { active(tx, id).await?; active(tx, target).await?; let c = dao::create_private(tx, id, target).await?; if !valid_room(&c) { return Err(invalid()); } Ok(c.name) }), |v, _| async move { Ok(v) }).await
+    db.transaction(|tx, outbox: &mut Outbox| Box::pin(async move {
+        active(tx, id).await?; active(tx, target).await?;
+        let c = dao::create_private(tx, id, target).await?;
+        if !valid_room(&c) { return Err(invalid()); }
+        outbox.event_from(crate::db::outbox::SourceKey::canonical("ConversationInvited", &c.name, id),
+            crate::lua::events::GameEvent::ConversationInvited { char_id: id, conversation_id: c.name.clone(), invitee_id: target });
+        Ok(c.name)
+    }), |v, _| async move { Ok(v) }).await
 }
 pub(super) async fn system_motd(db: &Db, hub: &Hub, session: &OnlineSession, channel: &str, motd: &str) -> Result<(), CallError> {
     if motd.contains('\0') || motd.chars().count() > MOTD_LIMIT || session.character_id <= 0 { return Err(invalid()); }

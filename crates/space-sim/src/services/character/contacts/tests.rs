@@ -53,7 +53,7 @@ async fn persistence_independent_blocks_and_transaction_rollback() {
 
 async fn char_call(client: &mut Client, method: &str, args: &[Value]) -> CallResult {
     let kwargs = Value::Dict(vec![]);
-    let call = infinity_service::call::Call { service: "charMgr", method, args, kwargs: &kwargs, bound: false, bind_params: None };
+    let call = infinity_service::call::Call { request: None, service: "charMgr", method, args, kwargs: &kwargs, bound: false, bind_params: None };
     super::dispatch(client, &call).await.expect("charMgr method")
 }
 
@@ -109,8 +109,13 @@ async fn service_contacts_and_presence() {
     assert_eq!(owner_rx.try_recv().unwrap().0, "OnPersonalContactsUpdated");
     assert!(char_call(&mut client, "AddContact", &[Value::Int(nonagent)]).await.is_err());
     assert!(owner_rx.try_recv().is_err());
+    assert_eq!(db.query_one("SELECT count(*) AS n FROM game.progress_events WHERE subject_character_id=$1 AND kind='ContactAdded'", &[&owner]).await.unwrap().get::<_, i64>("n"), 0);
     assert!(char_call(&mut client, "AddContact", &[Value::Int(target), Value::Float(5.0), Value::Bool(true), Value::Bool(true), Value::unicode("hello\n中文")]).await.is_ok());
     assert_eq!(owner_rx.try_recv().unwrap().0, "OnPersonalContactsUpdated");
+    assert_eq!(db.query_one("SELECT count(*) AS n FROM game.progress_events WHERE subject_character_id=$1 AND kind='ContactAdded'", &[&owner]).await.unwrap().get::<_, i64>("n"), 1);
+    assert!(char_call(&mut client, "AddContact", &[Value::Int(target), Value::Float(5.0), Value::Bool(true), Value::Bool(false), Value::None]).await.is_ok());
+    assert_eq!(owner_rx.try_recv().unwrap().0, "OnPersonalContactsUpdated");
+    assert_eq!(db.query_one("SELECT count(*) AS n FROM game.progress_events WHERE subject_character_id=$1 AND kind='ContactAdded'", &[&owner]).await.unwrap().get::<_, i64>("n"), 1);
     let row = db.query_one("SELECT type_id,data FROM game.notifications WHERE receiver_id=$1 AND sender_id=$2", &[&target, &owner]).await.unwrap();
     assert_eq!(row.get::<_, i32>("type_id"), CONTACT_ADD);
     assert_eq!(serde_json::from_str::<serde_json::Value>(&row.get::<_, String>("data")).unwrap()["message"], "hello\n中文");
@@ -126,7 +131,7 @@ async fn service_contacts_and_presence() {
     assert!(char_call(&mut client, "AddContact", &[Value::Int(target), Value::Float(0.0), Value::Bool(false), Value::Bool(false), Value::None]).await.is_ok());
     assert_eq!(nonwatcher_rx.try_recv().unwrap().0, "OnPersonalContactsUpdated");
     let kwargs = Value::Dict(vec![]);
-    let call = infinity_service::call::Call { service: "onlineStatus", method: "GetInitialState", args: &[], kwargs: &kwargs, bound: false, bind_params: None };
+    let call = infinity_service::call::Call { request: None, service: "onlineStatus", method: "GetInitialState", args: &[], kwargs: &kwargs, bound: false, bind_params: None };
     assert_eq!(initial_rows(online_status::dispatch(&client, &call).await.unwrap().ok().unwrap()), vec![(target, false)]);
     client.session.apply(vec![("charid", Value::Int(owner))]);
     let offline = initial_rows(online_status::dispatch(&client, &call).await.unwrap().ok().unwrap());
@@ -147,6 +152,7 @@ async fn service_contacts_and_presence() {
     assert!(char_call(&mut client, "EditContact", &[Value::Int(target), Value::Float(-2.0), Value::Bool(true), Value::Bool(true), Value::unicode("edited")]).await.is_ok());
     assert_eq!(target_rx.try_recv().unwrap().0, "OnNotificationReceived");
     assert_eq!(owner_rx.try_recv().unwrap().0, "OnPersonalContactsUpdated");
+    assert_eq!(db.query_one("SELECT count(*) AS n FROM game.progress_events WHERE subject_character_id=$1 AND kind='ContactAdded'", &[&owner]).await.unwrap().get::<_, i64>("n"), 1);
     world.unregister_pilot_generation(target, None);
     assert!(!world.is_online(target));
     online_status::presence_changed(&db, &world, target, false).await;
@@ -179,3 +185,6 @@ async fn service_contacts_and_presence() {
     db.execute("DELETE FROM game.accounts WHERE user_id=$1", &[&account]).await.unwrap();
     if let Err(panic) = scenario { std::panic::resume_unwind(panic); }
 }
+
+#[path = "labels.rs"]
+mod labels;

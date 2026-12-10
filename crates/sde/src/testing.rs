@@ -29,17 +29,32 @@ pub fn empty(binding_bytes: &'static [u8], super_weapon_content: &str) -> Sde {
         key: Some(id.to_string()), embedded_key: Some(id.to_string()), mask: Some(mask),
         applies: Some(applies.into()), grantable: Some(grantable.into()), locational: Some(locational), divisional: Some(0),
     }).collect();
+    let skill_plans = model::skill_plans::SkillPlans::from_rows(vec![], vec![], vec![], |_| false).unwrap();
+    let rapid_licences = model::rapid_licences::RapidLicences::from_rows(
+        vec![r#"{"_key":1,"typeID":1,"skillLevels":[{"skillID":1,"level":1}]}"#.into()],
+        |_| false, |_| false, &skill_plans).unwrap();
+    let clone_grades = model::clone_grades::CloneGrades::from_rows(
+        model::clone_grades::ALPHA_RACES.into_iter().map(|race|
+            format!(r#"{{"_key":{race},"skills":[{{"typeID":1,"level":1}}]}}"#)).collect(),
+        |id| id == 1).unwrap();
     Sde {
+        agents_in_space: model::agents_in_space::AgentsInSpace::default(),
         achievements: infinity_content::achievements::Achievements::load(
             infinity_content::retail::cdn("achievements").expect("embedded achievement catalogue"),
         ).expect("valid embedded achievement catalogue"),
+        legacy_achievements: model::legacy_achievements::Definitions::default(),
+        achievement_policy: model::achievement_policy::Definitions::default(),
+        character_titles: infinity_content::character_titles::Titles::load(
+            infinity_content::retail::cdn("titles").expect("embedded title catalogue"),
+        ).expect("valid embedded title catalogue"),
         contribution_methods: model::contribution_methods::ContributionMethods::from_rows(vec![]).unwrap(),
         types, crates, crimewatch, compression, dogma, dynamic_items, accounting,
         space_components: model::space_components::SpaceComponents::default(),
         sovereignty: sovereignty::empty(),
+        sov_resources: model::sov_resources::Resources::default(),
         dbuffs: model::dbuff::Dbuffs::from_rows(vec![], binding_bytes).unwrap(),
         expert_systems: model::expert_systems::ExpertSystems::from_rows(vec![], |_| None).unwrap(),
-        skill_plans: model::skill_plans::SkillPlans::from_rows(vec![], vec![], vec![], |_| false).unwrap(),
+        skill_plans, rapid_licences, clone_grades,
         map: model::map::Map::from_rows(vec![], vec![], vec![], vec![], vec![], vec![], vec![], vec![]).unwrap(),
         missions: model::missions::Missions::from_rows(vec![], vec![], vec![]),
         graphic_locations: model::graphic_locations::GraphicLocations::from_rows(vec![]).unwrap(),
@@ -61,6 +76,7 @@ pub fn empty(binding_bytes: &'static [u8], super_weapon_content: &str) -> Sde {
         lp_offers: model::lp_offers::LpOffers::from_rows(vec![]).unwrap(),
         repairable_ship: repairable_ship::empty(),
         super_weapons: super_weapons::empty(super_weapon_content),
+        soul_bound: model::soul_bound::SoulBound::from_rows(vec![r#"{"defaultUnbindItem":{"typeID":1,"amount":1},"unbindSoulBoundItems":{}}"#.into()], |id| id == 1).unwrap(),
     }
 }
 

@@ -27,6 +27,11 @@ pub enum AcceptedOwner {
 pub enum HpLayer { Shield, Armor, Hull }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CombatSlice { pub index: u64, pub qualification_epoch: u64, pub boundary_at: i64, pub active_until: i64, pub first_occurred_at: i64, pub last_occurred_at: i64, pub successful_count: u64, pub amount: BinaryAmount }
+/// One accepted effect, retaining shield, armor and hull before per-action caps.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CombatAction { pub settlement: SettlementId, pub occurred_at: i64, pub amounts: [BinaryAmount; 3] }
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum CombatActionKind { Damage, RemoteRepair }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CombatInterval { pub activation: SettlementKey, pub segment_sequence: u64, pub active_after: i64, pub active_until: i64 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -36,7 +41,13 @@ pub enum ConflictKind { PlayerVersusPlayer, Npc, Environment, Unknown }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ValuationCategory { Hull, Fitting, Cargo, DestroyedImplant }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ValuationComponent { pub category: ValuationCategory, pub type_id: i32, pub quantity: i64, pub unit_price: Option<BinaryAmount> }
+pub struct ValuationComponent {
+    pub category: ValuationCategory, pub type_id: i32, pub quantity: i64,
+    /// Older journal rows did not distinguish dropped property from destroyed property.
+    #[serde(default)]
+    pub destroyed_quantity: Option<i64>,
+    pub unit_price: Option<BinaryAmount>,
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ValuationSource { RetailPricesAverage }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -44,22 +55,24 @@ pub struct LossValuation { pub components: Vec<ValuationComponent>, pub source: 
 
 pub(crate) fn kind(event: &GameEvent) -> Option<&'static str> {
     Some(match event {
+        GameEvent::CombatActionsApplied { .. } => "CombatActionsApplied",
         GameEvent::DamageApplied { .. } => "DamageApplied", GameEvent::RemoteRepairApplied { .. } => "RemoteRepairApplied",
         GameEvent::WarpScrambleApplied { .. } => "WarpScrambleApplied", GameEvent::NpcDestroyed { .. } => "NpcDestroyed",
         GameEvent::LossSettled { .. } => "LossSettled", GameEvent::PlayerKillCredited { .. } => "PlayerKillCredited",
         GameEvent::CrimeAccepted { .. } => "CrimeAccepted", _ => return None,
     })
 }
-pub(crate) fn known_kind(name: &str) -> bool { matches!(name, "DamageApplied" | "RemoteRepairApplied" | "WarpScrambleApplied" | "NpcDestroyed" | "LossSettled" | "PlayerKillCredited" | "CrimeAccepted") }
+pub(crate) fn known_kind(name: &str) -> bool { matches!(name, "CombatActionsApplied" | "DamageApplied" | "RemoteRepairApplied" | "WarpScrambleApplied" | "NpcDestroyed" | "LossSettled" | "PlayerKillCredited" | "CrimeAccepted") }
 pub(crate) fn metadata(event: &GameEvent) -> Option<(i64, &FactContext)> {
     match event {
+        GameEvent::CombatActionsApplied { context, actions, .. } => actions.iter().map(|action| action.occurred_at).min().map(|at| (at, context)),
         GameEvent::DamageApplied { context, slices, .. } | GameEvent::RemoteRepairApplied { context, slices, .. } => slices.iter().map(|s| s.first_occurred_at).min().map(|t| (t, context)),
         GameEvent::WarpScrambleApplied { context, slices, intervals, .. } => slices.iter().map(|s| s.first_occurred_at).chain(intervals.iter().map(|i| i.active_after)).min().map(|t| (t, context)),
         GameEvent::NpcDestroyed { occurred_at, context, .. } | GameEvent::LossSettled { occurred_at, context, .. } | GameEvent::PlayerKillCredited { occurred_at, context, .. } | GameEvent::CrimeAccepted { occurred_at, context, .. } => Some((*occurred_at, context)), _ => None,
     }
 }
 pub(crate) fn subject(event: &GameEvent) -> Option<i64> {
-    match event { GameEvent::DamageApplied { char_id, .. } | GameEvent::RemoteRepairApplied { char_id, .. } | GameEvent::WarpScrambleApplied { char_id, .. } => *char_id, GameEvent::LossSettled { char_id, .. } | GameEvent::PlayerKillCredited { char_id, .. } | GameEvent::CrimeAccepted { char_id, .. } => Some(*char_id), GameEvent::NpcDestroyed { killer_id, .. } => *killer_id, _ => None }
+    match event { GameEvent::CombatActionsApplied { char_id, .. } | GameEvent::DamageApplied { char_id, .. } | GameEvent::RemoteRepairApplied { char_id, .. } | GameEvent::WarpScrambleApplied { char_id, .. } => *char_id, GameEvent::LossSettled { char_id, .. } | GameEvent::PlayerKillCredited { char_id, .. } | GameEvent::CrimeAccepted { char_id, .. } => Some(*char_id), GameEvent::NpcDestroyed { killer_id, .. } => *killer_id, _ => None }
 }
 fn entity(e: &CombatEntity) -> anyhow::Result<()> {
     anyhow::ensure!(e.item_id > 0 && e.type_id > 0 && [e.character_id, e.corporation_id, e.alliance_id, e.faction_id].iter().flatten().all(|&id| id > 0), "invalid combat entity"); Ok(())
@@ -81,6 +94,19 @@ pub(crate) fn validate(event: &GameEvent) -> anyhow::Result<()> {
     let (_, context) = metadata(event).ok_or_else(|| anyhow::anyhow!("missing combat metadata"))?;
     anyhow::ensure!([context.corporation_id, context.alliance_id, context.faction_id, context.ship_id, context.system_id, context.station_id].iter().flatten().all(|&id| id > 0) && context.ship_type_id.is_none_or(|id| id > 0), "invalid combat context");
     match event {
+        GameEvent::CombatActionsApplied { char_id, source, target, module_id, weapon_type_id, effect_id, boundary_at, actions, .. } => {
+            anyhow::ensure!(source_valid(*char_id, source, *module_id, *effect_id) && weapon_type_id.is_none_or(|id| id > 0) && *boundary_at > 0 && !actions.is_empty(), "invalid combat action source");
+            entity(source)?; entity(target)?;
+            let mut identities = std::collections::HashSet::with_capacity(actions.len());
+            for action in actions {
+                let id = action.settlement;
+                anyhow::ensure!(id.target_id == target.item_id && id.target_incarnation == target.incarnation
+                    && id.generation == u64::from_be_bytes(id.source_instance[8..].try_into().expect("fixed activation"))
+                    && action.occurred_at >= *boundary_at && identities.insert(id), "invalid combat action identity");
+                for amount in &action.amounts { amount.validate()?; }
+                anyhow::ensure!(action.amounts.iter().any(|amount| amount.coefficient != "0"), "empty combat action");
+            }
+        }
         GameEvent::DamageApplied { char_id, source, target, module_id, weapon_type_id, effect_id, slices, .. } => {
             anyhow::ensure!(source_valid(*char_id, source, *module_id, *effect_id) && weapon_type_id.is_none_or(|v| v > 0), "invalid damage source"); entity(source)?; entity(target)?; slices_valid(slices)?;
         }
@@ -110,7 +136,10 @@ pub(crate) fn validate(event: &GameEvent) -> anyhow::Result<()> {
             }
             if !flagged { anyhow::ensure!(final_blow.as_ref().is_none_or(|e| !participants.iter().any(|p| p.entity == *e)), "unflagged credited final blow"); }
             anyhow::ensure!(!valuation.npc_insurance_paid.is_negative(), "negative insurance payment");
-            for c in &valuation.components { anyhow::ensure!(c.type_id > 0 && c.quantity > 0, "invalid valuation component"); if let Some(price) = &c.unit_price { price.validate()?; } }
+            for c in &valuation.components {
+                anyhow::ensure!(c.type_id > 0 && c.quantity > 0 && c.destroyed_quantity.is_none_or(|destroyed| (0..=c.quantity).contains(&destroyed)), "invalid valuation component");
+                if let Some(price) = &c.unit_price { price.validate()?; }
+            }
         }
         GameEvent::PlayerKillCredited { char_id, loss_id, killmail_id, attacker, victim, damage, occurred_at, .. } => {
             anyhow::ensure!(*char_id > 0 && attacker.character_id.is_none_or(|id| id == *char_id) && *loss_id > 0 && *killmail_id > 0 && *occurred_at > 0, "invalid kill credit"); entity(attacker)?; entity(victim)?; damage.positive()?;
@@ -176,10 +205,19 @@ lua_struct!(CombatEntity { item_id, type_id, incarnation, character_id, corporat
 lua_struct!(SettlementId { source_instance, generation, sequence, target_id, target_incarnation });
 lua_struct!(SettlementKey { settlement, part });
 lua_struct!(BinaryAmount { coefficient, exponent });
+impl LuaField for [BinaryAmount; 3] {
+    fn value(&self, lua: &Lua) -> mlua::Result<Value> {
+        let table = lua.create_table()?;
+        for (index, amount) in self.iter().enumerate() { table.set(index + 1, amount.value(lua)?)?; }
+        Ok(Value::Table(table))
+    }
+}
+lua_struct!(CombatAction { settlement, occurred_at, amounts });
+lua_enum!(CombatActionKind { Damage, RemoteRepair });
 lua_struct!(CombatSlice { index, qualification_epoch, boundary_at, active_until, first_occurred_at, last_occurred_at, successful_count, amount });
 lua_struct!(CombatInterval { activation, segment_sequence, active_after, active_until });
 lua_struct!(KillParticipant { character_id, entity, final_blow, damage });
-lua_struct!(ValuationComponent { category, type_id, quantity, unit_price });
+lua_struct!(ValuationComponent { category, type_id, quantity, destroyed_quantity, unit_price });
 lua_struct!(LossValuation { components, source, source_revision, valuation_observed_at, npc_insurance_paid });
 macro_rules! combat_lua {
     ($event:expr, $lua:expr, $table:expr; $($variant:ident { $($field:ident),+ }),+ $(,)?) => {
@@ -191,6 +229,7 @@ macro_rules! combat_lua {
 }
 pub(crate) fn encode_lua(event: &GameEvent, lua: &Lua, table: &Table) -> mlua::Result<()> {
     combat_lua!(event, lua, table;
+        CombatActionsApplied { char_id, context, source, target, module_id, weapon_type_id, effect_id, action_kind, slice, qualification_epoch, boundary_at, actions },
         DamageApplied { char_id, context, source, target, module_id, weapon_type_id, effect_id, layer, slices },
         RemoteRepairApplied { char_id, context, source, target, module_id, effect_id, layer, slices },
         WarpScrambleApplied { char_id, context, source, target, module_id, effect_id, slices, intervals },

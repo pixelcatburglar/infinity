@@ -1,6 +1,7 @@
 //! Shared inventory flag policy, persisted corporation custody and station authority.
 //! Custody uses item ancestry, office leases and member roles, never live actor state.
-use infinity_core::consts::{CORP_HANGAR_DIVISIONS, FLAG_CORP_DELIVERIES, FLAG_CORP_SAG1, ROLE_DELIVERIES_TAKE, ROLE_DELIVERIES_VIEW, ROLE_HANGAR_CAN_QUERY_1, ROLE_HANGAR_CAN_TAKE_1};
+//! Office project deposits share the Deliveries query/take roles, not deposit rights.
+use infinity_core::consts::{CORP_HANGAR_DIVISIONS, FLAG_CAPSULEER_DELIVERIES, FLAG_CORP_DELIVERIES, FLAG_CORP_GOAL_DELIVERIES, FLAG_CORP_SAG1, ROLE_DELIVERIES_TAKE, ROLE_DELIVERIES_VIEW, ROLE_HANGAR_CAN_QUERY_1, ROLE_HANGAR_CAN_TAKE_1};
 use infinity_storage::{Executor, dao::items::loading::Item};
 use infinity_sde::Sde;
 use crate::call::{db_err, CallError};
@@ -21,7 +22,7 @@ pub fn is_fitting_flag(flag: i32) -> bool {
 }
 
 pub fn corp_hangar_role(flag: i32, take: bool) -> Option<i64> {
-    if flag == FLAG_CORP_DELIVERIES {
+    if matches!(flag, FLAG_CORP_DELIVERIES | FLAG_CORP_GOAL_DELIVERIES | FLAG_CAPSULEER_DELIVERIES) {
         Some(if take { ROLE_DELIVERIES_TAKE } else { ROLE_DELIVERIES_VIEW })
     } else if (FLAG_CORP_SAG1..FLAG_CORP_SAG1 + CORP_HANGAR_DIVISIONS).contains(&flag) {
         let base = if take { ROLE_HANGAR_CAN_TAKE_1 } else { ROLE_HANGAR_CAN_QUERY_1 };
@@ -59,7 +60,7 @@ pub async fn corporate_custody(ex: &(impl Executor + ?Sized), sde: Option<&Sde>,
                 .map(|child| child.ancestor.flag_id).unwrap_or(row.ancestor.flag_id);
             return Ok(Some((office.corporation_id, row.ancestor.item_id, flag)));
         }
-        if row.ancestor.flag_id == FLAG_CORP_DELIVERIES && sde.is_none_or(|sde| sde.map.station(row.ancestor.location_id).is_some())
+        if matches!(row.ancestor.flag_id, FLAG_CORP_DELIVERIES | FLAG_CAPSULEER_DELIVERIES) && sde.is_none_or(|sde| sde.map.station(row.ancestor.location_id).is_some())
             && crate::corporation::is_player_corp(row.ancestor.owner_id) {
             return Ok(Some((row.ancestor.owner_id, row.ancestor.location_id, row.ancestor.flag_id)));
         }
@@ -68,7 +69,7 @@ pub async fn corporate_custody(ex: &(impl Executor + ?Sized), sde: Option<&Sde>,
 }
 /// Map a corporate custody container to the station where its roles apply.
 pub async fn custody_station(ex: &(impl Executor + ?Sized), location: i64, flag: i32) -> Result<Option<i64>, CallError> {
-    if flag == FLAG_CORP_DELIVERIES { Ok(Some(location)) }
+    if matches!(flag, FLAG_CORP_DELIVERIES | FLAG_CAPSULEER_DELIVERIES) { Ok(Some(location)) }
     else { infinity_storage::dao::offices::station(ex, location).await.map_err(db_err) }
 }
 
@@ -77,7 +78,7 @@ pub async fn custody_allowed(ex: &(impl Executor + ?Sized), sde: &Sde, id: i64, 
     let Some((corp, location, flag)) = corporate_custody(ex, Some(sde), id).await? else { return Ok(None) };
     let Some(target_station) = custody_station(ex, location, flag).await? else { return Ok(Some(false)) };
     let role = if take { may_take_corp_hangar(ex, me, corp, target_station, flag).await? } else { may_view_corp_hangar(ex, me, corp, target_station, flag).await? };
-    if flag == FLAG_CORP_DELIVERIES {
+    if matches!(flag, FLAG_CORP_DELIVERIES | FLAG_CAPSULEER_DELIVERIES) {
         return Ok(Some(role && station == Some(location)));
     }
     // An office division also requires a currently active lease.
@@ -105,7 +106,7 @@ pub async fn office_owner(db: &(impl Executor + ?Sized), item: i64) -> Result<Op
 pub async fn corp_item_viewers(ex: &(impl Executor + ?Sized), item: &Item) -> Result<Vec<i64>, CallError> {
     let custody = if let Some(corp) = office_owner(ex, item.location_id).await? {
         Some((corp, item.location_id, item.flag_id))
-    } else if item.flag_id == infinity_core::consts::FLAG_CORP_DELIVERIES
+    } else if matches!(item.flag_id, FLAG_CORP_DELIVERIES | FLAG_CAPSULEER_DELIVERIES)
         && crate::corporation::is_player_corp(item.owner_id) {
         Some((item.owner_id, item.location_id, item.flag_id))
     } else {
@@ -114,7 +115,7 @@ pub async fn corp_item_viewers(ex: &(impl Executor + ?Sized), item: &Item) -> Re
     let Some((corp, location, flag)) = custody else { return Ok(Vec::new()) };
     let Some(station) = custody_station(ex, location, flag).await? else { return Ok(Vec::new()) };
     let Some(role) = corp_hangar_role(flag, false) else { return Ok(Vec::new()) };
-    if flag != infinity_core::consts::FLAG_CORP_DELIVERIES {
+    if !matches!(flag, FLAG_CORP_DELIVERIES | FLAG_CAPSULEER_DELIVERIES) {
         let active = infinity_storage::dao::offices::get(ex, location).await.map_err(db_err)?
             .is_some_and(|lease| lease.is_active(infinity_core::time::filetime_now()));
         if !active { return Ok(Vec::new()); }

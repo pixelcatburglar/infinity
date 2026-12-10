@@ -20,8 +20,8 @@ async fn refused_charge_consumption_refunds_debit() {
         &[crate::services::tests::fixture::ShipItemSpec { type_id: module_type, flag_id: flag, quantity: 1, singleton: true, online: true, attributes: &[] }]).await.unwrap();
     let module_id = fixture.module();
     let (character, ship) = (fixture.character, fixture.ship);
-    combat::apply_loads(&db, ship, &[(module_id, flag, charge_type, 1, 0)]).await.unwrap();
-    let reload = pending_reloads::insert(&db, character, ship, module_id, flag, charge_type, 1, infinity_core::consts::FLAG_CARGO, ship).await.unwrap();
+    assert!(combat::apply_loads(&db, ship, &[(module_id, flag, charge_type, 1, 0, None)]).await.unwrap());
+    let reload = pending_reloads::insert(&db, character, ship, module_id, flag, charge_type, 1, infinity_core::consts::FLAG_CARGO, ship, None).await.unwrap();
     let world = World::new(db.clone(), sde.clone(), 1);
     let w = world.clone();
     let d = db.clone();
@@ -44,17 +44,17 @@ async fn refused_charge_consumption_refunds_debit() {
         refund_refused_charge(&cx, debit).await.ok().expect("refund capacitor");
         let level = capacitor_snapshot(&d, &w, 1, ship).await.ok().expect("snapshot capacitor").unwrap().level;
         assert!((level - capacity).abs() < 1e-6);
-        assert_eq!(loaded(&d, ship, flag).await.ok().expect("read loaded charge"), Some((charge_type, 1)));
+        assert_eq!(loaded(&d, ship, flag).await.ok().expect("read loaded charge"), Some((charge_type, 1, None)));
         pending_reloads::take(&d, reload).await.unwrap();
         // Clearing the durable reservation alone does not release the slot.
         let membership = w.with(1, move |s| s.combat_membership_generation(ship)).await.flatten().expect("resident membership");
         assert!(w.with(1, move |s| s.publish_loaded_absolute(ship, membership, vec![LoadedSeed {
-            module: module_id, flag, type_id: Some(charge_type), quantity: 1, pending: false }])).await.unwrap());
+            module: module_id, flag, type_id: Some(charge_type), quantity: 1, pending: false, binding_owner: None }])).await.unwrap());
         // A token naming a different charge is refused like a type drift.
         let permit = w.with(1, move |s| s.hold_loaded_use(ship, module_id)).await.flatten().expect("admitted use");
         let token = crate::space::combat::inputs::ChargeToken { ship, membership: 0, module: module_id, incarnation: 0, type_id: charge_type + 1 };
         assert_eq!(consume_charge(&cx, Some(permit), Some(token)).await, None, "mismatched charge refuses");
-        assert_eq!(loaded(&d, ship, flag).await.ok().expect("read loaded charge"), Some((charge_type, 1)));
+        assert_eq!(loaded(&d, ship, flag).await.ok().expect("read loaded charge"), Some((charge_type, 1, None)));
         // A stopped cycle returns an unconsumed loaded admission: the slot's
         // finite count drops and the same use can be admitted again.
         let effect = crate::services::effects::registry::resolve(&sde, infinity_core::consts::dogma::EFFECT_POWER_BOOSTER).expect("booster effect");
@@ -100,7 +100,7 @@ async fn positive_charge_consumption_only_publishes_quantity_delta() {
     let test_db = db.clone();
     let system = 1;
     let result = tokio::spawn(async move {
-        combat::apply_loads(&test_db, fixture.ship, &[(module_id, flag, charge_type, 2, 0)]).await.unwrap();
+        assert!(combat::apply_loads(&test_db, fixture.ship, &[(module_id, flag, charge_type, 2, 0, None)]).await.unwrap());
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
         test_world.register_pilot(fixture.character, tx.clone());
         let ball = crate::services::effects::tests::fixture::ball(fixture.ship, ship_type, fixture.character, Some(fixture.character), 0.0);
@@ -116,7 +116,7 @@ async fn positive_charge_consumption_only_publishes_quantity_delta() {
         assert_eq!(consume_charge(&cx, Some(permit), Some(token)).await, Some(charge_type));
         assert_eq!(test_world.with(system, move |s| s.loaded_effective(ship, module_id)).await.flatten().map(|v| (v.1, v.2)), Some((charge_type, 1)));
         test_world.flush_positions().await.unwrap();
-        assert_eq!(loaded(&test_db, ship, flag).await.unwrap(), Some((charge_type, 1)));
+        assert_eq!(loaded(&test_db, ship, flag).await.unwrap(), Some((charge_type, 1, None)));
         let (event, args) = rx.try_recv().expect("quantity delta");
         assert_eq!(event, "OnModuleAttributeChanges");
         let rows = args[0].items().unwrap();

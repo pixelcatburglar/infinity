@@ -1,6 +1,6 @@
 //! Fleet object handler for `eve/client/script/parklife/fleetSvc.py`.
 //! Fleet state is process-local; ship types are read from character and item data.
-//! Saved fleet setups and boosts are not supported.
+//! Saved fleet setups adjust topology without evicting occupied seats; boosts are unsupported.
 
 use super::*;
 
@@ -85,6 +85,7 @@ pub(super) async fn dispatch(c: &mut Client, call: &Call<'_>) -> Option<CallResu
                 st.fleets.get_mut(&fleet_id).unwrap().members.insert(me, member.clone());
                 member
             };
+            world.abort_safe_logoff(me, crate::space::safe_logoff::Reason::Fleet);
             let pairs = session_pairs(Some(fleet_id), Some(&member));
             set_own_session(c, &pairs);
             recloner::publish_member(&state(), &world, fleet_id, me);
@@ -191,6 +192,7 @@ pub(super) async fn dispatch(c: &mut Client, call: &Call<'_>) -> Option<CallResu
                     m
                 }
             };
+            world.abort_safe_logoff(me, crate::space::safe_logoff::Reason::Fleet);
             let pairs = session_pairs(Some(fleet_id), Some(&joined));
             set_own_session(c, &pairs);
             {
@@ -399,7 +401,8 @@ pub(super) async fn dispatch(c: &mut Client, call: &Call<'_>) -> Option<CallResu
                 _ => Err(notify_error(messages::fleets::FLEET_LEADER_REQUIRED_TO_RENAME_WING_OR_SQUAD)),
             }
         }
-        "GetFleetMaxSize" | "GetJoinRequests" | "SetOptions" | "SetAutoJoinSquadID" | "SetFleetMaxSize" | "RejectJoinRequest" | "LoadFleetSetup" => {
+        "LoadFleetSetup" => super::setup::load(c, call, fleet_id, me).await,
+        "GetFleetMaxSize" | "GetJoinRequests" | "SetOptions" | "SetAutoJoinSquadID" | "SetFleetMaxSize" | "RejectJoinRequest" => {
             let mut st = state();
             if !st.is_member(fleet_id, me) { return Some(Err(notify_error(messages::fleets::PILOT_NOT_IN_FLEET))); }
             let f = st.fleets.get_mut(&fleet_id).unwrap();
@@ -407,7 +410,6 @@ pub(super) async fn dispatch(c: &mut Client, call: &Call<'_>) -> Option<CallResu
             match call.method {
                 "GetFleetMaxSize" => Ok(Value::Int(f.max_members as i64)),
                 "GetJoinRequests" => Ok(Value::Dict(f.join_requests.iter().map(|(id, v)| (Value::Int(*id), v.clone())).collect())),
-                "LoadFleetSetup" => Err(notify_error(messages::fleets::LOAD_SETUP_UNSUPPORTED)),
                 "RejectJoinRequest" => {
                     let target = int(0).unwrap_or(0);
                     if f.join_requests.remove(&target).is_some() {
@@ -472,18 +474,27 @@ pub(super) async fn dispatch(c: &mut Client, call: &Call<'_>) -> Option<CallResu
             let mut st = state();
             if !st.is_member(fleet_id, me) { return Some(Err(notify_error(messages::fleets::PILOT_NOT_IN_FLEET))); }
             let f = st.fleets.get_mut(&fleet_id).unwrap();
-            if !is_leader(f, me) { return Some(Err(notify_error(messages::fleets::LEADER_REQUIRED))); }
+            if !f.members.get(&me).is_some_and(|m| m.job & JOB_CREATOR != 0) { return Some(Err(notify_error(messages::fleets::LEADER_REQUIRED))); }
             let wing = int(0).unwrap_or(NONE_ID);
             if !f.wings.iter().any(|w| w.id == wing && !w.squads.is_empty()) { return Some(Err(notify_error(messages::fleets::INVALID_REQUEST))); }
             let mut ids: Vec<_> = f.members.iter().filter(|(_, m)| m.wing == wing && m.role == ROLE_MEMBER).map(|(id, _)| *id).collect();
             ids.sort_unstable();
+            let mut removed = Vec::new();
             if call.method == "ArrangeMembersByShipType" {
                 let Some(types) = call.args.get(1).and_then(Value::items) else { return Some(Err(notify_error(messages::fleets::INVALID_REQUEST))) };
                 let Some(types): Option<Vec<i64>> = types.iter().map(Value::as_int).collect() else { return Some(Err(notify_error(messages::fleets::INVALID_REQUEST))) };
                 if types.is_empty() { return Some(Err(notify_error(messages::fleets::INVALID_REQUEST))); }
+                let Some(remove) = call.args.get(2).and_then(bool_value) else { return Some(Err(notify_error(messages::fleets::INVALID_REQUEST))) };
+                let calc = match call.args.get(3) {
+                    None => false,
+                    Some(v) => match bool_value(v) { Some(v) => v, None => return Some(Err(notify_error(messages::fleets::INVALID_REQUEST))) },
+                };
+                if remove {
+                    removed = f.members.iter().filter(|(_, m)| m.wing == wing && m.job & JOB_CREATOR == 0 && !types.contains(&m.ship_type)).map(|(id, _)| *id).collect();
+                    removed.sort_unstable();
+                }
                 ids.retain(|id| types.contains(&f.members[id].ship_type));
-                if call.args.get(3).and_then(bool_value).unwrap_or(false) { return Some(Ok(Value::Int(ids.len() as i64))); }
-                if call.args.get(2).and_then(bool_value).unwrap_or(false) { return Some(Err(notify_error(messages::fleets::ARRANGE_REMOVAL_UNSUPPORTED))); }
+                if calc { return Some(Ok(Value::Int(ids.len() as i64))); }
             }
             let per = if call.method == "ArrangeMembersByPreCount" {
                 let Some(n) = int(1).and_then(|v| usize::try_from(v).ok()).filter(|n| *n > 0) else { return Some(Err(notify_error(messages::fleets::INVALID_REQUEST))) };
@@ -492,6 +503,7 @@ pub(super) async fn dispatch(c: &mut Client, call: &Call<'_>) -> Option<CallResu
             let Some(changes) = super::arrangement::plan(f, wing, &ids, call.method, per) else { return Some(Err(notify_error(messages::fleets::INVALID_REQUEST))) };
             let Some(changes) = super::arrangement::apply(f, changes) else { return Some(Err(notify_error(messages::fleets::INVALID_REQUEST))) };
             super::arrangement::publish(&world, fleet_id, f, changes);
+            for id in removed { lifecycle::remove_member_from(&mut st, &world, fleet_id, id); }
             Ok(Value::Bool(true))
         }
         "SendBroadcast" => super::broadcasts::send(c, Some(fleet_id), call, super::broadcasts::BroadcastDestination::Universe).await,

@@ -21,7 +21,7 @@ use tracing::{info, warn};
 use crate::client::{Client};
 use infinity_core::time::filetime_now;
 use infinity_core::time::unix_ms_from_filetime_ceil;
-use infinity_storage::dao::{items::{dogma, loading::{Item, ItemQuery}, ship}, trades};
+use infinity_storage::dao::{items::{dogma, loading::{Item, ItemQuery}, ship}};
 use {infinity_storage::Executor, crate::db::{outbox::{dispatch_sender, Outbox}, Db}};
 use infinity_sde::Sde;
 use crate::services::{combat, fit::{attributes::CommittedFitting}, inventory}; use infinity_service::call::{db_err, notify_error, user_error, CallError, CallResult}; use infinity_service::identity::Identity; use infinity_service::items::load_items;
@@ -102,7 +102,7 @@ async fn stacks(ex: &(impl Executor + ?Sized), sde: &Sde, ship: i64, owner: i64)
     let items = load_items(ex, sde, ItemQuery::LocationOwnerFlags(ship, owner, &[FLAG_CARGO])).await.map_err(db_err)?;
     let paste = |item: &&Item| item.type_id == TYPE_NANITE_REPAIR_PASTE && !item.singleton && item.quantity > 0;
     let ids: Vec<i64> = items.iter().filter(|item| paste(item)).map(|item| item.item_id).collect();
-    let reserved = trades::reserved(ex, &ids).await.map_err(db_err)?;
+    let reserved = infinity_storage::dao::items::reservations::reserved(ex, &ids).await.map_err(db_err)?;
     let available = items.iter().filter(|item| paste(item) && reserved.binary_search(&item.item_id).is_err()).map(|item| item.quantity).sum();
     Ok((items, reserved, available))
 }
@@ -257,6 +257,7 @@ fn register(cx: &combat::Ctx, db: &Db, owner: i64, module: i64, paid_hp: f64, ra
     let due = unix_ms_from_filetime_ceil(started_at).saturating_add(i64::try_from(delay).unwrap_or(i64::MAX));
     let token = NEXT_TOKEN.fetch_add(1, Ordering::Relaxed);
     state().insert(module, Repair { owner, ship: cx.ship_id, system: cx.system_id, started_at, paid_hp, rate_hp_per_min: rate, token });
+    cx.world.abort_safe_logoff(owner, crate::space::safe_logoff::Reason::Module);
     let settle = timer(module, token, db.clone(), Arc::downgrade(&cx.world));
     cx.world.post(cx.system_id, move |s| s.schedule_at(due, settle));
     Ok(())

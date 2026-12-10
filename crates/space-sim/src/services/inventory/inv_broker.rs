@@ -11,7 +11,7 @@ use infinity_service::inventory::may_view_corp_hangar;
 use infinity_service::items::notify_corp_item_change; use infinity_service::items::notify_item_change;
 use super::{labels, trashing};
 use crate::client::Client;
-use infinity_core::consts::{FLAG_CORP_DELIVERIES, IX_LOCATION_ID, IX_STACK_SIZE};
+use infinity_core::consts::{CONTAINER_CAPSULEER_DELIVERIES, FLAG_CAPSULEER_DELIVERIES, FLAG_CORP_DELIVERIES, IX_LOCATION_ID, IX_STACK_SIZE};
 use infinity_storage::dao::items::loading::{Item, ItemQuery};
 use crate::db::outbox::{dispatch_client, Outbox};
 use infinity_core::messages;
@@ -47,7 +47,7 @@ pub(super) async fn broker(c: &mut Client, call: &Call<'_>) -> Option<CallResult
             if super::super::trade::is_trade_container(id) {
                 return Some(Err(notify_error(messages::trade::TRADE_CONTAINER_RESERVED)));
             }
-            match infinity_storage::dao::trades::reserved(&c.db, &[id]).await {
+            match infinity_storage::dao::items::reservations::reserved(&c.db, &[id]).await {
                 Ok(ids) if !ids.is_empty() => return Some(Err(notify_error(messages::trade::TRADE_CONTAINER_RESERVED))),
                 Err(error) => return Some(Err(db_err(error))),
                 _ => {}
@@ -63,11 +63,12 @@ pub(super) async fn broker(c: &mut Client, call: &Call<'_>) -> Option<CallResult
             if container == CONTAINER_HANGAR {
                 let station = c.session.int("stationid").unwrap_or(0);
                 c.bind(INVENTORY, Value::tuple([Value::Int(station), Value::Int(CONTAINER_HANGAR), Value::Int(char_id)]))
-            } else if container == CONTAINER_CORP_MARKET {
+            } else if matches!(container, CONTAINER_CORP_MARKET | CONTAINER_CAPSULEER_DELIVERIES) {
                 let station = c.session.int("stationid").unwrap_or(0);
                 let corp = call.args.get(1).and_then(Value::as_int).unwrap_or(0);
-                match may_view_corp_hangar(&c.db, char_id, corp, station, FLAG_CORP_DELIVERIES).await {
-                    Ok(true) if c.sde.map.station(station).is_some() => c.bind(INVENTORY, Value::tuple([Value::Int(station), Value::Int(CONTAINER_CORP_MARKET), Value::Int(corp)])),
+                let flag = if container == CONTAINER_CAPSULEER_DELIVERIES { FLAG_CAPSULEER_DELIVERIES } else { FLAG_CORP_DELIVERIES };
+                match may_view_corp_hangar(&c.db, char_id, corp, station, flag).await {
+                    Ok(true) if c.sde.map.station(station).is_some() => c.bind(INVENTORY, Value::tuple([Value::Int(station), Value::Int(container), Value::Int(corp)])),
                     Ok(_) => return Some(Err(notify_error(messages::ITEM_NOT_AT_ORIGINAL_LOCATION))),
                     Err(error) => return Some(Err(error)),
                 }
@@ -139,22 +140,26 @@ pub(super) async fn broker(c: &mut Client, call: &Call<'_>) -> Option<CallResult
             };
             let mut effective = vec![item];
             holds.project_items(&mut effective);
-            let Some(item) = effective.pop() else { return Some(Ok(Value::None)); };
+            let Some(item) = effective.pop() else {
+                holds.unknown(&c.db, &c.world).await;
+                return Some(Ok(Value::None));
+            };
             let settle = holds.settlement();
             if item.singleton || qty <= 0 || qty >= item.quantity {
+                holds.unknown(&c.db, &c.world).await;
                 return Some(Ok(Value::None));
             }
             let db = c.db.clone();
             let sde = c.sde.clone();
             let parents = match super::stacks::capture_parents(&c.db, &c.sde, &[endpoint]).await {
-                Ok(parents) => parents, Err(error) => return Some(Err(error)),
+                Ok(parents) => parents, Err(error) => return Some(holds.finish(&c.db, &c.world, Err(error), &[]).await),
             };
             let hull = match load_items(&c.db, &c.sde, ItemQuery::Id(endpoint.location)).await.map_err(db_err) {
                 Ok(items) => items.into_iter().find(|row| row.category_id == i64::from(infinity_core::consts::CATEGORY_SHIP)),
-                Err(error) => return Some(Err(error)),
+                Err(error) => return Some(holds.finish(&c.db, &c.world, Err(error), &[]).await),
             };
             if reach.refresh_depots(&c.world, &[], false).await.is_none() {
-                return Some(Err(notify_error(messages::ITEM_NOT_AT_ORIGINAL_LOCATION)));
+                return Some(holds.finish(&c.db, &c.world, Err(notify_error(messages::ITEM_NOT_AT_ORIGINAL_LOCATION)), &[]).await);
             }
             holds.may_execute();
             let world = c.world.clone();
@@ -234,9 +239,6 @@ pub(super) async fn broker(c: &mut Client, call: &Call<'_>) -> Option<CallResult
             let item_id = call.args.first().and_then(|v| v.as_int()).unwrap_or(0);
             let name = call.args.get(1).and_then(|v| v.as_text()).map(|t| t.into_owned()).unwrap_or_default();
             return Some(labels::set_label(c, item_id, name).await);
-        }
-        "WithdrawPlexFromVault" if call.args.get(2).and_then(Value::as_text).is_some_and(|v| v == "VaultToDirectTrade") => {
-            return Some(Err(notify_error(messages::trade::TRADE_PLEX_UNSUPPORTED)));
         }
         "WithdrawPlexFromVault" => return Some(super::plex::convert(c, call, true).await),
         "DepositPlexToVault" => return Some(super::plex::convert(c, call, false).await),

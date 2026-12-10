@@ -52,7 +52,7 @@ async fn unload_that_removes_cargo_capacity_rolls_back_everything() {
         test_db.execute("UPDATE game.characters SET ship_id = $2 WHERE character_id = $1", &[&owner, &ship]).await.expect("active ship");
         let online = infinity_storage::dao::items::transfers::insert(&test_db, online_type, owner, ship, FLAG_FITTING_FIRST + 1, 1).await.expect("online module");
         test_db.execute("UPDATE game.items SET singleton = true, online = true WHERE item_id = $1", &[&online]).await.expect("online state");
-        infinity_storage::dao::items::combat::apply_loads(&test_db, ship, &[(online, FLAG_FITTING_FIRST + 1, charge_type, 1, 0)]).await.expect("charge");
+        assert!(infinity_storage::dao::items::combat::apply_loads(&test_db, ship, &[(online, FLAG_FITTING_FIRST + 1, charge_type, 1, 0, None)]).await.expect("charge"));
         let booster = infinity_storage::dao::items::transfers::insert(&test_db, booster_type, owner, ship, FLAG_FITTING_FIRST, 1).await.expect("capacity module");
         test_db.execute("UPDATE game.items SET singleton = true WHERE item_id = $1", &[&booster]).await.expect("capacity module singleton");
         let volumes = [

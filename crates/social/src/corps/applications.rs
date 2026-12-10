@@ -129,6 +129,7 @@ pub async fn decide_in(tx: &(impl Executor + ?Sized), sde: &Sde, outbox: &mut im
                     if !set_corp(tx, &sde, outbox, character, me, corporation, [0; 4], now).await? {
                         return Err(notify_error(messages::CORP_APPLICATION_ALREADY_PROCESSED));
                     }
+                    outbox.corporation_joined(app_id, character, corporation, now);
                     if let Some(body) = dispatch_dao::welcome_mail(tx, corporation).await.map_err(db_err)?.filter(|body| !body.is_empty()) {
                         let input = crate::mail::delivery::Delivery {
                             sender: corporation, to_chars: vec![character], to_list: None, to_corp: None,

@@ -193,11 +193,20 @@ fn write_and_notify(
     spawn
 }
 
+fn abort_safe_logoff(world: &World, character: i64, kind: TimerKind, deadline: i64) {
+    if deadline > filetime_now() && matches!(kind, TimerKind::Weapons | TimerKind::Pvp | TimerKind::Npc) {
+        world.abort_safe_logoff(character, if matches!(kind, TimerKind::Npc) {
+            crate::space::safe_logoff::Reason::Pve
+        } else { crate::space::safe_logoff::Reason::Aggression });
+    }
+}
+
 /// Sync in-lock write and pilot notice for kinds with no flag audience
 /// (weapons/PvP refresh and the actor-side NPC contact). Roster kinds go
 /// through `set` so their flags publish after the audience lookup.
 pub(super) fn activate(world: &Arc<World>, character: i64, kind: TimerKind, deadline: i64, refresh: bool) {
     debug_assert!(!kind.has_flag_audience());
+    abort_safe_logoff(world, character, kind, deadline);
     if let Some(generation) = write_and_notify(character, kind, deadline, refresh,
         |id, event, args| world.notify_pilot(id, event, args)) {
         spawn_expiry(world, character, kind, generation);
@@ -209,6 +218,7 @@ pub(super) fn activate(world: &Arc<World>, character: i64, kind: TimerKind, dead
 /// write starts one, then the flag roster republish for criminal, suspect
 /// and disapproval.
 pub(super) async fn set(world: &Arc<World>, character: i64, kind: TimerKind, deadline: i64, refresh: bool) {
+    abort_safe_logoff(world, character, kind, deadline);
     if let Some(generation) = write_and_notify(character, kind, deadline, refresh,
         |id, event, args| world.notify_pilot(id, event, args)) {
         spawn_expiry(world, character, kind, generation);

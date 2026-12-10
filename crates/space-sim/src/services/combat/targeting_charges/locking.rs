@@ -130,6 +130,8 @@ pub(super) fn add_in_system(s: &mut System, sde: &infinity_sde::Sde, request: Lo
         Step::Answered(result) => return LockAdmission::Complete(result),
         Step::Reserved(current) => current,
     };
+    s.abort_safe_logoff(ship, crate::space::safe_logoff::Reason::Target);
+    s.abort_safe_logoff(target, crate::space::safe_logoff::Reason::Targeted);
     let result = Ok(Value::tuple([Value::Bool(true), Value::list(current.into_iter().map(Value::Int))]));
     // Only a manual AddTarget family call consumes protection; an automatic
     // module-driven attempt (it carries its owning generation) never does.

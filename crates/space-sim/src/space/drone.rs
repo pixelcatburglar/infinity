@@ -12,12 +12,16 @@
 //! Salvage orders run the shared wreck recovery and carry real cargo home.
 //! A reconnect command rebinds an owned, uncontrolled drone to the owner's
 //! current ship under the shared launch quotas; control stays transient.
+//! Combat and delegated attacks share native orbit pursuit: full-speed chase,
+//! effective cruise speed only when it can keep pace, with a spatial dead band.
+//! Skill and projection refreshes replace this profile in the resident spec.
 
 use super::*;
 use crate::services::mining::rounding::{MiningDraws, MiningInputs};
 use std::sync::atomic::AtomicBool;
 mod core;
 mod contact;
+mod movement;
 pub(super) mod automatic;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -32,6 +36,8 @@ pub(crate) struct DroneSpec {
     pub max_target_range: f64,
     pub optimal_range: f64,
     pub orbit_range: f64,
+    pub cruise_speed: f64,
+    pub chase_distance: f64,
     pub duration_ms: f64,
     pub effect_id: Option<i32>,
 }

@@ -88,6 +88,10 @@ async fn append_if_changed(ex: &(impl Executor + ?Sized), row: &PackageRow, publ
 pub async fn load_all(ex: &(impl Executor + ?Sized)) -> Result<Vec<ActivationRow>, crate::Error> {
     Ok(ex.query("SELECT ordinal, namespace, version, fingerprint, published_at FROM game.lua_content_activations", &[]).await?.iter().map(ActivationRow::from_row).collect())
 }
+/// Read a committed head while the caller holds its domain's publication fence.
+pub async fn latest_version(ex: &(impl Executor + ?Sized), namespace: &str) -> Result<Option<String>, crate::Error> {
+    Ok(ex.query_opt("SELECT version FROM game.lua_content_activations WHERE namespace=$1 ORDER BY ordinal DESC LIMIT 1", &[&namespace]).await?.map(|r| r.get("version")))
+}
 
 #[cfg(test)]
 mod tests;

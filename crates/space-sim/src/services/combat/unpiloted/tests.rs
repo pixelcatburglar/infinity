@@ -28,7 +28,7 @@ async fn persistent_damage_repair_guard_and_death() {
         let owner: i64 = tx.query_one("INSERT INTO game.characters (user_id, name, race_id, bloodline_id, gender_id, corporation_id) VALUES ($1, 'hull-health-' || nextval('game.characters_character_id_seq')::text, 1, 1, 1, 1) RETURNING character_id", &[&account]).await?.get("character_id");
         tx.execute("UPDATE game.characters SET home_station_id=$2 WHERE character_id=$1", &[&owner, &home]).await?;
         let ship = creation::positioned(tx, kind, owner, system, [0.0; 3]).await?;
-        pending_reloads::insert(tx, owner, ship, ship, 1, kind, 1, infinity_core::consts::FLAG_CARGO, ship).await?;
+        pending_reloads::insert(tx, owner, ship, ship, 1, kind, 1, infinity_core::consts::FLAG_CARGO, ship, None).await?;
         infinity_storage::dao::insurance::insure(tx, ship, owner, kind, 1.0, 1, 2).await?;
         Ok::<_, infinity_storage::Error>((account, owner, ship))
     }), |v, ()| async move { Ok(v) }).await.unwrap();

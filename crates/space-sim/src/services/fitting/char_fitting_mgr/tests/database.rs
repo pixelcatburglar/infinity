@@ -43,7 +43,7 @@ async fn saved_fitting_route_rolls_back_when_a_later_insert_fails() {
         Value::Dict(vec![(Value::str("first"), fitting("database-first")), (Value::str("second"), fitting("database-failure"))]),
     ];
     let kwargs = Value::Dict(vec![]);
-    let call = Call { service: "charFittingMgr", method: "SaveManyFittings", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+    let call = Call { request: None, service: "charFittingMgr", method: "SaveManyFittings", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
     let result = crate::services::dispatch(&mut client, &call).await;
     let check_violation = matches!(result, Err(CallError::Internal(error)) if matches!(error.downcast_ref::<infinity_storage::Error>(), Some(infinity_storage::Error::Postgres(postgres)) if postgres.code() == Some(&SqlState::CHECK_VIOLATION)));
     let rows = db.query("SELECT fitting_id,name FROM game.fittings WHERE owner_id=$1 ORDER BY fitting_id", &[&fixture.character]).await.unwrap();

@@ -7,7 +7,7 @@ fn selection_rejects_bad_ids_and_deduplicates_members() {
     let member = group + 1;
     let kwargs = Value::Dict(vec![]);
     let args = [Value::Dict(vec![(Value::Int(group), Value::List(vec![Value::Int(member), Value::Int(member)]))])];
-    let call = Call { service: "repairableShipMgr", method: "CallAbortRequested", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+    let call = Call { request: None, service: "repairableShipMgr", method: "CallAbortRequested", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
     let parsed = requested_groups(&call).unwrap();
     assert_eq!(parsed[&RecoveryGroupId::new(group).unwrap()], vec![RecoveryItemId::new(member).unwrap()]);
     let args = [Value::Dict(vec![(Value::Int(group), Value::List(vec![Value::Int(1)]))])];
@@ -127,12 +127,12 @@ async fn purchase_withdrawal_replay_and_expiry_are_atomic() {
         db.execute("UPDATE game.repairable_recovery_items SET repair_completed_at=$2,paid_at=$2,delivery_completed_at=$3,withdraw_expires_at=$4 WHERE member_id=$1",
             &[&other_member.get(), &(delivered - 1), &delivered, &expires]).await.unwrap();
         let picked = BTreeMap::from([(group_id, vec![other_member])]);
-        withdraw_for(identity, &db, &client.world, &client.sde, &client.notify_tx, picked.clone()).await.unwrap();
+        withdraw_for(identity, &db, &client.world, &client.sde, &client.notify_tx, picked.clone(), filetime_now).await.unwrap();
         let created = dao::get_member(&db, other_member).await.unwrap().unwrap().withdrawn_item.unwrap();
         assert_ne!(created, other_item);
         assert_eq!(notifications.try_recv().unwrap().0, "OnItemChange");
         assert_eq!(notifications.try_recv().unwrap().0, "OnItemsWithdrawn");
-        withdraw_for(identity, &db, &client.world, &client.sde, &client.notify_tx, picked).await.unwrap();
+        withdraw_for(identity, &db, &client.world, &client.sde, &client.notify_tx, picked, filetime_now).await.unwrap();
         assert_eq!(notifications.try_recv().unwrap().0, "OnItemsWithdrawn");
         assert!(notifications.try_recv().is_err());
         assert_eq!(dao::get_member(&db, other_member).await.unwrap().unwrap().withdrawn_item, Some(created));
@@ -142,7 +142,7 @@ async fn purchase_withdrawal_replay_and_expiry_are_atomic() {
         db.execute("UPDATE game.repairable_recovery_items SET repair_completed_at=$2,paid_at=$2,delivery_completed_at=$3,withdraw_expires_at=$4 WHERE member_id=$1",
             &[&member_id.get(), &(deadline - 2), &(deadline - 1), &deadline]).await.unwrap();
         let (withdrawal, expiry) = tokio::join!(
-            withdraw_for(identity, &db, &client.world, &client.sde, &client.notify_tx, requested),
+            withdraw_for(identity, &db, &client.world, &client.sde, &client.notify_tx, requested, filetime_now),
             deadlines::handle(db.clone(), client.world.clone(), deadlines::withdraw_job(member_id, deadline)),
         );
         assert!(withdrawal.is_err());

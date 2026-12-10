@@ -1,7 +1,8 @@
 //! Inventory stack merges, splits and trashing for
 //! `eve/client/script/environment/invCache.py`. Uses `game.items`, trade
 //! reservations, corporate custody and SDE data; staged trade items and
-//! corporation vote-locked blueprint originals are not mutable.
+//! corporation vote-locked blueprint originals are not mutable. Persistent merges
+//! require exact game.item_soul_bindings identity; StackAll partitions by binding.
 //! Pure merge planning lives in `plan`; merged rows notify from the in-memory
 //! result, reusing each corporate division's current authority and audience.
 //! Captured endpoint ancestry supplies the complete physical hull lock set;
@@ -10,7 +11,7 @@
 use super::access::{Container}; use infinity_service::inventory::{custody_allowed, may_take_corp_hangar};
 use super::reachability::{Endpoint, Reachability};
 use crate::client::Client;
-use infinity_core::consts::{FLAG_CARGO, FLAG_CORP_DELIVERIES, FLAG_HANGAR, IX_LOCATION_ID, IX_STACK_SIZE, LOCATION_JUNKYARD};
+use infinity_core::consts::{FLAG_CARGO, FLAG_HANGAR, IX_LOCATION_ID, IX_STACK_SIZE, LOCATION_JUNKYARD};
 use infinity_storage::dao::items::{inventory as inventory_dao, loading::{Item, ItemQuery}, quantities};
 use {infinity_storage::Executor, crate::db::outbox::{dispatch_client, Outbox}};
 use infinity_core::messages;
@@ -70,11 +71,13 @@ fn same_snapshot(before: &[Item], current: &[Item]) -> bool {
     let by_id: std::collections::HashMap<_, _> = before.iter().map(|item| (item.item_id, item)).collect();
     current.iter().all(|item| by_id.get(&item.item_id).is_some_and(|old|
         old.owner_id == item.owner_id && old.location_id == item.location_id && old.flag_id == item.flag_id
-            && old.type_id == item.type_id && old.singleton == item.singleton && old.quantity == item.quantity))
+            && old.type_id == item.type_id && old.singleton == item.singleton && old.quantity == item.quantity
+            && old.binding_owner == item.binding_owner))
 }
 
 
 pub(super) async fn mutation_corporate(ex: &(impl Executor + ?Sized), sde: &Sde, item: &Item, me: i64, station: Option<i64>, shared: bool) -> Result<bool, CallError> {
+    super::audit::refuse_locked(ex, sde, item).await?;
     if shared && station.is_none() { return Ok(false); }
     if let Some(allowed) = custody_allowed(ex, sde, item.item_id, me, station, true).await? {
         if !allowed { return Err(notify_error(messages::NO_CORPORATION_HANGAR_TAKE_ROLE)); }
@@ -101,6 +104,7 @@ async fn apply_merges<X: Send>(db: &(impl Executor + ?Sized), sde: &Arc<Sde>, ch
         }
     }
     let changes = plan::plan_merges(&items, ops)?;
+    for item in items.iter().filter(|item| changes.contains_key(&item.item_id)) { super::audit::refuse_locked(db, sde, item).await?; }
     let fighter_ids: Vec<_> = items.iter().filter(|item| item.category_id == i64::from(infinity_core::consts::CATEGORY_FIGHTER) && changes.contains_key(&item.item_id)).map(|item| item.item_id).collect();
     if !fighter_ids.is_empty() && infinity_storage::dao::items::fighters::has_history(db, &fighter_ids).await.map_err(db_err)? {
         return Err(notify_error(infinity_core::messages::fighters::UNAVAILABLE));
@@ -194,8 +198,15 @@ pub(super) async fn merge_operations(c: &mut Client, container: &Container, sour
     let mut holds = crate::services::combat::loaded::LoadedHolds::lock(&c.world, armed, notify_error(messages::fitting::CHARGES_SETTLING)).await?;
     holds.project_items(&mut snapshots);
     let settle = holds.settlement();
-    let audience = super::notifications::Audience::capture(&infinity_service::identity::Identity::from_session(&c.session), &c.db, &c.world, c.session.int("solarsystemid"), &endpoints).await?;
-    let parents = capture_parents(&c.db, &c.sde, &endpoints).await?;
+    let prepared = async {
+        let audience = super::notifications::Audience::capture(&infinity_service::identity::Identity::from_session(&c.session), &c.db, &c.world, c.session.int("solarsystemid"), &endpoints).await?;
+        let parents = capture_parents(&c.db, &c.sde, &endpoints).await?;
+        Ok::<_, CallError>((audience, parents))
+    }.await;
+    let (audience, parents) = match prepared {
+        Ok(prepared) => prepared,
+        Err(error) => return holds.finish(&c.db, &c.world, Err(error), &[]).await,
+    };
     let container = container.clone();
     let db = c.db.clone();
     let sde = c.sde.clone();
@@ -223,7 +234,7 @@ pub(super) async fn merge_operations(c: &mut Client, container: &Container, sour
     depot_writes.sort_by_key(|&(id, capability)| (id, std::cmp::Reverse(capability as u8)));
     depot_writes.dedup_by_key(|write| write.0);
     if reach.refresh_depots(&world, &depot_writes, false).await.is_none() {
-        return Err(notify_error(messages::ITEM_NOT_AT_ORIGINAL_LOCATION));
+        return holds.finish(&db, &world, Err(notify_error(messages::ITEM_NOT_AT_ORIGINAL_LOCATION)), &[]).await;
     }
     let depot_accessed: Vec<_> = depot_writes.iter().filter_map(|&(id, _)| reach.depot(id)).collect();
     holds.may_execute();
@@ -246,7 +257,7 @@ pub(super) async fn merge_operations(c: &mut Client, container: &Container, sour
                 let write_ids: Vec<_> = plan::plan_merges(&snapshots, &ops)?.into_keys().collect();
                 let _locks = lock_parents(tx, &sde, &parents, &snapshots, &write_ids).await?;
                 let ids: Vec<i64> = ops.iter().flat_map(|&(source, dest, _)| [source, dest]).collect();
-                if !infinity_storage::dao::trades::reserved(tx, &ids).await.map_err(db_err)?.is_empty() {
+                if !infinity_storage::dao::items::reservations::reserved(tx, &ids).await.map_err(db_err)?.is_empty() {
                     return Err(notify_error(messages::trade::TRADE_ITEM_RESERVED));
                 }
                 let items = load_items(tx, &sde, ItemQuery::Ids(&ids)).await.map_err(db_err)?;
@@ -259,7 +270,7 @@ pub(super) async fn merge_operations(c: &mut Client, container: &Container, sour
                     if ops.iter().any(|&(_, dest, _)| dest == item.item_id) {
                         let matches = match &container {
                             Container::Hangar { station_id, owner_id } => item.location_id == *station_id && item.owner_id == *owner_id && item.flag_id == FLAG_HANGAR,
-                            Container::Deliveries { station_id, owner_id } => item.location_id == *station_id && item.owner_id == *owner_id && item.flag_id == FLAG_CORP_DELIVERIES,
+                            Container::Deliveries { station_id, owner_id, flag } => item.location_id == *station_id && item.owner_id == *owner_id && item.flag_id == *flag,
                             Container::Item(id) => item.location_id == *id,
                         };
                         if !matches { return Err(notify_error(messages::ITEM_NOT_AT_ORIGINAL_LOCATION)); }
@@ -348,8 +359,8 @@ async fn stack_items(ex: &(impl Executor + ?Sized), sde: &Sde, container: &Conta
             let flags = flags.unwrap_or_else(|| vec![FLAG_HANGAR]);
             load_items(ex, sde, ItemQuery::LocationOwnerFlags(*station_id, *owner_id, &flags)).await
         }
-        Container::Deliveries { station_id, owner_id } =>
-            load_items(ex, sde, ItemQuery::LocationOwnerFlags(*station_id, *owner_id, &[FLAG_CORP_DELIVERIES])).await,
+        Container::Deliveries { station_id, owner_id, flag } =>
+            load_items(ex, sde, ItemQuery::LocationOwnerFlags(*station_id, *owner_id, &[*flag])).await,
         Container::Item(id) => match flags {
             Some(flags) => load_items(ex, sde, ItemQuery::LocationFlags(*id, &flags)).await,
             None => load_items(ex, sde, ItemQuery::Location(*id)).await,
@@ -407,7 +418,7 @@ pub(super) async fn stack_all(c: &mut Client, container: &Container, flag: Optio
     }
     let endpoint = match container {
         Container::Hangar { station_id, .. } => Endpoint { location: *station_id, flag: flag.map(|f| f as i32).unwrap_or(FLAG_HANGAR) },
-        Container::Deliveries { station_id, .. } => Endpoint { location: *station_id, flag: FLAG_CORP_DELIVERIES },
+        Container::Deliveries { station_id, flag, .. } => Endpoint { location: *station_id, flag: *flag },
         Container::Item(id) => Endpoint { location: *id, flag: flag.map(|f| f as i32).unwrap_or(FLAG_CARGO) },
     };
     let mut snapshots = stack_items(&c.db, &c.sde, container, flag).await?;
@@ -423,8 +434,15 @@ pub(super) async fn stack_all(c: &mut Client, container: &Container, flag: Optio
     let mut holds = crate::services::combat::loaded::LoadedHolds::lock(&c.world, armed, notify_error(messages::fitting::CHARGES_SETTLING)).await?;
     holds.project_items(&mut snapshots);
     let settle = holds.settlement();
-    let audience = super::notifications::Audience::capture(&infinity_service::identity::Identity::from_session(&c.session), &c.db, &c.world, c.session.int("solarsystemid"), &endpoints).await?;
-    let parents = capture_parents(&c.db, &c.sde, &endpoints).await?;
+    let prepared = async {
+        let audience = super::notifications::Audience::capture(&infinity_service::identity::Identity::from_session(&c.session), &c.db, &c.world, c.session.int("solarsystemid"), &endpoints).await?;
+        let parents = capture_parents(&c.db, &c.sde, &endpoints).await?;
+        Ok::<_, CallError>((audience, parents))
+    }.await;
+    let (audience, parents) = match prepared {
+        Ok(prepared) => prepared,
+        Err(error) => return holds.finish(&c.db, &c.world, Err(error), &[]).await,
+    };
     let container = container.clone();
     let db = c.db.clone();
     let sde = c.sde.clone();
@@ -444,7 +462,7 @@ pub(super) async fn stack_all(c: &mut Client, container: &Container, flag: Optio
         _ => Vec::new(),
     };
     if reach.refresh_depots(&world, &depot_writes, false).await.is_none() {
-        return Err(notify_error(messages::ITEM_NOT_AT_ORIGINAL_LOCATION));
+        return holds.finish(&db, &world, Err(notify_error(messages::ITEM_NOT_AT_ORIGINAL_LOCATION)), &[]).await;
     }
     let depot_accessed = depot_writes.iter().find_map(|&(id, _)| reach.depot(id));
     holds.may_execute();
@@ -465,8 +483,8 @@ pub(super) async fn stack_all(c: &mut Client, container: &Container, flag: Optio
                 }
                 let write_ids = plan::stack_write_ids(&snapshots);
                 let _locks = lock_parents(tx, &sde, &parents, &snapshots, &write_ids).await?;
-                if let Container::Deliveries { station_id, owner_id } = &container {
-                    if station != Some(*station_id) || !may_take_corp_hangar(tx, me, *owner_id, *station_id, FLAG_CORP_DELIVERIES).await? {
+                if let Container::Deliveries { station_id, owner_id, flag } = &container {
+                    if station != Some(*station_id) || !may_take_corp_hangar(tx, me, *owner_id, *station_id, *flag).await? {
                         return Err(notify_error(messages::NO_CORPORATION_HANGAR_TAKE_ROLE));
                     }
                 }
@@ -493,7 +511,7 @@ pub(super) async fn stack_all(c: &mut Client, container: &Container, flag: Optio
                 let mut index = 0;
                 items.retain(|_| { let keep = checked.admitted[index]; index += 1; keep });
                 let ids: Vec<i64> = items.iter().map(|item| item.item_id).collect();
-                if !infinity_storage::dao::trades::reserved(tx, &ids).await.map_err(db_err)?.is_empty() {
+                if !infinity_storage::dao::items::reservations::reserved(tx, &ids).await.map_err(db_err)?.is_empty() {
                     return Err(notify_error(messages::trade::TRADE_ITEM_RESERVED));
                 }
                 let ops = plan::stack_all_ops(&items);
@@ -515,6 +533,10 @@ pub(super) async fn stack_all(c: &mut Client, container: &Container, flag: Optio
 }
 
 pub(in crate::services) async fn split_stack(db: &(impl Executor + ?Sized), sde: &Sde, held: Option<&infinity_storage::dao::items::parent_locks::LockedItems<'_>>, item: &Item, quantity: i64, owner: i64, location: i64, flag: i32, singleton: bool) -> Result<i64, CallError> {
+    super::audit::refuse_locked(db, sde, item).await?;
+    if !infinity_service::soul_bound::transfer_allowed(db, &[item.item_id], owner).await? {
+        return Err(notify_error(messages::ITEM_NOT_AT_ORIGINAL_LOCATION));
+    }
     if item.category_id == i64::from(infinity_core::consts::CATEGORY_FIGHTER) {
         let acquired = if held.is_none() {
             let endpoint = Endpoint { location: item.location_id, flag: item.flag_id };
@@ -540,7 +562,7 @@ pub(in crate::services) async fn split_stack(db: &(impl Executor + ?Sized), sde:
             return Err(notify_error(infinity_core::messages::fighters::UNAVAILABLE));
         }
     }
-    if !infinity_storage::dao::trades::reserved(db, &[item.item_id]).await.map_err(db_err)?.is_empty() {
+    if !infinity_storage::dao::items::reservations::reserved(db, &[item.item_id]).await.map_err(db_err)?.is_empty() {
         return Err(notify_error(messages::trade::TRADE_ITEM_RESERVED));
     }
     // Locks and case reservations exist only on singleton blueprint originals,

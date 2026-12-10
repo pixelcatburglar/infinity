@@ -207,6 +207,7 @@ pub(super) fn damage_message(key: &str, other: i64, weapon: i32, damage: f64, qu
 
 /// Tell both sides of a hit: the shooter (if a pilot) and the victim (if a pilot).
 pub(crate) fn report_hit(world: &World, shooter: i64, target: i64, shooter_pilot: Option<i64>, target_pilot: Option<i64>, weapon: i32, damage: f64, quality: i64, banked: bool) {
+    tracing::trace!(target: "infinity_server::services::effects::weapons", shooter, target, ?shooter_pilot, ?target_pilot, weapon, damage, hit_quality = quality, banked, "combat hit report");
     if let Some(ch) = shooter_pilot {
         world.notify_pilot(ch, "OnDamageMessage", vec![damage_message("target", target, weapon, damage, quality, banked)]);
     }
@@ -404,9 +405,13 @@ async fn turret_shot_with_roll(db: &Db, world: &Arc<World>, system: i64, source:
         let victim = s.combat_owner(target_id);
         Some((source, target, victim, generation, attempt))
     }).await.flatten();
-    let Some((sampled_source, sampled_target, victim_pilot, target_generation, mut attempt)) = sampled else { return Ok(TurretResolution::NotFired) };
+    let Some((sampled_source, sampled_target, victim_pilot, target_generation, mut attempt)) = sampled else {
+        tracing::trace!(target: "infinity_server::services::effects::weapons", source = source_id, target = target_id, weapon, reason = "sample/activation unavailable", "turret not fired");
+        return Ok(TurretResolution::NotFired);
+    };
     let chance = turret_chance(&sampled_source, &sampled_target, optimal, falloff, tracking, signature, target_signature(world.sde(), &sampled_target));
     let multiplier = roll(chance);
+    tracing::trace!(target: "infinity_server::services::effects::weapons", source = source_id, target = target_id, weapon, chance, multiplier, "turret sampled roll");
     let mut illegal = illegal;
     let mut drone_law = None;
     if matches!(guard, Some(super::space_source::SourceGuard::Drone { .. })) {
@@ -446,7 +451,10 @@ async fn turret_shot_with_roll(db: &Db, world: &Arc<World>, system: i64, source:
         s.drone_attack(source_id, target_id);
         Ok(Some((dealt, receipt)))
     }).await.ok_or_else(|| CallError::Internal(anyhow::anyhow!("combat actor unavailable")))??;
-    let Some((dealt, receipt)) = turn else { return Ok(TurretResolution::NotFired) };
+    let Some((dealt, receipt)) = turn else {
+        tracing::trace!(target: "infinity_server::services::effects::weapons", source = source_id, target = target_id, weapon, reason = "guard/outcome unavailable", "turret not fired");
+        return Ok(TurretResolution::NotFired);
+    };
     if let Some(receipt) = receipt {
         receipt.await.map_err(|_| CallError::Internal(anyhow::anyhow!("combat loss worker stopped")))??;
     }

@@ -30,7 +30,7 @@ async fn paid_platform_dispatch_preserves_keyed_state() {
             let bound = client.bound.clone();
             let pilots = client.world.online_pilots();
             for _ in 0..2 {
-                let call = Call { service: "nes_intro", method: "get_nes_intro_state", args: &[], kwargs: &kwargs, bound: false, bind_params: None };
+                let call = Call { request: None, service: "nes_intro", method: "get_nes_intro_state", args: &[], kwargs: &kwargs, bound: false, bind_params: None };
                 assert!(fixed::universe(&call).is_some());
                 let value = dispatch(&mut client, &call).await.unwrap();
                 assert_eq!(value, Value::Int(0));
@@ -41,7 +41,7 @@ async fn paid_platform_dispatch_preserves_keyed_state() {
                 ("gachaMgr", "InjectTickets", vec![Value::Int(owner_item), Value::Int(1)], infinity_core::messages::gacha::TICKET_INJECTION_UNAVAILABLE),
                 ("gachaMgr", "InjectTickets", vec![Value::Int(foreign_item), Value::Int(1)], infinity_core::messages::gacha::TICKET_INJECTION_UNAVAILABLE),
             ] {
-                let call = Call { service, method, args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+                let call = Call { request: None, service, method, args: &args, kwargs: &kwargs, bound: false, bind_params: None };
                 assert!(fixed::root(&call).is_some());
                 let Err(CallError::User { msg, dict }) = dispatch(&mut client, &call).await else { panic!("expected refusal") };
                 assert_eq!(msg, infinity_core::messages::MSG_CUSTOM_NOTIFY);
@@ -49,7 +49,7 @@ async fn paid_platform_dispatch_preserves_keyed_state() {
                 let wire = infinity_service::values::user_error(&msg, dict);
                 assert_eq!(marshal::loads(&marshal::dumps(&wire)).unwrap(), wire);
             }
-            let ack = Call { service: "monetizationMgr", method: "CallUserRequested", args: &[], kwargs: &kwargs, bound: false, bind_params: None };
+            let ack = Call { request: None, service: "monetizationMgr", method: "CallUserRequested", args: &[], kwargs: &kwargs, bound: false, bind_params: None };
             assert!(fixed::station(&ack).is_some());
             assert_eq!(dispatch(&mut client, &ack).await.unwrap(), Value::None);
             for (service, method, args) in [
@@ -71,7 +71,7 @@ async fn paid_platform_dispatch_preserves_keyed_state() {
                 ("cache", "Rowset", vec![Value::Int(2000209992)]),
                 ("monetizationMgr", "Unknown", vec![]), ("other", "InjectTickets", vec![]),
             ] {
-                let call = Call { service, method, args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+                let call = Call { request: None, service, method, args: &args, kwargs: &kwargs, bound: false, bind_params: None };
                 assert!(fixed::root(&call).is_none() && fixed::universe(&call).is_none() && fixed::station(&call).is_none());
                 assert_eq!(dispatch(&mut client, &call).await.unwrap(), Value::None);
             }

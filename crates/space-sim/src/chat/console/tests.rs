@@ -57,7 +57,7 @@ async fn private_reply_requires_current_token_and_online_session() {
     let hub = Hub::new("chat.test", db, world.clone());
     let (pilot_tx, _pilot_rx) = tokio::sync::mpsc::unbounded_channel();
     world.register_pilot(42, pilot_tx);
-    world.set_online_session(42, Some(OnlineSession {
+    world.set_online_session(42, Some(OnlineSession { corp_account_key: None,
         character_id: 42, user_id: None, session_id: 1, ship_id: None, station_id: None,
         system_id: None, corporation_id: None, alliance_id: None, faction_id: None,
         fleet_id: None, role: 0, corporation_role: 0,

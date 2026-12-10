@@ -2,7 +2,7 @@ use super::*;
 use infinity_service::values::value_field;
 
 fn call<'a>(method: &'a str, args: &'a [Value], kwargs: &'a Value) -> Call<'a> {
-    Call { service: "stationSvc", method, args, kwargs, bound: false, bind_params: None }
+    Call { request: None, service: "stationSvc", method, args, kwargs, bound: false, bind_params: None }
 }
 
 fn station(id: i64) -> Station {

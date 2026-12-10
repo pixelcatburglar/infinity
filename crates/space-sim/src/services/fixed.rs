@@ -67,6 +67,10 @@
 //! The monetization user request is a compatibility acknowledgement, not user data.
 //! The tournament referee catalogue is empty: no tournament or system can be
 //! selected, and competitive tournament gameplay and ban notifications are not modelled.
+//! `dungeoneditor.py` receives no editor rooms or palette, while `sovSvc.py`
+//! retains its empty constellation LP Rowset. `mapFilterIncursion.py` and
+//! character combat logs receive no incursion or Brawl entries. Character
+//! customization validation stays disabled; none of these replies creates state.
 
 use infinity_service::values::{keyval, rowset}; use infinity_service::call::{notify_error, Call, CallResult};
 use super::universe::{WARZONES, DYNAMIC_RESOURCE_MAX_OUTPUT};
@@ -74,8 +78,6 @@ use infinity_core::consts::{GROUP_ALLIANCE, GROUP_CHARACTER, GROUP_CORPORATION};
 use marshal::Value;
 /// storylines/common/nes_intro_constants.py: NesIntroState.UNSET.
 const NES_INTRO_UNSET: i64 = 0;
-/// Client paperdoll.State.no_recustomization.
-const PAPERDOLL_NO_RECUSTOMIZATION: i64 = 0;
 /// dynamicresources/common/ess/const.py: ESS_AUTOPAY_STATE_LONG.
 const ESS_AUTOPAY_STATE_LONG: i64 = 0;
 /// dynamicresources/common/ess/const.py: ESS_RESERVE_WINDOW_STATE_INACTIVE.
@@ -149,6 +151,12 @@ pub(super) fn universe(call: &Call<'_>) -> Option<CallResult> {
     Some(Ok(match (call.service, call.method) {
         ("nes_intro", "get_nes_intro_state") => Value::Int(NES_INTRO_UNSET),
         ("taleMgr", "get_active_tales_by_template" | "GetGlobalWorldEventTales") => Value::list([]),
+        // dungeoneditor.py iterates room tuples and checks for a plain palette dict.
+        ("dungeon", "DEGetRooms") => Value::list([]),
+        ("dungeon", "DEGetRoomObjectPaletteData") => Value::Dict(vec![]),
+        // sovSvc.py calls .Index('solarSystemID') on this Rowset.
+        ("map", "GetConstellationLPData") => rowset(&["solarSystemID"], vec![]),
+        ("map", "GetSystemsInIncursions") => Value::list([]),
         ("map", "GetMyExtraMapInfo") => Value::None,
         ("map", "GetMyExtraMapInfoAgents") => rowset(&["fromID", "rank"], vec![]),
         ("map", "GetDeadspaceComplexMap") | ("map", "GetDeadspaceAgentsMap") => Value::None,
@@ -226,12 +234,11 @@ pub(super) fn universe(call: &Call<'_>) -> Option<CallResult> {
 
         // ---- corporations ----
         ("corpRegistry", "GetStructureReinforceDefault") => Value::None,
-        ("corpRegistry", "DoesMyCorpAcceptStructures") | ("corpRegistry", "DoesCorpRestrictCorpMails") => Value::Bool(false),
+        ("corpRegistry", "DoesMyCorpAcceptStructures") => Value::Bool(false),
 
         // ---- wallet ----
         ("rewardMgr", "GetRewardLPLogs") => Value::list([]),
         ("rewardMgr", "GetDelayedRewardsByGroupIDs") => Value::Dict(vec![]),
-        ("account", "GetJournal") | ("account", "GetJournalForAccounts") => Value::list([]),
         // Wallet owner picker has no modelled account-owner search.
         ("lookupSvc", "LookupNoneNPCAccountOwners") => Value::list([]),
         // Legacy location search has no modelled group lookup.
@@ -246,9 +253,6 @@ pub(super) fn universe(call: &Call<'_>) -> Option<CallResult> {
         ("lookupSvc", "LookupFactions") => Value::list([]),
 
         // ---- mail, notifications, contracts ----
-        // Client-side settings blobs (yaml); nothing reads them back yet.
-        ("charMgr", "SaveCharacterSetting") => Value::None,
-
         ("map", "GetIncursionGlobalReport") => Value::list([]),
         // md5(str([])): the client's cached (empty) flagged-site list is current.
         ("browserLockdownSvc", "GetFlaggedSitesHash") => Value::str("d751713988987e9331980363e24189ce"),
@@ -263,12 +267,8 @@ pub(super) fn universe(call: &Call<'_>) -> Option<CallResult> {
         ("fwCharacterEnlistmentMgr", "GetMyDirectEnlistmentCooldownTimestamp") => Value::Int(0),
         // Not enlisted in a militia: no ranks.
         ("facWarMgr", "GetMyCharacterRankOverview") => Value::list([]),
-        // (medals, medalInfo): medals come from player corporations; medalInfo is only
-        // Filter()ed per received medal.
-        ("corporationSvc", "GetMedalsReceived") => Value::tuple([Value::list([]), Value::list([])]),
         // An NPC corporation's market supply and demand (typeID, sellPrice, buyPrice...): none traded.
         ("corporationSvc", "GetCorpInfo") => Value::list([]),
-        ("monolithTaskTrackerMgr", "UpdateClientAchievmentsAndCounters") => Value::None,
         _ => return None,
     }))
 }
@@ -285,7 +285,6 @@ pub(super) fn station(call: &Call<'_>) -> Option<CallResult> {
         ("shipCosmeticsMgr", "GetEnabledCosmetics") => empty_dict(),
         ("keeper", "GetCurrentDungeonForCharacter") => Value::None,
         ("scanMgr", "SignalTrackerRegister") => Value::None,
-        ("monolithTaskTrackerMgr", "HasEverWarped") => Value::Bool(true),
         ("essMgr", "GetDataForClientSolarSystem") => Value::None,
         ("essMgr", "GetMainBankTheftsForClientSolarSystem" | "GetReserveBankTheftsForClientSolarSystem") => Value::list([]),
         ("essMgr", "IsClientLinkedToReserveBank") => Value::Bool(false),
@@ -293,15 +292,9 @@ pub(super) fn station(call: &Call<'_>) -> Option<CallResult> {
         // session's or the client asks again.
         ("userSvc", "GetMultiCharactersTrainingSlots") => empty_dict(),
         ("securityMgr", "get_modified_systems") => empty_dict(),
-        ("monolithTaskTrackerMgr", "GetCompletedAchievementsAndClientEventCount") => {
-            Value::dict([("completedDict", empty_dict()), ("eventDict", empty_dict())])
-        }
         // Placebo-signed CPython code object: (marshalled code, 0)
         ("charMgr", "GetSettingsInfo") => Value::tuple([Value::str(settings_info_code()), int(0)]),
         ("charMgr", "LogSettings") => Value::None,
-        ("charMgr", "GetCharacterSettings") => empty_dict(),
-        // addressbookService.GetContactLabels caches this mapping and reads its values.
-        ("charMgr", "GetLabels") => empty_dict(),
         ("ProjectDiscovery", "initialize_tutorial_status") => Value::Bool(true),
         // Analysis Kredits (the LP store's Project Discovery currency).
         ("ProjectDiscovery", "get_player_analysis_kredits") => int(0),
@@ -337,6 +330,8 @@ pub(super) fn station(call: &Call<'_>) -> Option<CallResult> {
 pub(super) fn root(call: &Call<'_>) -> Option<CallResult> {
     let s = Value::str;
     Some(match (call.service, call.method) {
+        // Must precede the charUnboundMgr wildcard; no validation switch is stored.
+        ("charUnboundMgr", "ToggleValidation") => Ok(Value::Bool(false)),
         ("tourneyMgr", "GetTourneySetup") => Ok(Value::Tuple(vec![
             Value::Dict(vec![]), Value::Dict(vec![]), Value::List(vec![]),
         ])),
@@ -425,10 +420,6 @@ pub(super) fn root(call: &Call<'_>) -> Option<CallResult> {
         ("essMgr", "AttemptLinkToMainBank" | "AttemptLinkToReserveBank" | "RequestMainBankUnlink" | "RequestReserveBankUnlink" | "RequestUnlockReserveBank") => Err(notify_error(infinity_core::messages::ess::UNAVAILABLE)),
         // menuFunctions.py:DecryptItem cannot open media without a supported source; refuse without consuming the item.
         ("encodedItems", "DecodeItem") => Err(notify_error(infinity_core::messages::encoded_items::DECODE_UNAVAILABLE)),
-        // invControllers.py:BaseInvContainer.__AddItem reads this root mask.
-        ("invInventory", "ALSCConfigGet") => Ok(Value::Int(0)),
-        // ConfigureALSC/menuFunctions.py writes config; persistence is unsupported.
-        ("invInventory", "ALSCConfigSet") => Err(notify_error(infinity_core::messages::inventory::ALSC_CONFIG_UNSUPPORTED)),
         // invCache.py:AcceptPossibleRemovalTax requires a real price, never a fake zero.
         ("invInventory", "GetPriceForItems") => Err(notify_error(infinity_core::messages::inventory::ITEM_PRICES_UNSUPPORTED)),
 
@@ -527,7 +518,6 @@ pub(super) fn root(call: &Call<'_>) -> Option<CallResult> {
 pub(super) fn social_early(call: &Call<'_>) -> Option<CallResult> {
     Some(match (call.service, call.method) {
         ("notificationMgr", "LogNotificationInteraction") => Ok(Value::None),
-        ("calendarMgr", "CreateAllianceEvent" | "EditAllianceEvent") => Err(notify_error(infinity_core::messages::ALLIANCE_EVENTS_UNSUPPORTED)),
         _ => return None,
     })
 }
@@ -535,12 +525,12 @@ pub(super) fn social_early(call: &Call<'_>) -> Option<CallResult> {
 /// Fixed replies at the character position in the dispatch chain.
 pub(super) fn social(call: &Call<'_>) -> Option<CallResult> {
     Some(Ok(match (call.service, call.method) {
-        ("charMgr", "GetPaperdollState") => Value::Int(PAPERDOLL_NO_RECUSTOMIZATION),
+        // combatLogPanel.py requests Brawl entries, not ordinary killmails.
+        ("charMgr", "GetRecentBrawlShipKillsAndLosses") => Value::list([]),
         ("charMgr", "SetActivityStatus") => Value::None,
-        ("charMgr", "GetCharacterDescription") => Value::unicode(""),
         ("structureAssetSafety", "GetItemsInSafetyForCharacter" | "GetItemsInSafetyForCorp") => Value::list([]),
         ("bannedwords", "check_words_allowed") => Value::None,
-        ("corpRegistry", "GetAggressionSettings") | ("corpStationMgr", "DoStandingCheckForStationService") => Value::None,
+        ("corpStationMgr", "DoStandingCheckForStationService") => Value::None,
         ("RWManager", "solarsystem_contains_rw_instances") => Value::Bool(false),
         // lpStoreSvc.GetNearestDockableWithLPStoreForCorp looks up the corporation in this mapping.
         ("RWManager", "get_closest_rw_stations") => Value::Dict(vec![]),

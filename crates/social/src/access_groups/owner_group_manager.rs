@@ -1,6 +1,7 @@
 //! `ownerGroupManager` access-group RPCs used by the structure access-group editor.
-//! Persists group rows and audit history in game access-group tables; corporation-owned
-//! lifecycle and structure-specific policy are not supported.
+//! Persists group rows and personal-group audit history in game access-group tables.
+//! Default player-corporation groups are lazy, persistent and immutable; their members
+//! and administrators are projected from the current active roster and effective roles.
 use std::{collections::{BTreeMap, BTreeSet}, sync::Arc};
 use marshal::{DbRowDescriptor, DbType, Value};
 use infinity_core::{consts::{TYPE_ALLIANCE, TYPE_CHARACTER, TYPE_CORPORATION}, messages::access_groups as msg};
@@ -39,6 +40,13 @@ fn text(v: Option<&Value>, max: usize, required: bool) -> Result<String, CallErr
 fn member_rows(rows: &[dao::Member]) -> Value {
     Value::list(rows.iter().map(|r| keyval([("memberID", Value::Int(r.member_id)), ("membershipType", Value::Int(r.membership_type.into()))])))
 }
+async fn members(ex: &(impl Executor + ?Sized), group: &dao::Group) -> Result<Vec<dao::Member>, CallError> {
+    if dao::corporations::owned(group) {
+        Ok(dao::corporations::members(ex, group.creator_id, infinity_core::consts::ROLE_DIRECTOR, ADMIN, MEMBER).await?)
+    } else {
+        Ok(dao::members(ex, group.group_id).await?)
+    }
+}
 async fn character_admins(ex: &(impl Executor + ?Sized), sde: &infinity_sde::Sde, members: &[dao::Member]) -> Result<BTreeSet<i64>, CallError> {
     let ids: Vec<i64> = members.iter().filter(|r| r.membership_type == ADMIN).map(|r| r.member_id).collect();
     let mut result: BTreeSet<i64> = infinity_storage::dao::characters::social::owners(ex, &ids, TYPE_CHARACTER as i64, TYPE_CORPORATION, TYPE_ALLIANCE).await?
@@ -47,7 +55,7 @@ async fn character_admins(ex: &(impl Executor + ?Sized), sde: &infinity_sde::Sde
     Ok(result)
 }
 async fn group_row(ex: &(impl Executor + ?Sized), sde: &infinity_sde::Sde, group: &dao::Group, me: i64) -> Result<Value, CallError> {
-    let members = dao::members(ex, group.group_id).await?;
+    let members = members(ex, group).await?;
     let admins = character_admins(ex, sde, &members).await?.into_iter().map(Value::Int);
     Ok(keyval([("groupID", Value::Int(group.group_id)), ("name", Value::unicode(group.name.as_str())),
         ("description", Value::unicode(group.description.as_str())), ("creatorID", Value::Int(group.creator_id)),
@@ -59,6 +67,7 @@ async fn required(ex: &(impl Executor + ?Sized), me: i64, group: i64, minimum: i
     Ok(kind)
 }
 async fn lifecycle(ex: &(impl Executor + ?Sized), group: &dao::Group) -> Result<(), CallError> {
+    if dao::corporations::owned(group) { return Err(notify_error(msg::CORP_OWNED)); }
     let owners = infinity_storage::dao::characters::social::owners(ex, &[group.creator_id], TYPE_CHARACTER as i64, TYPE_CORPORATION, TYPE_ALLIANCE).await?;
     if owners.iter().any(|o| o.type_id == TYPE_CORPORATION) { return Err(notify_error(msg::CORP_OWNED)); }
     Ok(())
@@ -89,7 +98,7 @@ enum Operation { Create(String, String), Name(i64, String), Description(i64, Str
 impl Operation { fn group(&self) -> Option<i64> { match self { Self::Create(..) => None, Self::Name(g,..)|Self::Description(g,..)|Self::Delete(g)|Self::Add(g,..)|Self::Update(g,..)|Self::Remove(g,..) => Some(*g) } } }
 
 async fn mutate<C, O, D, P>(c: &Context<'_, C>, me: i64, op: Operation, online: P, dispatch: &D) -> CallResult
-where C: TransactionContext<O>, O: Default + Notifications, D: Fn(Value, O) -> CallResult + Sync, P: FnOnce() -> Vec<i64> + Send {
+where C: TransactionContext<O>, O: Default + super::AclNotices, D: Fn(Value, O) -> CallResult + Sync, P: FnOnce() -> Vec<i64> + Send {
     let _guard = lock().await;
     let mut online = online();
     online.push(me); online.sort_unstable(); online.dedup();
@@ -115,6 +124,7 @@ where C: TransactionContext<O>, O: Default + Notifications, D: Fn(Value, O) -> C
             }
             let group_id = op.group().ok_or_else(invalid)?;
             let group = dao::group(tx, group_id).await?.ok_or_else(|| notify_error(msg::MISSING))?;
+            lifecycle(tx, &group).await?;
             let actor = membership(tx, me, group_id).await?;
             let mut old_members = dao::members(tx, group_id).await?;
             let mut admin_ids = character_admins(tx, &sde, &old_members).await?;
@@ -122,7 +132,6 @@ where C: TransactionContext<O>, O: Default + Notifications, D: Fn(Value, O) -> C
             if actor != ADMIN && actor != MANAGER && !self_remove { return Err(denied()); }
             if matches!(op.as_ref(), Operation::Name(..)|Operation::Description(..)|Operation::Delete(..)) {
                 if actor != ADMIN { return Err(denied()); }
-                lifecycle(tx, &group).await?;
             }
             let mut targets = online.as_ref().clone();
             let mut types = BTreeMap::new();
@@ -150,6 +159,7 @@ where C: TransactionContext<O>, O: Default + Notifications, D: Fn(Value, O) -> C
                 }
                 Operation::Delete(_) => {
                     log(tx, group_id, me, DELETED, None, None, None, None, None).await?;
+                    freelance_acl_deleted(tx, outbox, group_id, &targets).await?;
                     infinity_storage::dao::bookmarks::clear_group(tx, group_id).await?; dao::delete(tx, group_id).await?; changes.push(DELETED);
                 }
                 Operation::Add(_, rows) | Operation::Update(_, rows) | Operation::Remove(_, rows) => {
@@ -198,10 +208,13 @@ where C: TransactionContext<O>, O: Default + Notifications, D: Fn(Value, O) -> C
 }
 
 pub(super) async fn dispatch<C, O, D, P>(c: &Context<'_, C>, call: &Call<'_>, online: P, dispatch: &D) -> Option<CallResult>
-where C: TransactionContext<O>, O: Default + Notifications, D: Fn(Value, O) -> CallResult + Sync, P: FnOnce() -> Vec<i64> + Send {
+where C: TransactionContext<O>, O: Default + super::AclNotices, D: Fn(Value, O) -> CallResult + Sync, P: FnOnce() -> Vec<i64> + Send {
     let me = c.session.int("charid").unwrap_or(0);
     if me <= 0 { return Some(Err(denied())); }
     let _read_guard = if matches!(call.method, "GetMyGroups" | "GetGroup" | "GetGroupsMany" | "GetMembers" | "GetMembersForMultipleGroups" | "GetGroupLogs") { Some(lock().await) } else { None };
+    if _read_guard.is_some() {
+        if let Err(error) = dao::corporations::ensure(c.db, me).await { return Some(Err(error.into())); }
+    }
     let args = call.args;
     Some(match call.method {
         "Create" => match (text(args.first(), MAX_NAME, true), text(args.get(1), MAX_DESCRIPTION, false)) {
@@ -271,7 +284,9 @@ where C: TransactionContext<O>, O: Default + Notifications, D: Fn(Value, O) -> C
             Ok(group) => {
                 let result = async {
                     required(c.db, me, group, MEMBER).await?;
-                    if call.method == "GetMembers" { return Ok(member_rows(&dao::members(c.db, group).await?)); }
+                    let row = dao::group(c.db, group).await?.ok_or_else(|| notify_error(msg::MISSING))?;
+                    if call.method == "GetMembers" { return Ok(member_rows(&members(c.db, &row).await?)); }
+                    if dao::corporations::owned(&row) { return Ok(Value::list([])); }
                     let header = DbRowDescriptor::new([
                         ("logDate", DbType::FileTime), ("actionID", DbType::I4), ("characterID", DbType::I8),
                         ("ownerID", DbType::I8), ("oldText", DbType::WStr), ("newText", DbType::WStr),
@@ -295,7 +310,10 @@ where C: TransactionContext<O>, O: Default + Notifications, D: Fn(Value, O) -> C
                 let result = async {
                     let mut result = Vec::new();
                     for &group in &ids { required(c.db, me, group, MEMBER).await?; }
-                    for group in ids { result.push((Value::Int(group), member_rows(&dao::members(c.db, group).await?))); }
+                    for group in ids {
+                        let row = dao::group(c.db, group).await?.ok_or_else(|| notify_error(msg::MISSING))?;
+                        result.push((Value::Int(group), member_rows(&members(c.db, &row).await?)));
+                    }
                     Ok(Value::Dict(result))
                 }.await;
                 result
@@ -305,3 +323,21 @@ where C: TransactionContext<O>, O: Default + Notifications, D: Fn(Value, O) -> C
         _ => return None,
     })
 }
+
+/// Resolve permitted cache holders before removing the canonical ACL, then fail it closed.
+async fn freelance_acl_deleted(ex: &(impl Executor + ?Sized), outbox: &mut impl super::AclNotices, acl: i64, online: &[i64]) -> Result<(), CallError> {
+    use infinity_storage::dao::projects;
+    for id in projects::freelance::acl_projects(ex, acl).await? {
+        let project = projects::instances::get(ex, &id).await?.ok_or(CallError::Internal(anyhow::anyhow!("missing ACL project")))?;
+        let mut audience = projects::freelance::actor_ids(ex, &id).await?;
+        audience.extend(projects::freelance::manager_ids(ex, project.corporation_id).await?);
+        for &character in online {
+            if (MEMBER..=ADMIN).contains(&membership(ex, character, acl).await?) { audience.push(character); }
+        }
+        audience.sort_unstable(); audience.dedup();
+        outbox.freelance_acl_deleted(&id, acl, &audience)?;
+    }
+    projects::freelance::invalidate_acl(ex, acl).await?;
+    Ok(())
+}
+

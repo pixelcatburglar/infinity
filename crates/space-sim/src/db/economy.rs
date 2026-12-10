@@ -15,8 +15,8 @@ impl<E: Send> MarketEvents for Outbox<E> {
     fn market_order_placed(&mut self, char_id: i64, order_id: i64, type_id: i32, quantity: i64, price: IskAmount, is_buy: bool) {
         self.event_from(SourceKey::new("MarketOrderPlaced", order_id), GameEvent::MarketOrderPlaced { char_id, order_id, type_id, quantity, price, is_buy });
     }
-    fn market_order_filled(&mut self, fill_id: i64, order_id: i64, buyer_id: i64, seller_id: i64, type_id: i32, quantity: i64, price: IskAmount) {
-        self.event_from(SourceKey::new("MarketOrderFilled", fill_id), GameEvent::MarketOrderFilled { order_id, buyer_id, seller_id, type_id, quantity, price });
+    fn market_order_filled(&mut self, order_id: i64, buyer_id: i64, seller_id: i64, type_id: i32, quantity: i64, price: IskAmount, details: infinity_service::facts::MarketFillDetails) {
+        self.event_from(SourceKey::new("MarketOrderFilled", details.fill_id), GameEvent::MarketOrderFilled { order_id, buyer_id, seller_id, type_id, quantity, price, details: Some(details) });
     }
 }
 
@@ -29,12 +29,12 @@ impl<E: Send> MarketInventory for Outbox<E> {
     fn take_items(&mut self, ex: &(impl Executor + ?Sized), item: Item, quantity: i64) -> impl Future<Output = Result<(), CallError>> + Send {
         items::take_items(ex, self, item, quantity)
     }
-    fn deposit(&mut self, ex: &(impl Executor + ?Sized), sde: &Arc<Sde>, personal: bool, owner: i64, location: i64, flag: i32, type_id: i32, quantity: i64) -> impl Future<Output = Result<Self::Receipt, CallError>> + Send {
+    fn deposit(&mut self, ex: &(impl Executor + ?Sized), sde: &Arc<Sde>, personal: bool, owner: i64, location: i64, flag: i32, type_id: i32, quantity: i64, binding_owner: Option<i64>) -> impl Future<Output = Result<Self::Receipt, CallError>> + Send {
         async move {
             if personal {
-                items::deliver(ex, sde, self, owner, location, type_id, quantity).await
+                items::deliver(ex, sde, self, owner, location, type_id, quantity, binding_owner).await
             } else {
-                items::deposit(ex, sde, self, &Destination::owned(owner, location, flag), type_id, quantity, 0).await
+                items::deposit(ex, sde, self, &Destination::owned(owner, location, flag), type_id, quantity, 0, binding_owner).await
             }
         }
     }

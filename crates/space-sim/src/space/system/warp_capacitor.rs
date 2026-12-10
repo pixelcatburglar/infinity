@@ -62,6 +62,10 @@ impl System {
             self.abort_pending_warp(ship, stamp, collisions);
             return;
         }
+        if !self.reserve_legacy_warp(ship) {
+            self.abort_pending_warp(ship, stamp, collisions);
+            return;
+        }
         if cost == 0.0 {
             if caught {
                 self.activate_shortened_warp(ship, stamp, endpoint);

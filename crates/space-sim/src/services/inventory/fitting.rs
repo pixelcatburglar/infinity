@@ -12,10 +12,10 @@
 //! `(typeID, missing)` pairs. Every write happens inside one transaction under
 //! the economy lock; refusals roll the whole request back without changes.
 
-mod application;
-mod parsing;
-mod planning;
-mod removal;
+pub(in crate::services) mod application;
+pub(in crate::services) mod parsing;
+pub(in crate::services) mod planning;
+pub(super) mod removal;
 
 use std::sync::Arc;
 
@@ -104,7 +104,7 @@ pub(super) async fn fit(c: &mut Client, container: &Container, call: &Call<'_>) 
             let fences = fences.clone();
             let parsed = parsed.clone();
             Box::pin(async move {
-                let (missing, seeds) = application::fit(tx, &sde, outbox, parsed.as_ref(), char_id, station, &policy, &fences, held, &settle).await?;
+                let (missing, seeds) = application::fit(tx, &sde, outbox, parsed.as_ref(), char_id, station, &policy, &fences, held, &settle, false).await?;
                 Ok((missing, seeds))
             })
         },
@@ -118,4 +118,4 @@ pub(super) async fn fit(c: &mut Client, container: &Container, call: &Call<'_>) 
 }
 
 #[cfg(all(test, feature = "tests-inventory"))]
-mod tests;
+pub(in crate::services) mod tests;

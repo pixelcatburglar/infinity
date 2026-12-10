@@ -12,7 +12,7 @@ async fn killmarks(c: &mut Client, line: &str) -> Result<String, CallError> {
     support::rpc(c, line).await.map(|v| v.as_text().map(|t| t.into_owned()).unwrap_or_default())
 }
 async fn counter(c: &mut Client, args: &[Value]) -> CallResult {
-    crate::services::dispatch(c, &Call { service: "shipKillCounter", method: "GetItemKillCountPlayer", args, kwargs: &Value::None, bound: false, bind_params: None }).await
+    crate::services::dispatch(c, &Call { request: None, service: "shipKillCounter", method: "GetItemKillCountPlayer", args, kwargs: &Value::None, bound: false, bind_params: None }).await
 }
 async fn count(db: &crate::db::Db, ship: i64) -> Option<i64> {
     db.query_opt("SELECT player_kills FROM game.ship_kill_counts WHERE ship_item_id=$1", &[&ship]).await.unwrap().map(|row| row.get("player_kills"))

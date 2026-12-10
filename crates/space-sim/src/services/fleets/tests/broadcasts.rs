@@ -79,7 +79,7 @@ async fn bubble_broadcast_delivers_only_to_live_visible_observers() {
     let mut client = Client::new(infinity_wire::conn::Conn::new(stream, address), cfg, db, sde, chat, world.clone(), login);
     client.session.apply(vec![("charid", Value::Int(sender)), ("shipid", Value::Int(sender_ship)), ("solarsystemid", Value::Int(system))]);
     let args = [Value::str("Target"), Value::Int(3), Value::Int(target)];
-    let call = Call { service: "fleet", method: "SendBroadcast", args: &args, kwargs: &Value::None, bound: false, bind_params: None };
+    let call = Call { request: None, service: "fleet", method: "SendBroadcast", args: &args, kwargs: &Value::None, bound: false, bind_params: None };
     assert!(send(&mut client, Some(fleet_id), &call, BroadcastDestination::Bubble).await.is_ok());
     assert_eq!(notifications.try_recv().unwrap(), ("OnFleetBroadcast".to_string(),
         vec![Value::str("Target"), Value::Int(3), Value::Int(sender), Value::Int(system), Value::Int(target), Value::None]));

@@ -365,7 +365,7 @@ async fn triage_resistance_and_owner_drones_follow_exact_selectors() {
                 let damp_resistance_id = early_inputs.resistance_attribute.expect("captured resistance");
                 let neutral_damp = ship_value(&space, damp_resistance_id).await;
                 let kwargs = Value::Dict(vec![]);
-                crate::services::drones::inventory::launch::launch(&mut space.client, &infinity_service::call::Call { service: "ship", method: "LaunchDrones", args: &[Value::list([Value::tuple([Value::Int(drone_id), Value::Int(1)])]), Value::None, Value::Bool(false)], kwargs: &kwargs, bound: true, bind_params: Some(&Value::list([Value::Int(scene), Value::Int(GROUP_SOLAR_SYSTEM)])) }).await.expect("launch");
+                crate::services::drones::inventory::launch::launch(&mut space.client, &infinity_service::call::Call { request: None, service: "ship", method: "LaunchDrones", args: &[Value::list([Value::tuple([Value::Int(drone_id), Value::Int(1)])]), Value::None, Value::Bool(false)], kwargs: &kwargs, bound: true, bind_params: Some(&Value::list([Value::Int(scene), Value::Int(GROUP_SOLAR_SYSTEM)])) }).await.expect("launch");
                 let neutral_effect = crate::services::effects::registry::resolve(&sde, space.client.world.with(scene, move |system| system.drone(drone_id).expect("launched").spec().effect_id.expect("turret effect")).await.unwrap()).expect("neutral effect");
                 let neutral_captured = space.client.world.with(scene, {
                     let neutral_effect = neutral_effect.clone();
@@ -521,7 +521,7 @@ async fn triage_resistance_and_owner_drones_follow_exact_selectors() {
                 let owner_ctx = combat::ctx(&space.client).expect("owner scene");
                 assert!(combat::targeting_charges::add_target_ctx(&owner_ctx, target.ship, false).await.is_ok(), "owner admits the drone target");
                 until(&space.client.world, scene, 5_000, || combat::targeting_charges::targets_of(character).contains(&target.ship)).await;
-                crate::services::drones::dispatch(&mut space.client, &infinity_service::call::Call { service: "entity", method: "CmdEngage", args: &[Value::list([Value::Int(drone_id)]), Value::Int(target.ship)], kwargs: &kwargs, bound: true, bind_params: Some(&Value::Int(scene)) }).await.expect("entity dispatch").expect("engage");
+                crate::services::drones::dispatch(&mut space.client, &infinity_service::call::Call { request: None, service: "entity", method: "CmdEngage", args: &[Value::list([Value::Int(drone_id)]), Value::Int(target.ship)], kwargs: &kwargs, bound: true, bind_params: Some(&Value::Int(scene)) }).await.expect("entity dispatch").expect("engage");
                 let engaged = space.client.world.with(scene, move |system| system.drone(drone_id).expect("engaged").order_generation()).await.unwrap();
                 let mut first = None;
                 for _ in 0..40 {
@@ -553,7 +553,7 @@ async fn triage_resistance_and_owner_drones_follow_exact_selectors() {
                 assert!(quality > 0, "positive delivered quality");
                 if effect == EFFECT_TRIAGE { assert!(damage == 0.0 && after_target == before_target, "ordinary zero"); }
                 else { assert!(damage > 0.0 && after_target.iter().sum::<f64>() < before_target.iter().sum(), "Stellian damage"); }
-                crate::services::drones::dispatch(&mut space.client, &infinity_service::call::Call { service: "entity", method: "CmdReturnHome", args: &[Value::list([Value::Int(drone_id)])], kwargs: &kwargs, bound: true, bind_params: Some(&Value::Int(scene)) }).await.expect("entity dispatch").expect("return");
+                crate::services::drones::dispatch(&mut space.client, &infinity_service::call::Call { request: None, service: "entity", method: "CmdReturnHome", args: &[Value::list([Value::Int(drone_id)])], kwargs: &kwargs, bound: true, bind_params: Some(&Value::Int(scene)) }).await.expect("entity dispatch").expect("return");
                 assert!(space.client.world.with(scene, move |system| system.drone(drone_id).is_some_and(|drone| drone.order_generation() != engaged && matches!(drone.order(), crate::space::drone::DroneOrder::ReturnHome | crate::space::drone::DroneOrder::Idle) && drone.order() != crate::space::drone::DroneOrder::Engage(target.ship))).await.unwrap(), "return cancels the engagement");
             }).await;
             cleanup_ship(&db, Some(&*space.client.world), sender).await.unwrap();

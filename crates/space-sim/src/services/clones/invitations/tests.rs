@@ -68,7 +68,7 @@ pub(super) async fn publish_vat_policy(db: &crate::db::Db, world: &std::sync::Ar
 fn go_online(world: &World, character: i64, ship: i64, station: Option<i64>, system: Option<i64>)
     -> (std::sync::Arc<crate::space::containment::PilotBinding>, Notices, crate::space::NotifyTx) {
     let (sender, receiver) = tokio::sync::mpsc::unbounded_channel();
-    let session = OnlineSession {
+    let session = OnlineSession { corp_account_key: None,
         character_id: character, user_id: None, session_id: character, ship_id: Some(ship), station_id: station,
         system_id: system, corporation_id: None, alliance_id: None, faction_id: None,
         fleet_id: None, role: 0, corporation_role: 0,
@@ -320,7 +320,7 @@ pub(super) async fn offer_installation(db: &crate::db::Db, world: &std::sync::Ar
         let (_listener, _peer, mut client) = crate::services::tests::connected_client(db.clone(), std::sync::Arc::clone(sde), std::sync::Arc::clone(world), cfg, login).await;
         let (guest_sender, guest_notices) = tokio::sync::mpsc::unbounded_channel();
         client.notify_tx = guest_sender.clone();
-        let session = OnlineSession {
+        let session = OnlineSession { corp_account_key: None,
             character_id: guest.character, user_id: Some(guest.character), session_id: client.session.sid, ship_id: Some(guest.ship), station_id: None,
             system_id: Some(system), corporation_id: None, alliance_id: None, faction_id: None, fleet_id: None, role: 0, corporation_role: 0,
         };
@@ -386,7 +386,7 @@ pub(super) async fn call_clone(offered: &mut Offered, method: &str) -> infinity_
     let system = offered.client.session.int("solarsystemid").expect("the guest is in space");
     let params = Value::tuple([Value::Int(system), Value::Int(infinity_core::consts::GROUP_SOLAR_SYSTEM)]);
     let kwargs = Value::Dict(vec![]);
-    let call = infinity_service::call::Call { service: "jumpCloneSvc", method, args: &[], kwargs: &kwargs, bound: true, bind_params: Some(&params) };
+    let call = infinity_service::call::Call { request: None, service: "jumpCloneSvc", method, args: &[], kwargs: &kwargs, bound: true, bind_params: Some(&params) };
     crate::services::clones::dispatch(&mut offered.client, &call).await.expect("the clone service owns this call")
 }
 

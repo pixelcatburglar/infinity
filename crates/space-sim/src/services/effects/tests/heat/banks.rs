@@ -131,7 +131,7 @@ async fn slave_overload_burns_one_weapon_and_stops_entire_bank() {
         assert!(online.iter().any(|m| m.item_id == slave), "slave unexpectedly offline; online ids={:?}", online.iter().map(|m| m.item_id).collect::<Vec<_>>());
         assert!(w.after(SYSTEM, 2500).await);
         w.flush_positions().await.unwrap();
-        for flag in [FLAG_HI_SLOT_FIRST, FLAG_HI_SLOT_FIRST + 1] { assert_eq!(loaded(&d, f.ship, flag).await.ok().unwrap(), Some((ammo, 2))); }
+        for flag in [FLAG_HI_SLOT_FIRST, FLAG_HI_SLOT_FIRST + 1] { assert_eq!(loaded(&d, f.ship, flag).await.ok().unwrap(), Some((ammo, 2, None))); }
         let mut counts = [(0, 0); 2];
         while let Ok((name, payload)) = rx.try_recv() {
             if let Some(index) = [module_id, slave].iter().position(|id| payload.get(1).and_then(Value::as_int) == Some(*id)) {

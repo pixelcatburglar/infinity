@@ -1,4 +1,4 @@
-#[cfg(any(feature = "tests-ships", feature = "tests-content", feature = "tests-space", feature = "tests-lua", feature = "tests-gateway", feature = "tests-economy"))]
+#[cfg(any(feature = "tests-social", feature = "tests-ships", feature = "tests-content", feature = "tests-space", feature = "tests-lua", feature = "tests-gateway", feature = "tests-economy"))]
 use super::*;
 use infinity_wire::protocol;
 
@@ -17,8 +17,24 @@ pub(super) async fn gateway() -> Arc<Gateway> {
     Gateway::new(db, world, Arc::new(Config::default()))
 }
 
-#[cfg(any(feature = "tests-ships", feature = "tests-content", feature = "tests-space", feature = "tests-lua", feature = "tests-gateway", feature = "tests-economy"))]
-pub(crate) fn notice_stream(world: &World, application: [u8; 16], character: i64, capacity: usize) -> notices::registry::Registration {
+#[cfg(any(feature = "tests-social", feature = "tests-gateway"))]
+pub(crate) fn envelope(payload: &prost_reflect::DynamicMessage, user: i64, character: i64, correlation: Vec<u8>) -> protocol::Request {
+    protocol::Request {
+        issued: None, correlation_uuid: correlation, external_origin: String::new(),
+        application_instance_uuid: vec![9; infinity_core::consts::UUID_LEN],
+        authoritative_context: Some(protocol::AuthoritativeContext {
+            tenant: String::new(), authenticated_user: Some(protocol::UserIdentifier { sequential: i32::try_from(user).unwrap() }),
+            active_character: Some(protocol::Identifier32 { sequential: u32::try_from(character).unwrap() }), identity: None,
+        }),
+        payload: Some(message::pack(payload)),
+    }
+}
+
+#[cfg(any(feature = "tests-social", feature = "tests-ships", feature = "tests-content", feature = "tests-space", feature = "tests-lua", feature = "tests-gateway", feature = "tests-economy"))]
+pub(crate) type NoticeStream = notices::registry::Registration;
+
+#[cfg(any(feature = "tests-social", feature = "tests-ships", feature = "tests-content", feature = "tests-space", feature = "tests-lua", feature = "tests-gateway", feature = "tests-economy"))]
+pub(crate) fn notice_stream(world: &World, application: [u8; 16], character: i64, capacity: usize) -> NoticeStream {
     let hub = world.notice_hub();
     let lease = hub.lease(application);
     let session = world.online_session(character).expect("online character");
@@ -26,7 +42,7 @@ pub(crate) fn notice_stream(world: &World, application: [u8; 16], character: i64
     hub.register(application, capacity)
 }
 
-#[cfg(any(feature = "tests-ships", feature = "tests-content", feature = "tests-space", feature = "tests-lua", feature = "tests-gateway", feature = "tests-economy"))]
+#[cfg(any(feature = "tests-social", feature = "tests-ships", feature = "tests-content", feature = "tests-space", feature = "tests-lua", feature = "tests-gateway", feature = "tests-economy"))]
 pub(crate) fn decode_notice(frame: &[u8]) -> (protocol::Notice, prost_reflect::DynamicMessage) {
     use prost::Message;
     let notice = protocol::Notice::decode(&frame[5..]).unwrap();

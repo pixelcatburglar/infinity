@@ -110,7 +110,7 @@ async fn claimed_reads_projection_authorization_and_notice_consistency() {
     assert_eq!(cents(entries[0].as_message().unwrap(), "incomes"), Some(CENTS_CAP));
     let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
     gw.world.register_pilot(fixture.character, tx);
-    gw.world.set_online_session(fixture.character, Some(infinity_core::session::OnlineSession { character_id: fixture.character, user_id: Some(user), session_id: 1, ship_id: None, station_id: None, system_id: None, corporation_id: None, alliance_id: None, faction_id: None, fleet_id: None, role: 0, corporation_role: 0 }));
+    gw.world.set_online_session(fixture.character, Some(infinity_core::session::OnlineSession { corp_account_key: None, character_id: fixture.character, user_id: Some(user), session_id: 1, ship_id: None, station_id: None, system_id: None, corporation_id: None, alliance_id: None, faction_id: None, fleet_id: None, role: 0, corporation_role: 0 }));
     let mut stream = crate::gateway::tests::notice_stream(&gw.world, [7; 16], fixture.character, 8);
     gw.notice_hub.dispatch(balance_changed_notice(user, gain, 200, 5, 15).unwrap(), |id| gw.world.online_session(id));
     let (envelope, payload) = crate::gateway::tests::decode_notice(&stream.rx.try_recv().unwrap());

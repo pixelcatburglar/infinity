@@ -5,7 +5,7 @@
 use super::*;
 
 fn session(character: i64, session_id: i64) -> infinity_core::session::OnlineSession {
-    infinity_core::session::OnlineSession { character_id: character, user_id: Some(1), session_id,
+    infinity_core::session::OnlineSession { corp_account_key: None, character_id: character, user_id: Some(1), session_id,
         ship_id: Some(9), station_id: None, system_id: Some(3), corporation_id: None, alliance_id: None,
         faction_id: None, fleet_id: None, role: 0, corporation_role: 0 }
 }

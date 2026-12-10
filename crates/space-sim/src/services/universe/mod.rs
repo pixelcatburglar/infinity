@@ -113,7 +113,7 @@ async fn corporation(c: &Client, corp_id: i64) -> Result<Value, CallError> {
     line.extend(std::iter::repeat_n(Value::None, CORP_LOGO_FIELDS)); // shapes, colours, typeface
     line.extend(std::iter::repeat_n(Value::None, CORP_DIVISION_NAME_COUNT)); // division names
     // ..., chosenExecutorID, allowWar (no wars can be declared on NPC corporations)
-    line.extend([Value::Bool(false), Value::Bool(false), Value::Bool(false), Value::None, Value::None, Value::None, Value::Bool(false)]);
+    line.extend([Value::Bool(false), Value::Bool(false), Value::Bool(false), infinity_social::corps::aggression::wire(Default::default()), Value::None, Value::None, Value::Bool(false)]);
     Ok(row(Value::list(CORP_HEADER.iter().map(|h| Value::str(*h))), line))
 }
 

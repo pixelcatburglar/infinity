@@ -302,13 +302,13 @@ pub fn build(config: &LuaConfig, resources: &host::Resources, catalogue: &super:
         host::register(&lua, &env, &script, &settings, resources)?;
         let open = Arc::new(AtomicBool::new(true));
         super::content::install_data(&lua, &env, bundle.clone(), open.clone())?;
-        let bytes = if matches!(script.as_str(), "sovereignty_content" | "ship_adaption_mgr" | "sovereignty_indices" | "fighter_mgr" | "auto_killmarks" | "industrial_invulnerability" | "ship_loss" | "exploration_dungeons") {
+        let bytes = if matches!(script.as_str(), "sovereignty_content" | "ship_adaption_mgr" | "sovereignty_indices" | "fighter_mgr" | "auto_killmarks" | "industrial_invulnerability" | "ship_loss" | "exploration_dungeons" | "mercenary_dens" | "mercenary_activities") {
             super::content::bytes(&root, &format!("{script}.lua"), config.data_file_limit_bytes)?
         } else {
             std::fs::read(&path)?
         };
         register_claims(&lua, &env, claims.clone(), script.clone(), open.clone())?;
-        super::content::register(&lua, &env.get("register")?, definitions.clone(), open.clone(), &root, &script, if matches!(script.as_str(), "sovereignty_content" | "ship_adaption_mgr" | "sovereignty_indices" | "fighter_mgr" | "auto_killmarks" | "industrial_invulnerability" | "ship_loss" | "exploration_dungeons") { bytes.clone() } else { Vec::new() }, config, bundle.clone(), resources.sde.clone(), canonical.clone())?;
+        super::content::registration::register(&lua, &env.get("register")?, definitions.clone(), open.clone(), &root, &script, if matches!(script.as_str(), "sovereignty_content" | "ship_adaption_mgr" | "sovereignty_indices" | "fighter_mgr" | "auto_killmarks" | "industrial_invulnerability" | "ship_loss" | "exploration_dungeons" | "sov_upgrades" | "mercenary_dens" | "mercenary_activities") { bytes.clone() } else { Vec::new() }, config, bundle.clone(), resources.sde.clone(), canonical.clone())?;
         let result = (|| -> Result<()> {
             let bytes = &bytes;
             let function = lua.load(bytes.as_slice()).set_name(path.to_string_lossy()).set_mode(ChunkMode::Text).set_environment(env.clone()).into_function()?;
@@ -349,6 +349,7 @@ pub fn build(config: &LuaConfig, resources: &host::Resources, catalogue: &super:
     anyhow::ensure!(content.packages.contains_key(super::content::killmarks::NAMESPACE), "required auto-killmarks package is missing");
     anyhow::ensure!(content.packages.contains_key(super::content::ship_loss::NAMESPACE), "required ship-loss package is missing");
     anyhow::ensure!(content.packages.contains_key(super::content::exploration_dungeons::NAMESPACE), "required exploration dungeon package is missing");
+    super::content::sov_upgrades::validate_layouts(&content, &canonical, config)?;
     if let Some(bundle) = &bundle {
         for (namespace, error) in bundle.required_consumers() {
             if !content.packages.contains_key(namespace) {

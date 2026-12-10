@@ -3,6 +3,8 @@
 //! object id and select their respective holds; a password is not a flag.
 //! Committed lift ends the exact retained Arc. Scoop reserves one candidate,
 //! submits its owner and awaits the listener; it does not execute the terminal.
+//! Secure and audit-log boxes share inventory owner/corporate EquipmentConfig
+//! and configuration-password authority; other deployables retain their own admission.
 use infinity_core::consts::{dogma::{ATTR_REQUIRED_SKILL_LEVELS, ATTR_REQUIRED_SKILLS, EFFECT_ANCHOR_DROP, EFFECT_ANCHOR_LIFT}, FLAG_CARGO};
 use {infinity_storage::dao::{characters::ship, items::{loading::ItemQuery, parent_locks::{LockRequest, LockStrength}, positions, space_items}, skills}, crate::{db::outbox::{dispatch_world, Outbox}, space::{system::persistence, World}}}; use infinity_service::call::{db_err, notify_error, CallError}; use infinity_service::identity::Identity; use infinity_service::items::{load_items, custody as destination};
 use infinity_core::time::filetime_now;
@@ -78,7 +80,8 @@ async fn accept(db: &crate::db::Db, world: &Arc<World>, sde: &Arc<infinity_sde::
             let item = load_items(tx, &sde, ItemQuery::Id(claim.item_id)).await.map_err(db_err)?.into_iter().next().ok_or_else(refused)?;
             if item.location_id != claim.location_id || item.owner_id != claim.owner_id || !item.singleton || item.quantity != 1 { return Err(refused()); }
             if crate::services::inventory::secure::secure_type(&sde, item.type_id) {
-                if item.owner_id != identity.char_id || session.is_none() { return Err(refused()); }
+                if session.is_none() { return Err(refused()); }
+                crate::services::inventory::secure::administration(tx, &item, identity.char_id).await?;
                 crate::services::inventory::secure::check(tx, item.item_id, item.owner_id, identity.char_id,
                     session, crate::services::inventory::secure::CONFIGURATION).await?;
                 let policy = pin.fields_deployables().and_then(|definitions| definitions.ordinary())
@@ -161,7 +164,8 @@ fn reserve(system: &mut crate::space::System, sde: &infinity_sde::Sde, item_id: 
         let row = system.deployable(item_id)?;
         let pin = crate::lua::retained_content(&row.policy_namespace, &row.policy_version).ok()?;
         let policy = pin.fields_deployables()?.ordinary()?.secure?;
-        if ship.char_id != Some(ball.owner_id) || !crate::services::inventory::secure::anchoring_allowed(sde, ball.type_id, system.system_id(), policy.max_security) && from_phase != super::PHASE_ANCHORED { return None; }
+        // Ownership and current corporate roles are checked in accept's transaction.
+        if !crate::services::inventory::secure::anchoring_allowed(sde, ball.type_id, system.system_id(), policy.max_security) && from_phase != super::PHASE_ANCHORED { return None; }
     } else if sde.space_components.decay(ball.type_id).is_none() { return None; }
     if !skills_allow(ty, levels) { return None; }
     let deployment = system.deployable(item_id)?.deployment_id;

@@ -1,14 +1,18 @@
 //! Atomic trade settlement and cancellation over `game.trades`, `game.trade_items`
-//! and character wallets. `pvptradesvc.py` consumes the emitted events.
-//! Terminal transitions cancel durable idle jobs in the same transaction.
+//! and character wallets with bilateral `game.wallet_journal` cash entries.
+//! `pvptradesvc.py` consumes the events; terminal transitions cancel durable idle jobs.
 //! Returns and settlements collect the staged closure and ancestry, lock once at
 //! final strength, and refuse corporation-locked or vote-reserved originals.
+//! Final settlement independently rechecks permanent restrictions and runtime bindings.
 use infinity_core::{consts::{FLAG_HANGAR, IX_LOCATION_ID, IX_OWNER_ID}};
-use {infinity_storage::{dao::{items::{loading::ItemQuery, transfers}, trades::{self, Trade}}, Executor}, crate::{db::{outbox::Outbox, Db}, space::World}};  use infinity_service::call::{db_err, CallError}; use infinity_service::items::load_items; use infinity_economy::wallets;
+use {infinity_storage::{dao::{items::{loading::ItemQuery, transfers}, trades::{self, Trade}, wallets::journal::Entry}, Executor}, crate::{db::{outbox::Outbox, Db}, space::World}};  use infinity_service::call::{db_err, CallError}; use infinity_service::items::load_items; use infinity_economy::wallets::{journal, ownership::FinancialOwner};
 use infinity_sde::Sde;
 use std::sync::Arc;
 use marshal::Value;
 use super::{TradeEffect, dispatch, timeout};
+
+/// `eve/common/lib/appConst.py`: `refPlayerTrading`.
+const REF_PLAYER_TRADING: i32 = 1;
 
 pub(super) fn tell(outbox: &mut Outbox<TradeEffect>, trade: &Trade, event: &str, args: Vec<Value>) {
     for char_id in [trade.a, trade.b] { outbox.notify_pilot(char_id, event, args.clone()); }
@@ -119,9 +123,15 @@ pub(super) async fn complete(ex: &(impl Executor + ?Sized), sde: &Sde, outbox: &
     // blueprint originals anywhere in the settled closure.
     let blueprints = infinity_social::corps::item_locks::locked_blueprints(sde, &locks, &all)?;
     infinity_social::corps::item_locks::ensure_mutable(ex, &blueprints).await?;
+    if !infinity_service::soul_bound::transfer_allowed(ex, &ids, 0).await? {
+        return Err(infinity_service::call::notify_error(infinity_core::messages::soul_bound::TRANSFER_FORBIDDEN));
+    }
     let before = load_items(ex, sde, ItemQuery::Ids(&all)).await.map_err(db_err)?;
     if before.len() != all.len() {
         return Err(CallError::Internal(anyhow::anyhow!("trade item type missing from SDE")));
+    }
+    if before.iter().any(|item| !sde.is_tradable(item.type_id)) {
+        return Err(infinity_service::call::notify_error(infinity_core::messages::soul_bound::TRANSFER_FORBIDDEN));
     }
     let mut plan = Vec::with_capacity(roots.len());
     for item in &roots {
@@ -131,12 +141,20 @@ pub(super) async fn complete(ex: &(impl Executor + ?Sized), sde: &Sde, outbox: &
         let recipient = if item.owner == trade.a { trade.b } else if item.owner == trade.b { trade.a } else { return Err(CallError::Internal(anyhow::anyhow!("invalid trade item owner"))) };
         plan.push(transfers::Transfer { item_id: item.id, owner: recipient, location: trade.station, flag: FLAG_HANGAR });
     }
-    transfers::hand_over(ex, &plan, &all, &locks, &[]).await.map_err(db_err)?;
+    if !transfers::hand_over(ex, &plan, &all, &locks, &[]).await.map_err(db_err)? {
+        return Err(infinity_service::call::notify_error(infinity_core::messages::soul_bound::TRANSFER_FORBIDDEN));
+    }
     changes(ex, sde, outbox, trade, &before).await?;
-    wallets::debit(ex, outbox, trade.a, money_a).await?;
-    wallets::credit(ex, outbox, trade.b, money_a).await?;
-    wallets::debit(ex, outbox, trade.b, money_b).await?;
-    wallets::credit(ex, outbox, trade.a, money_b).await?;
+    let created_at = infinity_core::time::filetime_now();
+    for (from, to, amount) in [(trade.a, trade.b, money_a), (trade.b, trade.a, money_b)] {
+        let entry = Entry {
+            actor_id: from, entry_type_id: REF_PLAYER_TRADING, owner_id1: from,
+            owner_id2: to, reference_id: trade.id, created_at, description: "",
+            market_transaction_id: None, order_id: None, side: 0,
+        };
+        journal::debit(ex, outbox, FinancialOwner::cash(from), amount, &entry).await?;
+        journal::credit(ex, outbox, FinancialOwner::cash(to), amount, &entry).await?;
+    }
     trade.state = "done".into();
     if !trades::update(ex, trade, infinity_core::time::filetime_now()).await.map_err(db_err)? { return Err(CallError::Internal(anyhow::anyhow!("trade is no longer open"))); }
     trades::clear_items(ex, trade.id).await.map_err(db_err)?;

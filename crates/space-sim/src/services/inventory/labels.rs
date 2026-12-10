@@ -75,8 +75,9 @@ pub(crate) async fn set_label(c: &mut Client, item_id: i64, name: String) -> Res
         let sde = sde.clone(); let name = name.clone();
         let reach = reach.clone();
         Box::pin(async move {
-            if !infinity_storage::dao::trades::reserved(tx, &[item_id]).await.map_err(db_err)?.is_empty() { return Err(notify_error(messages::trade::TRADE_ITEM_RESERVED)); }
+            if !infinity_storage::dao::items::reservations::reserved(tx, &[item_id]).await.map_err(db_err)?.is_empty() { return Err(notify_error(messages::trade::TRADE_ITEM_RESERVED)); }
             let item = load_items(tx, &sde, ItemQuery::Id(item_id)).await.map_err(db_err)?.into_iter().next().ok_or_else(|| notify_error(messages::ITEM_NOT_AT_ORIGINAL_LOCATION))?;
+            super::audit::refuse_locked(tx, &sde, &item).await?;
             let ship = item.category_id == i64::from(CATEGORY_SHIP);
             if !ship && !CARGO_CONTAINER_GROUPS.contains(&(item.group_id as i32)) { return Err(notify_error(messages::inventory::NAME_NOT_RENAMEABLE)); }
             if ship && name.chars().count() > SHIP_NAME_LIMIT { return Err(notify_error(messages::inventory::NAME_INVALID)); }
@@ -84,6 +85,7 @@ pub(crate) async fn set_label(c: &mut Client, item_id: i64, name: String) -> Res
             let ancestors = infinity_storage::dao::items::deliveries::ancestry(tx, endpoint.location).await.map_err(db_err)?;
             if super::secure::secure_type(&sde, item.type_id) {
                 super::secure::check(tx, item_id, item.owner_id, me, Some(session), super::secure::CONFIGURATION).await?;
+                super::secure::administration(tx, &item, me).await?;
             }
             if ancestors.iter().any(|row| super::secure::secure_type(&sde, row.type_id)) {
                 reach.check(tx, &sde, endpoint).await?;
@@ -108,6 +110,7 @@ pub(crate) async fn set_label(c: &mut Client, item_id: i64, name: String) -> Res
             let limit = if ship { SHIP_NAME_LIMIT as i32 } else { CONTAINER_NAME_LIMIT as i32 };
             if !inventory_dao::rename(tx, item_id, &name, item.owner_id, item.type_id, item.location_id, item.flag_id, limit).await.map_err(db_err)? { return Err(notify_error(messages::ITEM_NOT_AT_ORIGINAL_LOCATION)); }
             let row = config::location_row(item_id, &name);
+            super::audit::record(tx, &sde, &item, me, infinity_core::consts::containers::SET_NAME, true, 0, 0).await?;
             Ok((item.location_id, name, row))
         })
     }, |(location, name, row), mut outbox| async move {

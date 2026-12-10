@@ -144,16 +144,16 @@ fn stale_incarnation_receipt_is_inert_and_pending_is_not_outstanding() {
     }
     let (m7, m8) = (s.combat_membership_generation(7).unwrap(), s.combat_membership_generation(8).unwrap());
     s.publish_loaded_absolute(7, m7, vec![
-        LoadedSeed { module: 11, flag: 27, type_id: Some(9), quantity: 4, pending: false },
-        LoadedSeed { module: 12, flag: 28, type_id: None, quantity: 0, pending: true }]);
+        LoadedSeed { module: 11, flag: 27, type_id: Some(9), quantity: 4, pending: false, binding_owner: None },
+        LoadedSeed { module: 12, flag: 28, type_id: None, quantity: 0, pending: true, binding_owner: None }]);
     s.publish_loaded_absolute(8, m8, vec![
-        LoadedSeed { module: 21, flag: 27, type_id: Some(9), quantity: 4, pending: false }]);
+        LoadedSeed { module: 21, flag: 27, type_id: Some(9), quantity: 4, pending: false, binding_owner: None }]);
     s.record_loaded_period();
     assert!(!s.loaded_outstanding() && s.loaded_failed_periods == 0,
         "a durable pending reservation alone is not outstanding");
     let incarnation = s.actor_combat[&7].loaded[&11].incarnation;
     s.publish_loaded_absolute(7, m7, vec![
-        LoadedSeed { module: 11, flag: 27, type_id: Some(9), quantity: 4, pending: false }]);
+        LoadedSeed { module: 11, flag: 27, type_id: Some(9), quantity: 4, pending: false, binding_owner: None }]);
     let mut stale = HeldLoaded { world: std::sync::Weak::new(), system: 0, in_flight: false, resident: vec![(7, m7)],
         cargo_committed: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
         slots: vec![HeldSlot { ship: 7, membership: m7, module: 11, flag: 27, incarnation, dirty: true }] };

@@ -11,7 +11,7 @@ fn seasonal_ownership_and_wire_shapes() {
         ("activityMgr", "GetActivityBadgeStatuses", vec![], Value::list([]), station),
         ("activityMgr", "ActivitySeen", vec![Value::Int(1)], Value::None, station),
     ] {
-        let call = Call { service, method, args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+        let call = Call { request: None, service, method, args: &args, kwargs: &kwargs, bound: false, bind_params: None };
         let value = phase(&call).unwrap().unwrap();
         assert_eq!(value, expected);
         assert_eq!(marshal::loads(&marshal::dumps(&value)).unwrap(), expected);
@@ -21,7 +21,7 @@ fn seasonal_ownership_and_wire_shapes() {
         ("seasonManager", "reload_fsd_data", vec![], infinity_core::messages::season::ACTION_UNAVAILABLE),
         ("bluebirdIndustryMgr", "RedeemTicket", vec![Value::Int(1)], infinity_core::messages::bluebird::TICKET_REDEMPTION_UNAVAILABLE),
     ] {
-        let call = Call { service, method, args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+        let call = Call { request: None, service, method, args: &args, kwargs: &kwargs, bound: false, bind_params: None };
         let Err(infinity_service::call::CallError::User { msg, dict }) = root(&call).unwrap() else { panic!("expected refusal") };
         assert_eq!(msg, infinity_core::messages::MSG_CUSTOM_NOTIFY);
         assert_eq!(dict, vec![("notify".into(), Value::unicode(text))]);
@@ -51,7 +51,7 @@ fn seasonal_ownership_and_wire_shapes() {
         ("rewardMgr", "Unknown", vec![], kwargs.clone()),
         ("other", "GetDelayedRewardsByGroupIDs", vec![Value::tuple([])], kwargs.clone()),
     ] {
-        let call = Call { service, method, args: &args, kwargs: &call_kwargs, bound: false, bind_params: None };
+        let call = Call { request: None, service, method, args: &args, kwargs: &call_kwargs, bound: false, bind_params: None };
         assert!(root(&call).is_none());
         assert!(universe(&call).is_none());
         assert!(station(&call).is_none());

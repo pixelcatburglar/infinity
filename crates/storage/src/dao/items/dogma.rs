@@ -79,7 +79,7 @@ pub struct HullOverride {
 /// Join the active hull with its override row; a missing override stays `None`.
 /// This function does not lock the hull row itself.
 pub async fn hull_override(ex: &(impl Executor + ?Sized), item: i64, attribute: i32) -> Result<Option<HullOverride>, Error> {
-    Ok(ex.query_opt("SELECT i.item_id, i.type_id, i.owner_id, i.location_id, i.flag_id, i.quantity, i.singleton, i.custom_info, a.value AS override_value, a.cargo_unlimited AS override_unlimited FROM game.items i LEFT JOIN game.item_attributes a ON a.item_id = i.item_id AND a.attribute_id = $2 WHERE i.item_id = $1 AND i.jump_clone_id IS NULL", &[&item, &attribute]).await?.map(|row| HullOverride {
+    Ok(ex.query_opt("SELECT i.item_id, i.type_id, i.owner_id, i.location_id, i.flag_id, i.quantity, i.singleton, i.custom_info, (SELECT bound_owner_id FROM game.item_soul_bindings b WHERE b.item_id = i.item_id) AS binding_owner, a.value AS override_value, a.cargo_unlimited AS override_unlimited FROM game.items i LEFT JOIN game.item_attributes a ON a.item_id = i.item_id AND a.attribute_id = $2 WHERE i.item_id = $1 AND i.jump_clone_id IS NULL", &[&item, &attribute]).await?.map(|row| HullOverride {
         item: super::loading::GameItem::from_row(&row),
         state: row.get::<_, Option<f64>>("override_value").map(|value| OverrideState { value, cargo_unlimited: row.get::<_, Option<bool>>("override_unlimited").unwrap_or(false) }),
     }))
@@ -92,6 +92,18 @@ pub async fn clear_override(ex: &(impl Executor + ?Sized), item: i64, attribute:
 
 pub async fn clear_overrides(ex: &(impl Executor + ?Sized), item: i64) -> Result<(), Error> {
     ex.execute("DELETE FROM game.item_attributes a USING game.items i WHERE a.item_id = $1 AND i.item_id = a.item_id AND i.jump_clone_id IS NULL", &[&item]).await?;
+    Ok(())
+}
+
+/// Erasure removes the source bases and mutation attributes supplied from SDE,
+/// never independent hull, shield, armor or capacitor condition.
+pub async fn clear_dynamic_overrides(ex: &(impl Executor + ?Sized), item: i64, attributes: &[i32]) -> Result<(), Error> {
+    use infinity_core::consts::dogma::{ATTR_ARMOR_DAMAGE, ATTR_CHARGE, ATTR_HULL_DAMAGE, ATTR_SHIELD_CHARGE};
+    let condition = [ATTR_ARMOR_DAMAGE, ATTR_CHARGE, ATTR_HULL_DAMAGE, ATTR_SHIELD_CHARGE];
+    ex.execute(
+        "DELETE FROM game.item_attributes a USING game.items i WHERE a.item_id = $1 AND a.attribute_id = ANY($2) AND a.attribute_id <> ALL($3) AND i.item_id = a.item_id AND i.jump_clone_id IS NULL AND EXISTS (SELECT 1 FROM game.dynamic_items d WHERE d.item_id = a.item_id)",
+        &[&item, &attributes, &condition.as_slice()],
+    ).await?;
     Ok(())
 }
 

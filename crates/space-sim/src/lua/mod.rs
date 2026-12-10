@@ -58,6 +58,51 @@ pub(crate) fn retained_adaption(namespace: &str, version: &str) -> Result<Arc<co
     CATALOGUE.get().ok_or_else(host_unavailable)?.adaption(namespace, version)
 }
 
+/// Current authenticated resource facts without a VM, admission or database read.
+/// Disabled mode uses the last real activation head, never a row or disk-derived
+/// substitute for a newly activated current package.
+pub(crate) fn current_sov_resources() -> Result<Arc<content::sov_infrastructure::Definitions>, CallError> {
+    CATALOGUE.get().ok_or_else(host_unavailable)?.sov_resources(None)
+}
+
+/// Exact authenticated historical resource facts, without executing policy.
+pub(crate) fn retained_sov_resources(version: &str) -> Result<Arc<content::sov_infrastructure::Definitions>, CallError> {
+    CATALOGUE.get().ok_or_else(host_unavailable)?.sov_resources(Some(version))
+}
+
+/// Exact authenticated historical skyhook policy, without executing Lua.
+pub(crate) fn retained_skyhooks(version: &str) -> Result<Arc<content::skyhooks::Policy>, CallError> {
+    CATALOGUE.get().ok_or_else(host_unavailable)?.skyhooks(Some(version))
+}
+pub(crate) fn retained_sov_upgrades(version: &str) -> Result<Arc<content::sov_upgrades::Definitions>, CallError> {
+    CATALOGUE.get().ok_or_else(host_unavailable)?.sov_upgrades(Some(version))
+}
+pub(crate) fn current_sov_upgrades() -> Result<Arc<content::sov_upgrades::Definitions>, CallError> {
+    CATALOGUE.get().ok_or_else(host_unavailable)?.sov_upgrades(None)
+}
+
+/// Current authenticated den mechanics, without VM execution or SQL.
+pub(crate) fn current_mercenary_dens() -> Result<Arc<content::mercenary_dens::Policy>, CallError> {
+    CATALOGUE.get().ok_or_else(host_unavailable)?.mercenary_dens(None)
+}
+/// Exact historical den mechanics; never reinterpreted against today's SDE.
+pub(crate) fn retained_mercenary_dens(version: &str) -> Result<Arc<content::mercenary_dens::Policy>, CallError> {
+    CATALOGUE.get().ok_or_else(host_unavailable)?.mercenary_dens(Some(version))
+}
+
+/// Current authenticated activity content; no VM execution or SQL.
+pub(crate) fn current_mercenary_activities() -> Result<Arc<content::mercenary_activities::Policy>, CallError> {
+    CATALOGUE.get().ok_or_else(host_unavailable)?.mercenary_activities(None)
+}
+/// Exact retained rooms, waves and rewards, including when Lua is disabled.
+pub(crate) fn retained_mercenary_activities(version: &str) -> Result<Arc<content::mercenary_activities::Policy>, CallError> {
+    CATALOGUE.get().ok_or_else(host_unavailable)?.mercenary_activities(Some(version))
+}
+
+pub(crate) fn retained_abyssal(version: &str, digest: &str) -> Result<Arc<content::abyssal::model::CompiledAbyssContent>, CallError> {
+    CATALOGUE.get().ok_or_else(host_unavailable)?.abyssal(version, digest)
+}
+
 /// Validate a retained identity already checked at startup/publication; no
 /// executable policy or admission is supplied.
 pub(crate) fn validate_retained_identity(namespace: &str, version: &str) -> Result<(), CallError> {
@@ -135,7 +180,7 @@ async fn invoke(c: &mut Client, host: &Arc<reload::Host>, registry: &Registry, h
 
 pub async fn dispatch(c: &mut Client, call: &Call<'_>) -> Option<CallResult> {
     let Some(host) = HOST.get() else {
-        return if call.service == "devIndexManager" && sovereignty_claimed(call) { Some(Err(host_unavailable())) } else { None };
+        return if host::client::abyssal::claimed(call) || call.service == "devIndexManager" && sovereignty_claimed(call) { Some(Err(host_unavailable())) } else { None };
     };
     dispatch_host(c, call, host).await
 }
@@ -147,19 +192,12 @@ async fn dispatch_host(c: &mut Client, call: &Call<'_>, host: &Arc<reload::Host>
     if sovereignty_claimed(call) && !registry.claims.rpc.contains_key(&(call.service.to_owned(), call.method.to_owned())) {
         return if call.service == "devIndexManager" { Some(Err(host_unavailable())) } else { None };
     }
-    let query = if sovereignty_claimed(call) {
+    let query = if sovereignty_claimed(call) && !crate::services::skyhooks::rpc::claimed(call) && !host::client::sov_upgrades::claimed(call) {
         match sovereignty_query(call, character, system) {
             Ok(query) => Some(query),
             Err(error) => return Some(Err(error)),
         }
     } else { None };
-    if let Some(crate::services::sovereignty::queries::Query::AllianceStructures { alliance_id } | crate::services::sovereignty::queries::Query::CapitalSystemInfo { alliance_id }) = query {
-        match infinity_storage::dao::characters::members::organization(&c.db, character.unwrap_or(0)).await {
-            Ok(Some(org)) if org.alliance_id == Some(alliance_id) => {}
-            Ok(_) => return Some(Err(CallError::Internal(anyhow::anyhow!("sovereignty alliance membership required")))),
-            Err(error) => return Some(Err(infinity_service::call::db_err(error))),
-        }
-    }
     if let Some(handler) = registry.claims.intercepts.get(&(call.service.to_owned(), call.method.to_owned())) {
         let args = match (registry.lua.pack(WireValue(marshal::Value::Tuple(call.args.to_vec()))), registry.lua.pack(WireValue(call.kwargs.clone()))) {
             (Ok(args), Ok(kwargs)) => vec![args, kwargs],
@@ -174,10 +212,25 @@ async fn dispatch_host(c: &mut Client, call: &Call<'_>, host: &Arc<reload::Host>
     let wildcard = (call.service.to_owned(), "*".to_owned());
     let (handler, is_wildcard) = match registry.claims.rpc.get(&exact) {
         Some(handler) => (handler, false),
-        None if sovereignty_claimed(call) || call.service == "shipAdaptionMgr" => return None,
+        None if sovereignty_claimed(call) || host::client::abyssal::claimed(call) || call.service == "shipAdaptionMgr" => return None,
         None => (registry.claims.rpc.get(&wildcard)?, true),
     };
-    let content = if call.service == "shipAdaptionMgr" {
+    let content = if host::client::abyssal::claimed(call) {
+        let pin = match content::PinnedPolicy::pin(registry.clone(), content::abyssal::NAMESPACE) {
+            Ok(pin) => pin, Err(error) => return Some(Err(error)),
+        };
+        match host::client::abyssal::Invocation::capture(c, call, pin) {
+            Ok(invocation) => Some(host::client::ContentInvocation::Abyssal(invocation)),
+            Err(error) => return Some(Err(error)),
+        }
+    } else if crate::services::skyhooks::rpc::claimed(call) {
+        Some(host::client::ContentInvocation::Skyhooks(host::client::skyhooks::Invocation::capture(c, call)))
+    } else if host::client::sov_upgrades::claimed(call) {
+        match host::client::sov_upgrades::Invocation::capture(c, call) {
+            Ok(invocation) => Some(host::client::ContentInvocation::SovUpgrades(invocation)),
+            Err(error) => return Some(Err(error)),
+        }
+    } else if call.service == "shipAdaptionMgr" {
         let pin = match content::PinnedPolicy::pin(registry.clone(), "ship_adaption") { Ok(pin) => pin, Err(error) => return Some(Err(error)) };
         let Some(definitions) = pin.adaption() else { return Some(Err(infinity_service::call::db_err(anyhow::anyhow!("missing adaptation definitions")))) };
         let request = match crate::services::ship_adaption::model::decode(call, c.login.user_id, character.unwrap_or(0), definitions.quoted_count()) {
@@ -215,9 +268,9 @@ async fn dispatch_host(c: &mut Client, call: &Call<'_>, host: &Arc<reload::Host>
 }
 
 pub(crate) fn sovereignty_claimed(call: &Call<'_>) -> bool {
-    matches!((call.service, call.method),
+    crate::services::skyhooks::rpc::claimed(call) || host::client::sov_upgrades::claimed(call) || matches!((call.service, call.method),
         ("sovMgr", "GetSystemSovereigntyInfo" | "GetInfrastructureHubInfo" | "GetSovStructuresInfoForSolarSystem" | "GetSovStructuresInfoForLocalSolarSystem")
-        | ("allianceRegistry", "GetAllianceSovereigntyStructuresInfo" | "GetCapitalSystemInfo")
+        | ("allianceRegistry", "GetAllianceSovereigntyStructuresInfo" | "GetCapitalSystemInfo" | "SetCapitalSystem" | "CancelCapitalSystemTransition" | "GetPrimeTimeInfo" | "SetPrimeHour")
         | ("devIndexManager", "GetDevelopmentIndicesForSystem" | "GetAllDevelopmentIndices"))
 }
 
@@ -233,6 +286,20 @@ fn sovereignty_query(call: &Call<'_>, character: Option<i64>, system: Option<i64
         ("sovMgr", "GetInfrastructureHubInfo", [Value::Int(id)]) if *id > 0 => Query::InfrastructureHubInfo { system_id: *id },
         ("sovMgr", "GetSovStructuresInfoForSolarSystem", [Value::Int(id)]) if *id > 0 => Query::Structures { system_id: *id },
         ("sovMgr", "GetSovStructuresInfoForLocalSolarSystem", []) => Query::Structures { system_id: system.filter(|id| *id > 0).ok_or_else(invalid)? },
+        ("allianceRegistry", method @ ("SetCapitalSystem" | "CancelCapitalSystemTransition" | "GetPrimeTimeInfo" | "SetPrimeHour"), args) if call.bound => {
+            let Some(Value::Tuple(values)) = call.bind_params else { return Err(invalid()) };
+            let [Value::Int(alliance), Value::Int(1)] = values.as_slice() else { return Err(invalid()) };
+            if *alliance <= 0 { return Err(invalid()); }
+            use crate::services::sovereignty::policy::council::Action;
+            let action = match (method, args) {
+                ("SetCapitalSystem", [Value::Int(system)]) if *system > 0 => Action::Select(*system),
+                ("CancelCapitalSystemTransition", []) => Action::Cancel,
+                ("GetPrimeTimeInfo", []) => Action::PrimeInfo,
+                ("SetPrimeHour", [Value::Int(hour)]) => Action::Prime(*hour),
+                _ => return Err(invalid()),
+            };
+            Query::AlliancePolicy { alliance_id: *alliance, action }
+        }
         ("allianceRegistry", method, []) if call.bound => {
             let Some(Value::Tuple(values)) = call.bind_params else { return Err(invalid()) };
             let [Value::Int(alliance), Value::Int(1)] = values.as_slice() else { return Err(invalid()) };

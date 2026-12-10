@@ -40,15 +40,15 @@ async fn requested_nested_active_blueprints_refuse_personal_and_corporate_accept
                 cost: 0.0, probability: 1.0, time: 1, start: 0, end: 1, completed: None,
                 completed_by: None, status: INDUSTRY_JOB_STATUS_INSTALLED, input_location: station_id,
                 input_flag: flag, output_location: station_id, output_flag: flag, wallet_owner: owner,
-                wallet_account_key: ACCOUNT_CASH, blueprint_location: root, blueprint_flag: FLAG_HANGAR,
+                wallet_account_key: ACCOUNT_CASH, blueprint_location: root, blueprint_flag: FLAG_HANGAR, soul_bound_owner: None,
             };
             let job_id = infinity_storage::dao::industry::insert_job(&db, &job).await.unwrap();
             let id = contract_dao::insert(&db, &contract_dao::NewContract {
                 kind: TYPE_ITEM_EXCHANGE, issuer: issuer.actor.character, issuer_corp: issuer.id,
                 for_corp: false, issuer_wallet_key: ACCOUNT_CASH, issuer_hangar_flag: FLAG_HANGAR,
                 issuer_source_location: station_id, assignee: 0, start: station_id, end: 0,
-                price: 10.0, reward: 0.0, collateral: 0.0, title: "", description: "", num_days: 1,
-                paid_deposit: 0.0, auction_tax_rate: 0.0, auction_tax_maximum: 0.0,
+                price: 1000, reward: 0, collateral: 0, title: "", description: "", num_days: 1,
+                paid_deposit: 0, auction_tax_rate: 0, auction_tax_maximum: 0,
                 status: STATUS_OUTSTANDING, issued: filetime_now(), expires: i64::MAX,
             }).await.unwrap();
             contract_dao::insert_requested_item(&db, id, root_type, 1).await.unwrap();

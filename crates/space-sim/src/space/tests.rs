@@ -2,7 +2,7 @@ use infinity_core::time::{seconds_to_ms_f64, seconds_to_ms};
 use super::*;
 
 fn session(character: i64, session_id: i64) -> infinity_core::session::OnlineSession {
-    infinity_core::session::OnlineSession { character_id: character, user_id: None, session_id, ship_id: None,
+    infinity_core::session::OnlineSession { corp_account_key: None, character_id: character, user_id: None, session_id, ship_id: None,
         station_id: None, system_id: None, corporation_id: None, alliance_id: None, faction_id: None,
         fleet_id: None, role: 0, corporation_role: 0 }
 }
@@ -56,7 +56,7 @@ fn stale_session_update_cannot_replace_live_generation() {
     let pilots = Pilots::default();
     let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
     pilots.register_pilot(1, tx);
-    let session = |sid, ship| infinity_core::session::OnlineSession {
+    let session = |sid, ship| infinity_core::session::OnlineSession { corp_account_key: None,
         character_id: 1, user_id: Some(9), session_id: sid, ship_id: Some(ship),
         station_id: None, system_id: None, corporation_id: None, alliance_id: None,
         faction_id: None, fleet_id: None, role: 0, corporation_role: 0,
@@ -71,7 +71,7 @@ fn stale_session_update_cannot_replace_live_generation() {
 #[test]
 fn station_guests_only_include_live_matching_sessions() {
     let pilots = Pilots::default();
-    let session = |id, station| infinity_core::session::OnlineSession {
+    let session = |id, station| infinity_core::session::OnlineSession { corp_account_key: None,
         character_id: id, user_id: None, session_id: 0, ship_id: None, station_id: station, system_id: None, corporation_id: None,
         alliance_id: None, faction_id: None, fleet_id: None, role: 0, corporation_role: 0,
     };

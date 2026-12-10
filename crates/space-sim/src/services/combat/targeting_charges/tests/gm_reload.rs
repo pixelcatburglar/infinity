@@ -15,7 +15,7 @@ async fn gm_reload_refunds_old_reservation_into_existing_cargo_stack() {
     f.set(ship, ATTR_CAPACITY, 1_000_000.0).await;
     f.set(module, ATTR_RELOAD_TIME, 60_000.0).await;
     let stack = infinity_storage::dao::items::transfers::insert(&f.db, old_type, f.owner, ship, FLAG_CARGO, 10).await.unwrap();
-    let old = infinity_storage::dao::items::pending_reloads::insert(&f.db, f.owner, ship, module, infinity_core::consts::FLAG_FITTING_FIRST, old_type, 7, FLAG_CARGO, ship).await.unwrap();
+    let old = infinity_storage::dao::items::pending_reloads::insert(&f.db, f.owner, ship, module, infinity_core::consts::FLAG_FITTING_FIRST, old_type, 7, FLAG_CARGO, ship, None).await.unwrap();
     let snapshot_sql = "SELECT json_build_array(
         (SELECT COALESCE(json_agg(row_to_json(i) ORDER BY i.item_id), '[]'::json) FROM game.items i WHERE i.owner_id=$1 OR i.location_id=$2 OR i.item_id=$2),
         (SELECT COALESCE(json_agg(row_to_json(a) ORDER BY a.item_id, a.attribute_id), '[]'::json) FROM game.item_attributes a WHERE a.item_id IN (SELECT i.item_id FROM game.items i WHERE i.owner_id=$1 OR i.location_id=$2 OR i.item_id=$2)),

@@ -71,11 +71,11 @@ async fn loaded_escape_publishes_original_ship_and_preserves_loss_boundary() {
         carried.push(survivor_clone);
         let host_before = crate::services::tests::fixture::carried_snapshot(&db, host_clone).await;
         let survivor_before = crate::services::tests::fixture::carried_snapshot(&db, survivor_clone).await;
-        item_combat::apply_loads(&db, survivor, &[(survivor_module, FLAG_FITTING_FIRST, charge_kind, 3, 0)]).await.unwrap();
+        assert!(item_combat::apply_loads(&db, survivor, &[(survivor_module, FLAG_FITTING_FIRST, charge_kind, 3, 0, None)]).await.unwrap());
         // Host-side doomed fitting and cargo stack.
         let host_module = item_in(&db, module_kind, character, host, FLAG_FITTING_FIRST, 1, true).await;
         let host_stack = item_in(&db, charge_kind, character, host, FLAG_CARGO, 5, false).await;
-        item_combat::apply_loads(&db, host, &[(host_module, FLAG_FITTING_FIRST, charge_kind, 2, 0)]).await.unwrap();
+        assert!(item_combat::apply_loads(&db, host, &[(host_module, FLAG_FITTING_FIRST, charge_kind, 2, 0, None)]).await.unwrap());
         created.extend([survivor, host, survivor_module, survivor_box, survivor_cargo, host_module, host_stack]);
         let survivor_ids = [survivor, survivor_module, survivor_box, survivor_cargo];
         let life_before: Vec<(i64, f64)> = db.query("SELECT item_id, damage FROM game.item_service_life WHERE item_id=ANY($1) ORDER BY item_id", &[&survivor_ids.as_slice()]).await.unwrap().iter().map(|r| (r.get("item_id"), r.get("damage"))).collect();
@@ -88,9 +88,9 @@ async fn loaded_escape_publishes_original_ship_and_preserves_loss_boundary() {
         // Reservation directions: local survivor retained, both cross-boundary
         // directions consumed with the doomed endpoint. source_location_id is
         // the container holding the source stack, not the stack itself.
-        let retained = pending_reloads::insert(&db, character, survivor, survivor_module, FLAG_FITTING_FIRST, charge_kind, 1, FLAG_CARGO, survivor_box).await.unwrap();
-        let survivor_to_host = pending_reloads::insert(&db, character, survivor, survivor_module, FLAG_FITTING_FIRST, charge_kind, 1, FLAG_CARGO, host).await.unwrap();
-        let host_to_survivor = pending_reloads::insert(&db, character, host, host_module, FLAG_FITTING_FIRST, charge_kind, 1, FLAG_CARGO, survivor_box).await.unwrap();
+        let retained = pending_reloads::insert(&db, character, survivor, survivor_module, FLAG_FITTING_FIRST, charge_kind, 1, FLAG_CARGO, survivor_box, None).await.unwrap();
+        let survivor_to_host = pending_reloads::insert(&db, character, survivor, survivor_module, FLAG_FITTING_FIRST, charge_kind, 1, FLAG_CARGO, host, None).await.unwrap();
+        let host_to_survivor = pending_reloads::insert(&db, character, host, host_module, FLAG_FITTING_FIRST, charge_kind, 1, FLAG_CARGO, survivor_box, None).await.unwrap();
         let retained_row = pending_reloads::for_ship(&db, survivor).await.unwrap()
             .into_iter().find(|r| r.reload_id == retained).expect("local survivor reload");
         db.execute("UPDATE game.characters SET station_id=NULL, solar_system_id=$2, ship_id=$3 WHERE character_id=$1", &[&character, &system, &host]).await.unwrap();
@@ -106,7 +106,7 @@ async fn loaded_escape_publishes_original_ship_and_preserves_loss_boundary() {
         let (sender, mut notices) = tokio::sync::mpsc::unbounded_channel();
         client.notify_tx = sender.clone();
         world.register_pilot(character, sender);
-        world.set_online_session(character, Some(OnlineSession { character_id: character, user_id: None, session_id: 1, ship_id: Some(host), station_id: None, system_id: Some(system), corporation_id: Some(1), alliance_id: None, faction_id: None, fleet_id: None, role: 0, corporation_role: 0 }));
+        world.set_online_session(character, Some(OnlineSession { corp_account_key: None, character_id: character, user_id: None, session_id: 1, ship_id: Some(host), station_id: None, system_id: Some(system), corporation_id: Some(1), alliance_id: None, faction_id: None, fleet_id: None, role: 0, corporation_role: 0 }));
         let row = FreeShip { item_id: host, type_id: host_type, owner_id: character, corporation_id: 1, alliance_id: -1, pos: position };
         let prepared = crate::services::ship::balls::piloted(&db, sde.clone(), &row, character, 0.0).await.ok().unwrap();
         world.with(system, move |s| prepared.install(s, |s, ball| s.add_ship(ball))).await.unwrap();
@@ -233,7 +233,7 @@ async fn escape_transaction_error_restores_original_custody() {
         let survivor_module = item_in(&db, module_kind, character, survivor, FLAG_FITTING_FIRST, 1, true).await;
         let host_stack = item_in(&db, charge_kind, character, host, FLAG_CARGO, 5, false).await;
         created.extend([survivor, host, survivor_module, host_stack]);
-        let cross = pending_reloads::insert(&db, character, survivor, survivor_module, FLAG_FITTING_FIRST, charge_kind, 1, FLAG_CARGO, host).await.unwrap();
+        let cross = pending_reloads::insert(&db, character, survivor, survivor_module, FLAG_FITTING_FIRST, charge_kind, 1, FLAG_CARGO, host, None).await.unwrap();
         infinity_storage::dao::insurance::insure(&db, survivor, character, frigate_type, 1.0, 1, i64::MAX).await.unwrap();
         infinity_storage::dao::insurance::insure(&db, host, character, host_type, 1.0, 1, i64::MAX).await.unwrap();
         selection::set_ship(&db, character, host).await.unwrap();
@@ -253,7 +253,7 @@ async fn escape_transaction_error_restores_original_custody() {
                 let input = input.clone();
                 let captured_tx = captured_tx.clone();
                 Box::pin(async move {
-                    let prepared = prepare_player_loss(tx, &sde2, &identity, &input, None, &Default::default(), outbox).await?.expect("loaded escape must prepare");
+                    let prepared = prepare_player_loss(tx, &sde2, &identity, &input, None, &Default::default(), outbox, None).await?.expect("loaded escape must prepare");
                     let outcome = destroy_ship_in_transaction(tx, outbox, &identity, &sde2, &input, prepared, None, &[], &[]).await?.0.expect("loaded escape must produce an outcome");
                     let jobs = capture_recovery_jobs(tx, character).await; *captured_tx.lock().unwrap() = jobs;
                     // The committed transaction already relocated and selected

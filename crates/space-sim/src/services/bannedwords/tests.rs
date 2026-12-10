@@ -5,7 +5,7 @@ fn rules(pattern: &str) -> Rules {
 }
 
 fn call<'a>(args: &'a [Value], kwargs: &'a Value) -> Call<'a> {
-    Call { service: "bannedwords", method: "check_search_words_allowed", args, kwargs, bound: false, bind_params: None }
+    Call { request: None, service: "bannedwords", method: "check_search_words_allowed", args, kwargs, bound: false, bind_params: None }
 }
 
 #[test]

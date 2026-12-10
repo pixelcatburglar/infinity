@@ -105,7 +105,7 @@ impl System {
                     if let Some(intent) = s.warp_exits.get_mut(&id) {
                         intent.arrival = Some(arrival);
                     } else {
-                        s.warp_exits.insert(id, WarpIntent { generation, ordinary: false, pending: false, full: true, arrival: Some(arrival) });
+                        s.warp_exits.insert(id, WarpIntent { generation, ordinary: false, pending: false, full: true, arrival: Some(arrival), legacy_fact: None, site_id: None });
                     }
                 }
                 Some(MODE_GOTO) => f(s),
@@ -145,4 +145,22 @@ pub(crate) fn fitted_capacitor_curve_for_capture(system: &System, ship: i64) -> 
     }
     Some((record.membership_generation, record.fit.dogma.value(Key::Ship, ATTR_CAPACITOR_CAPACITY),
         record.fit.dogma.value(Key::Ship, ATTR_RECHARGE_RATE)))
+}
+
+/// Advance a quiet, stopped player fixture through real one-second actor ticks.
+/// Restore the wall-clock scheduling anchor afterwards: timers that remain
+/// pending retain their remaining delays, rather than waiting for real time
+/// to catch up with the simulated interval. No timer callback is bypassed.
+#[cfg(all(feature = "tests-runtime", feature = "tests-ships"))]
+pub(crate) fn advance_simulation(system: &mut System, seconds: i64) {
+    use infinity_core::time::{MILLISECONDS_PER_SECOND, next_aligned_ms};
+    let original = system.now_ms();
+    for _ in 0..seconds { system.tick(system.now_ms() + MILLISECONDS_PER_SECOND); }
+    let elapsed = system.now_ms() - original;
+    system.timers = std::mem::take(&mut system.timers).into_iter()
+        .map(|((due, sequence), timer)| ((due - elapsed, sequence), timer)).collect();
+    system.snapshot_due -= elapsed;
+    for ball in system.balls.values_mut() { ball.interpolation_anchor_ms -= elapsed; }
+    system.ms = original;
+    system.next_tick_ms = Some(next_aligned_ms(original, MILLISECONDS_PER_SECOND));
 }

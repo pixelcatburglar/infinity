@@ -17,7 +17,7 @@ use tokio::sync::mpsc::UnboundedReceiver;
 pub(in crate::services) async fn rpc(c: &mut Client, line: &str) -> CallResult {
     let args = [Value::unicode(line)];
     let kwargs = Value::Dict(vec![]);
-    let call = Call { service: "slash", method: "SlashCmd", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+    let call = Call { request: None, service: "slash", method: "SlashCmd", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
     crate::services::dispatch(c, &call).await
 }
 

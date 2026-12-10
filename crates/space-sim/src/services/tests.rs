@@ -5,8 +5,12 @@ use std::sync::Arc;
 
 #[cfg(any(feature = "tests-effects", feature = "tests-combat", feature = "tests-ships", feature = "tests-inventory", feature = "tests-skills", feature = "tests-economy", feature = "tests-social", feature = "tests-content", feature = "tests-slash", feature = "tests-services", feature = "tests-space", feature = "tests-lua", feature = "tests-storage", feature = "tests-gateway", feature = "tests-runtime", feature = "tests-sde"))]
 pub(crate) mod fixture;
+#[cfg(feature = "tests-social")]
+pub(crate) mod organization_capture;
 #[cfg(feature = "tests-services")]
 mod account;
+#[cfg(any(feature = "tests-services", feature = "tests-economy", feature = "tests-content", feature = "tests-social", feature = "tests-runtime", feature = "tests-combat", feature = "tests-ships", feature = "tests-effects", feature = "tests-skills"))]
+pub(crate) mod journal;
 #[cfg(feature = "tests-services")]
 mod brawl;
 #[cfg(feature = "tests-services")]
@@ -35,6 +39,10 @@ mod season;
 mod paid_platform;
 #[cfg(feature = "tests-services")]
 mod tourney;
+#[cfg(all(feature = "tests-economy", feature = "tests-effects"))]
+mod soul_bound;
+#[cfg(feature = "tests-skills")]
+mod alpha_clone;
 
 #[cfg(feature = "tests-content")]
 pub(super) fn database_message(error: &anyhow::Error) -> Option<&str> {
@@ -112,7 +120,7 @@ async fn login_campaign_fixed_dispatch_roundtrips_none() {
     let (mut client, _peer) = client(db, 1).await;
     let kwargs = Value::Dict(vec![]);
     for method in ["get_client_campaign_state", "claim_reward"] {
-        let call = Call { service: "loginCampaignManager", method, args: &[], kwargs: &kwargs, bound: false, bind_params: None };
+        let call = Call { request: None, service: "loginCampaignManager", method, args: &[], kwargs: &kwargs, bound: false, bind_params: None };
         let reply = dispatch(&mut client, &call).await.unwrap();
         assert_eq!(reply, Value::None);
         assert_eq!(marshal::loads(&marshal::dumps(&reply)).unwrap(), Value::None);
@@ -131,7 +139,7 @@ async fn rw_nearest_stations_dispatch_roundtrips_without_session_changes() {
     let sid = client.session.sid;
     for system in [Value::Int(1), Value::Int(2), Value::None] {
         let args = [system];
-        let call = Call { service: "RWManager", method: "get_closest_rw_stations", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+        let call = Call { request: None, service: "RWManager", method: "get_closest_rw_stations", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
         let reply = dispatch(&mut client, &call).await.unwrap();
         assert_eq!(reply, Value::Dict(vec![]));
         assert_eq!(marshal::loads(&marshal::dumps(&reply)).unwrap(), Value::Dict(vec![]));
@@ -159,7 +167,7 @@ async fn structure_empty_reads_dispatch_without_session_changes() {
         for id in [Value::None, Value::Int(i64::MAX)] {
             let args = [id];
             let args = if service == "structureHangarViewMgr" { &[][..] } else { &args[..] };
-            let call = Call { service, method, args, kwargs: &kwargs, bound: false, bind_params: None };
+            let call = Call { request: None, service, method, args, kwargs: &kwargs, bound: false, bind_params: None };
             let reply = dispatch(&mut client, &call).await.unwrap();
             let decoded = marshal::loads(&marshal::dumps(&reply)).unwrap();
             if service == "structureHangarViewMgr" {
@@ -184,7 +192,7 @@ async fn map_insurgency_fixed_dispatch_roundtrips_empty_list() {
     let db = crate::db::Db::connect(&crate::tests::database::test_database()).await.unwrap();
     let (mut client, _peer) = client(db, 1).await;
     let kwargs = Value::Dict(vec![]);
-    let call = Call {
+    let call = Call { request: None,
         service: "map",
         method: "GetInsurgencySystem",
         args: &[],
@@ -196,7 +204,7 @@ async fn map_insurgency_fixed_dispatch_roundtrips_empty_list() {
     assert_eq!(reply, Value::list([]));
     assert_eq!(marshal::loads(&marshal::dumps(&reply)).unwrap(), Value::list([]));
 
-    let unknown = Call {
+    let unknown = Call { request: None,
         service: "map",
         method: "UnknownCompatibilityMethod",
         args: &[],
@@ -221,7 +229,7 @@ async fn item_locking_dispatch_returns_empty_collections() {
         ("GetItemsByLocation", &location_args[..], Value::Dict(vec![])),
         ("GetLockedItemLocations", &[][..], Value::reduce("__builtin__.set", vec![Value::list([])], None)),
     ] {
-        let call = Call { service: "itemLocking", method, args, kwargs: &kwargs, bound: false, bind_params: None };
+        let call = Call { request: None, service: "itemLocking", method, args, kwargs: &kwargs, bound: false, bind_params: None };
         let reply = dispatch(&mut client, &call).await.unwrap();
         assert_eq!(reply, expected);
         assert_eq!(marshal::loads(&marshal::dumps(&reply)).unwrap(), expected);
@@ -239,7 +247,7 @@ async fn item_fixed_dispatch_roundtrips_encoded_decode_responses() {
     let kwargs = Value::Dict(vec![]);
 
     let item_id = [Value::Int(1)];
-    let decode = Call { service: "encodedItems", method: "DecodeItem", args: &item_id, kwargs: &kwargs, bound: false, bind_params: None };
+    let decode = Call { request: None, service: "encodedItems", method: "DecodeItem", args: &item_id, kwargs: &kwargs, bound: false, bind_params: None };
     let decode_error = dispatch(&mut client, &decode).await.unwrap_err();
     let CallError::User { msg, dict } = decode_error else { panic!("expected CustomNotify refusal") };
     assert_eq!(msg, infinity_core::messages::MSG_CUSTOM_NOTIFY);
@@ -259,7 +267,7 @@ async fn character_selection_fixed_dispatch_without_selected_character() {
     assert_eq!(client.session.int("charid"), None);
     let kwargs = Value::Dict(vec![]);
     for method in ["GetQAStarterSystemIDs", "GetCharacterInfo"] {
-        let call = Call { service: "charUnboundMgr", method, args: &[], kwargs: &kwargs, bound: false, bind_params: None };
+        let call = Call { request: None, service: "charUnboundMgr", method, args: &[], kwargs: &kwargs, bound: false, bind_params: None };
         let reply = dispatch(&mut client, &call).await.unwrap();
         assert_eq!(reply, Value::list([]));
         assert_eq!(marshal::loads(&marshal::dumps(&reply)).unwrap(), Value::list([]));
@@ -279,7 +287,7 @@ async fn corporate_mining_ledger_fixed_dispatch_returns_empty_lists() {
         ("GetObserversWithMiningEvents", &[][..]),
         ("GetObserverLedger", &stale_structure_args[..]),
     ] {
-        let call = Call { service: "corpMiningLedger", method, args, kwargs: &kwargs, bound: false, bind_params: None };
+        let call = Call { request: None, service: "corpMiningLedger", method, args, kwargs: &kwargs, bound: false, bind_params: None };
         let reply = dispatch(&mut client, &call).await.unwrap();
         assert_eq!(reply, Value::list([]));
         assert_eq!(marshal::loads(&marshal::dumps(&reply)).unwrap(), Value::list([]));
@@ -296,7 +304,7 @@ async fn mobile_binding_callback_dispatch_returns_none() {
     let kwargs = Value::Dict(vec![]);
     for aeid in ["fictional-aeid-one", "fictional-aeid-two"] {
         let args = [Value::str(aeid)];
-        let call = Call { service: "mobileCollectMgr", method: "MobileBindSucceed", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+        let call = Call { request: None, service: "mobileCollectMgr", method: "MobileBindSucceed", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
         let reply = dispatch(&mut client, &call).await.unwrap();
         assert_eq!(reply, Value::None);
     }
@@ -369,7 +377,7 @@ async fn closed_structure_dispatch_preserves_fixture_state() {
                 ("structureProfiles", "CreateProfile", vec![text.clone(), text], &empty, None),
             ];
             for (service, method, args, kwargs, expected) in cases {
-                let call = Call { service, method, args: &args, kwargs, bound: false, bind_params: None };
+                let call = Call { request: None, service, method, args: &args, kwargs, bound: false, bind_params: None };
                 match (dispatch(&mut client, &call).await, expected) {
                     (Ok(value), Some(expected)) => {
                         assert_eq!(value, expected, "{service}.{method}");
@@ -438,7 +446,7 @@ async fn moon_boundary_dispatch_preserves_fixture_state() {
                 ("autoMoonMining", "RequestMiningCycleOutput", vec![system, id], Some(Value::Dict(vec![])), ""),
             ];
             for (service, method, args, expected, message) in cases {
-                let call = Call { service, method, args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+                let call = Call { request: None, service, method, args: &args, kwargs: &kwargs, bound: false, bind_params: None };
                 match (dispatch(&mut client, &call).await, expected) {
                     (Ok(value), Some(expected)) => {
                         assert_eq!(value, expected, "{service}.{method}");
@@ -495,7 +503,7 @@ async fn starbase_boundary_dispatch_preserves_fixture_state() {
                 "GetStarbasePermissions", "GetMoonForTower", "GetConsumptionFactor",
             ] {
                 let args = if method == "GetControlTowers" { vec![] } else { vec![Value::Int(item)] };
-                let call = Call { service: "posMgr", method, args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+                let call = Call { request: None, service: "posMgr", method, args: &args, kwargs: &kwargs, bound: false, bind_params: None };
                 match dispatch(&mut client, &call).await {
                     Ok(value) if method == "GetControlTowers" => {
                         assert_eq!(value, Value::list([]));
@@ -534,4 +542,10 @@ pub(crate) fn market_station(row: &infinity_sde::map::Station) -> infinity_stora
         constellation: row.constellation_id.expect("station constellation is null"),
         region: row.region_id.expect("station region is null"), owner: row.owner_id.unwrap_or(0),
     }
+}
+
+/// Test-only read of the reload-marker map avoids widening combat's private state.
+#[cfg(all(feature = "tests-space", feature = "tests-effects", feature = "tests-ships"))]
+pub(crate) fn module_reloading(module: i64) -> bool {
+    crate::services::combat::state().reloading.contains_key(&module)
 }

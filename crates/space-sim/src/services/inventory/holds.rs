@@ -19,7 +19,7 @@ pub(crate) struct Hold {
     blocked_groups: &'static [i32],
     types: &'static [i32],
     blocked_types: &'static [i32],
-    full: &'static str,
+    pub(in crate::services::inventory) full: &'static str,
 }
 
 static HOLDS: &[Hold] = &[

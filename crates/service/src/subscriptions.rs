@@ -1,7 +1,7 @@
 //! Shared account clone-grade eligibility and checked deadline arithmetic.
 //! Eligibility mirrors `omega/client/clone_grade_svc.py` using authority rows in
-//! `game.account_clone_grades`. Subscription commerce and full Alpha skill and
-//! ship restrictions are outside these rules.
+//! `game.account_clone_grades`. Skill projection and training consume this
+//! authority; subscription commerce is outside these rules.
 use infinity_core::{consts::{FAR_FUTURE, FILETIME_SECOND}, messages};
 use {infinity_storage::{dao::accounts::subscriptions as dao, Executor}}; use crate::call::{notify_error, CallError};
 use infinity_core::time::unix_ns_from_filetime;
@@ -10,6 +10,10 @@ use infinity_core::time::unix_ns_from_filetime;
 pub const ALPHA: i16 = 0;
 /// `clonegrade/const.py`: client Omega clone grade.
 pub const OMEGA: i16 = 1;
+/// `clonegrade/const.py`: ALPHA_TRAINING_MULTIPLIER.
+pub const ALPHA_TRAINING_MULTIPLIER: f64 = 0.5;
+/// `clonegrade/const.py`: CLONE_STATE_ALPHA_MAX_TRAINING_SP.
+pub const ALPHA_MAX_TRAINING_SP: i64 = 5_000_000;
 
 pub fn effective_grade(row: &dao::CloneGrade, at: i64) -> i16 {
     if row.grade == OMEGA && row.grace_until.is_none_or(|deadline| at < deadline) { OMEGA } else { ALPHA }

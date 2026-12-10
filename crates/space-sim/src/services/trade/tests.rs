@@ -63,14 +63,14 @@ async fn reservation_lineage_batch_and_closed_trade() {
     let root = infinity_storage::dao::items::transfers::insert(&tx, 1, 2, trade.id, 4, 1).await.unwrap();
     let nested = infinity_storage::dao::items::transfers::insert(&tx, 1, 2, root, 4, 2).await.unwrap();
     let free = infinity_storage::dao::items::transfers::insert(&tx, 1, 2, 1, 4, 1).await.unwrap();
-    assert_eq!(infinity_storage::dao::trades::reserved(&tx, &[nested, free]).await.unwrap(), vec![nested]);
-    assert_eq!(infinity_storage::dao::trades::reserved(&tx, &[trade.id, root]).await.unwrap(), vec![trade.id, root]);
-    let nested_item = infinity_storage::dao::items::loading::Item { item_id: nested, type_id: 1, owner_id: 2, location_id: root, flag_id: 4, quantity: 2, singleton: false, group_id: 1, category_id: 1, custom_info: None };
+    assert_eq!(infinity_storage::dao::items::reservations::reserved(&tx, &[nested, free]).await.unwrap(), vec![nested]);
+    assert_eq!(infinity_storage::dao::items::reservations::reserved(&tx, &[trade.id, root]).await.unwrap(), vec![trade.id, root]);
+    let nested_item = infinity_storage::dao::items::loading::Item { item_id: nested, type_id: 1, owner_id: 2, location_id: root, flag_id: 4, quantity: 2, singleton: false, group_id: 1, category_id: 1, custom_info: None, binding_owner: None };
     assert!(crate::services::inventory::stacks::split_stack(&tx, &sde, None, &nested_item, 1, 2, root, 4, false).await.is_err());
     tx.execute("UPDATE game.trades SET state = 'cancelled' WHERE trade_id = $1", &[&trade.id]).await.unwrap();
-    assert!(infinity_storage::dao::trades::reserved(&tx, &[nested]).await.unwrap().is_empty());
+    assert!(infinity_storage::dao::items::reservations::reserved(&tx, &[nested]).await.unwrap().is_empty());
     tx.execute("UPDATE game.items SET location_id = $2 WHERE item_id = $1", &[&root, &nested]).await.unwrap();
-    assert!(infinity_storage::dao::trades::reserved(&tx, &[root]).await.unwrap().is_empty());
+    assert!(infinity_storage::dao::items::reservations::reserved(&tx, &[root]).await.unwrap().is_empty());
     tx.rollback().await.unwrap();
 }
 

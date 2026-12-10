@@ -30,7 +30,7 @@ async fn travel_closed_dispatch_preserves_state() {
                 ("amplificationMatrixSolarsystemMgr", "SyncMatrixDbuff", vec![], infinity_core::messages::AMPLIFICATION_MATRIX_UNAVAILABLE),
                 ("amplificationMatrixSolarsystemMgr", "TransferCash", vec![Value::Int(item)], infinity_core::messages::AMPLIFICATION_MATRIX_UNAVAILABLE),
             ] {
-                let call = Call { service, method, args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+                let call = Call { request: None, service, method, args: &args, kwargs: &kwargs, bound: false, bind_params: None };
                 let Err(CallError::User { msg, dict }) = dispatch(&mut client, &call).await else { panic!("expected refusal for {service}.{method}") };
                 assert_eq!(msg, infinity_core::messages::MSG_CUSTOM_NOTIFY);
                 assert_eq!(dict, vec![("notify".into(), Value::unicode(text))]);
@@ -45,7 +45,7 @@ async fn travel_closed_dispatch_preserves_state() {
             ("solarsystemInterferenceMgr", "GetAllInterferenceBands", Value::Dict(vec![])),
             ("solarsystemInterferenceMgr", "GetLocalInterferenceState", Value::reduce("solarsysteminterference.solarsystemInterferenceState.SolarsystemInterferenceState", vec![Value::Float(0.0), Value::Int(0), Value::Float(1.0), Value::Int(1), Value::Float(1.0), Value::Float(0.0)], None)),
         ] {
-            let call = Call { service, method, args: &[], kwargs: &kwargs, bound: false, bind_params: None };
+            let call = Call { request: None, service, method, args: &[], kwargs: &kwargs, bound: false, bind_params: None };
             let value = dispatch(&mut client, &call).await.unwrap();
             assert_eq!(value, expected);
             assert_eq!(marshal::loads(&marshal::dumps(&value)).unwrap(), expected);
@@ -57,7 +57,7 @@ async fn travel_closed_dispatch_preserves_state() {
             ("slot2DurationEndTime", Value::Int(0)), ("slot2CdEndTime", Value::Int(0)),
         ]);
         for _ in 0..2 {
-            let call = Call { service: "amplificationMatrixSolarsystemMgr", method: "FetchMatrixPacked", args: &[], kwargs: &kwargs, bound: false, bind_params: None };
+            let call = Call { request: None, service: "amplificationMatrixSolarsystemMgr", method: "FetchMatrixPacked", args: &[], kwargs: &kwargs, bound: false, bind_params: None };
             let value = dispatch(&mut client, &call).await.unwrap();
             assert_eq!(marshal::loads(&marshal::dumps(&value)).unwrap(), Value::None);
             assert_eq!(client.outbox.len(), 1);
@@ -70,7 +70,7 @@ async fn travel_closed_dispatch_preserves_state() {
             assert_eq!(payload.items().unwrap()[1].items().unwrap(), &[packed.clone()]);
             assert!(other.outbox.is_empty());
         }
-        let unknown = Call { service: "amplificationMatrixSolarsystemMgr", method: "Unknown", args: &[], kwargs: &kwargs, bound: false, bind_params: None };
+        let unknown = Call { request: None, service: "amplificationMatrixSolarsystemMgr", method: "Unknown", args: &[], kwargs: &kwargs, bound: false, bind_params: None };
         assert!(super::super::amplification_matrix::dispatch(&mut client, &unknown).is_none());
         assert_eq!(dispatch(&mut client, &unknown).await.unwrap(), Value::None);
         assert_eq!(crate::dao::tests::structure_snapshot(&test_db, owner.character).await.unwrap(), before_owner);

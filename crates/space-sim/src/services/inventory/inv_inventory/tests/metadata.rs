@@ -21,7 +21,7 @@ async fn crystal_visibility_and_label_custody_recheck_shared_and_private_ancestr
     ship_configuration::patch(&f.db, f.host, f.owner.character, &Patch { maintenance_corp: Some(true), ..Patch::default() }).await.unwrap();
     let ids = [Value::list([Value::Int(shared), Value::Int(private)])];
     let kwargs = Value::Dict(vec![]);
-    let call = Call { service: "invbroker", method: "GetDamageForCrystals", args: &ids, kwargs: &kwargs, bound: true, bind_params: None };
+    let call = Call { request: None, service: "invbroker", method: "GetDamageForCrystals", args: &ids, kwargs: &kwargs, bound: true, bind_params: None };
     let value = crate::services::dispatch(&mut f.client, &call).await.unwrap();
     let Value::Dict(rows) = value else { panic!("crystal damage must be a dictionary") };
     assert!(rows.iter().any(|(key, _)| key.as_int() == Some(shared)));
@@ -36,25 +36,25 @@ async fn crystal_visibility_and_label_custody_recheck_shared_and_private_ancestr
     let standalone = creation::rookie_ship(&f.db, can, f.actor.character, f.station, FLAG_HANGAR).await.unwrap();
     let label = Value::unicode("示例");
     let args = [Value::Int(guest_can), label.clone()];
-    let call = Call { service: "invbroker", method: "SetLabel", args: &args, kwargs: &kwargs, bound: true, bind_params: None };
+    let call = Call { request: None, service: "invbroker", method: "SetLabel", args: &args, kwargs: &kwargs, bound: true, bind_params: None };
     assert!(crate::services::dispatch(&mut f.client, &call).await.is_err());
     let args = [Value::Int(private_can), label.clone()];
-    let call = Call { service: "invbroker", method: "SetLabel", args: &args, kwargs: &kwargs, bound: true, bind_params: None };
+    let call = Call { request: None, service: "invbroker", method: "SetLabel", args: &args, kwargs: &kwargs, bound: true, bind_params: None };
     assert!(crate::services::dispatch(&mut f.client, &call).await.is_err());
     let args = [Value::Int(standalone), label.clone()];
-    let call = Call { service: "invbroker", method: "SetLabel", args: &args, kwargs: &kwargs, bound: true, bind_params: None };
+    let call = Call { request: None, service: "invbroker", method: "SetLabel", args: &args, kwargs: &kwargs, bound: true, bind_params: None };
     crate::services::dispatch(&mut f.client, &call).await.unwrap();
     let args = [Value::Int(f.pilot), label.clone()];
-    let call = Call { service: "invbroker", method: "SetLabel", args: &args, kwargs: &kwargs, bound: true, bind_params: None };
+    let call = Call { request: None, service: "invbroker", method: "SetLabel", args: &args, kwargs: &kwargs, bound: true, bind_params: None };
     crate::services::dispatch(&mut f.client, &call).await.unwrap();
     assert!(infinity_storage::dao::items::dogma::set_override(&f.db, f.pilot, ATTR_CAPACITY, 1_000_000_000_000.0).await.unwrap());
     let pilot_bind = Value::tuple([Value::Int(f.pilot)]);
     let args = [Value::Int(guest_can), Value::Int(f.host)];
-    let call = Call { service: super::super::super::INVENTORY, method: "Add", args: &args, kwargs: &kwargs, bound: true, bind_params: Some(&pilot_bind) };
+    let call = Call { request: None, service: super::super::super::INVENTORY, method: "Add", args: &args, kwargs: &kwargs, bound: true, bind_params: Some(&pilot_bind) };
     crate::services::dispatch(&mut f.client, &call).await.unwrap();
     assert_eq!(load_items(&f.db, &f.client.sde, ItemQuery::Id(guest_can)).await.unwrap().pop().unwrap().owner_id, f.actor.character);
     let args = [Value::Int(guest_can), label];
-    let call = Call { service: "invbroker", method: "SetLabel", args: &args, kwargs: &kwargs, bound: true, bind_params: None };
+    let call = Call { request: None, service: "invbroker", method: "SetLabel", args: &args, kwargs: &kwargs, bound: true, bind_params: None };
     crate::services::dispatch(&mut f.client, &call).await.unwrap();
     for id in [shared, private, guest_can, private_can, standalone] { item_inventory::delete(&f.db, id).await.unwrap(); }
     cleanup(f).await;
@@ -88,10 +88,10 @@ async fn shared_expert_consume_notifies_owner_but_keeps_installation_private() {
     ship_configuration::patch(&f.db, f.host, f.owner.character, &Patch { maintenance_corp: Some(true), fleet_hangar_corp: Some(false), ..Patch::default() }).await.unwrap();
     let kwargs = Value::None;
     let args = [Value::Int(hidden)];
-    let call = Call { service: "expertSystemMgr", method: "ConsumeExpertSystem", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+    let call = Call { request: None, service: "expertSystemMgr", method: "ConsumeExpertSystem", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
     assert!(crate::services::dispatch(&mut f.client, &call).await.is_err());
     let args = [Value::Int(item)];
-    let call = Call { service: "expertSystemMgr", method: "ConsumeExpertSystem", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+    let call = Call { request: None, service: "expertSystemMgr", method: "ConsumeExpertSystem", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
     assert!(crate::services::dispatch(&mut f.client, &call).await.is_err());
     ship_configuration::patch(&f.db, f.host, f.owner.character, &Patch { fleet_hangar_corp: Some(true), ..Patch::default() }).await.unwrap();
     let far = ball(f.hull_type, f.corp, f.host, f.owner.character, 1_000_000.0, None);
@@ -114,7 +114,7 @@ async fn shared_expert_consume_notifies_owner_but_keeps_installation_private() {
     leader.world = f.client.world.clone();
     let (fleet_tx, _fleet_rx) = tokio::sync::mpsc::unbounded_channel();
     f.client.world.register_pilot(f.actor.character, fleet_tx);
-    f.client.world.set_online_session(f.actor.character, Some(infinity_core::session::OnlineSession {
+    f.client.world.set_online_session(f.actor.character, Some(infinity_core::session::OnlineSession { corp_account_key: None,
         character_id: f.actor.character, user_id: None, session_id: f.client.session.sid,
         ship_id: Some(f.pilot), station_id: None, system_id: Some(f.system), corporation_id: Some(f.corp),
         alliance_id: None, faction_id: None, fleet_id: None, role: 0, corporation_role: 0,
@@ -140,7 +140,7 @@ async fn shared_expert_consume_notifies_owner_but_keeps_installation_private() {
     ship_configuration::patch(&f.db, f.host, f.owner.character, &Patch { fleet_hangar_corp: Some(true), ..Patch::default() }).await.unwrap();
     let invalid = transfers::insert(&f.db, f.commodity, f.owner.character, f.host, FLAG_FLEET_HANGAR, 2).await.unwrap();
     let invalid_args = [Value::Int(invalid)];
-    let invalid_call = Call { service: "expertSystemMgr", method: "ConsumeExpertSystem", args: &invalid_args, kwargs: &kwargs, bound: false, bind_params: None };
+    let invalid_call = Call { request: None, service: "expertSystemMgr", method: "ConsumeExpertSystem", args: &invalid_args, kwargs: &kwargs, bound: false, bind_params: None };
     while actor_rx.try_recv().is_ok() {}
     while owner_rx.try_recv().is_ok() {}
     while viewer_rx.try_recv().is_ok() {}
@@ -160,7 +160,7 @@ async fn shared_expert_consume_notifies_owner_but_keeps_installation_private() {
     item_inventory::delete(&f.db, invalid).await.unwrap();
     let empty = transfers::insert(&f.db, expert, f.owner.character, f.host, FLAG_FLEET_HANGAR, 0).await.unwrap();
     let empty_args = [Value::Int(empty)];
-    let empty_call = Call { service: "expertSystemMgr", method: "ConsumeExpertSystem", args: &empty_args, kwargs: &kwargs, bound: false, bind_params: None };
+    let empty_call = Call { request: None, service: "expertSystemMgr", method: "ConsumeExpertSystem", args: &empty_args, kwargs: &kwargs, bound: false, bind_params: None };
     assert!(crate::services::dispatch(&mut f.client, &empty_call).await.is_err());
     assert_eq!(load_items(&f.db, &f.client.sde, ItemQuery::Id(empty)).await.unwrap().pop().unwrap().quantity, 0);
     assert!(infinity_storage::dao::skills::expert_systems::all(&f.db, f.actor.character).await.unwrap().is_empty());
@@ -172,7 +172,7 @@ async fn shared_expert_consume_notifies_owner_but_keeps_installation_private() {
         let expires = infinity_core::time::filetime_now() + infinity_core::consts::FILETIME_DAY;
         assert!(infinity_storage::dao::skills::expert_systems::insert(&f.db, f.actor.character, restricted, now, expires).await.unwrap());
         let restricted_args = [Value::Int(restricted_item)];
-        let restricted_call = Call { service: "expertSystemMgr", method: "ConsumeExpertSystem", args: &restricted_args, kwargs: &kwargs, bound: false, bind_params: None };
+        let restricted_call = Call { request: None, service: "expertSystemMgr", method: "ConsumeExpertSystem", args: &restricted_args, kwargs: &kwargs, bound: false, bind_params: None };
         assert!(crate::services::dispatch(&mut f.client, &restricted_call).await.is_err());
         assert_eq!(load_items(&f.db, &f.client.sde, ItemQuery::Id(restricted_item)).await.unwrap().pop().unwrap().quantity, 2);
         let rows = infinity_storage::dao::skills::expert_systems::all(&f.db, f.actor.character).await.unwrap();
@@ -213,11 +213,11 @@ async fn shared_expert_consume_notifies_owner_but_keeps_installation_private() {
     assert_eq!(viewer_changes, 1);
     assert!(outsider_rx.try_recv().is_err());
     let args = [Value::Int(i64::from(expert))];
-    let call = Call { service: "expertSystemMgr", method: "RemoveMyExpertSystem", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+    let call = Call { request: None, service: "expertSystemMgr", method: "RemoveMyExpertSystem", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
     crate::services::dispatch(&mut f.client, &call).await.unwrap();
     while actor_rx.try_recv().is_ok() {}
     let consume_args = [Value::Int(item)];
-    let consume = Call { service: "expertSystemMgr", method: "ConsumeExpertSystem", args: &consume_args, kwargs: &kwargs, bound: false, bind_params: None };
+    let consume = Call { request: None, service: "expertSystemMgr", method: "ConsumeExpertSystem", args: &consume_args, kwargs: &kwargs, bound: false, bind_params: None };
     crate::services::dispatch(&mut f.client, &consume).await.unwrap();
     assert!(load_items(&f.db, &f.client.sde, ItemQuery::Id(item)).await.unwrap().is_empty());
     let mut removals = 0;

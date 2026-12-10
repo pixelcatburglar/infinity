@@ -74,7 +74,7 @@ async fn slash_cleanup_selects_sampled_debris_and_persists_whole_trees() {
     c.world.add_ship(system, ball(sentinel, ship_type, f.character, None, [2_000.0, 0.0, 0.0], [0.0; 3], false)).await.unwrap();
     let other_system = sde.map.systems().nth(1).unwrap().solar_system_id;
     let other = persistent_debris(&db, &c.world, &sde, other_system, wreck_type, f.character, [0.0; 3], true).await;
-    let mut foreign_rx = register_online(&c.world, OnlineSession { character_id: foreign.character, user_id: Some(foreign.account),
+    let mut foreign_rx = register_online(&c.world, OnlineSession { corp_account_key: None, character_id: foreign.character, user_id: Some(foreign.account),
         session_id: 2, ship_id: None, station_id: None, system_id: Some(system), corporation_id: None, alliance_id: None,
         faction_id: None, fleet_id: None, role: 0, corporation_role: 0 });
     c.login.role = 0;
@@ -128,7 +128,7 @@ async fn cleanup_rejects_the_entire_batch_for_a_reserved_subtree() {
     let b = persistent_debris(&db, &c.world, &sde, system, wreck_type, f.character, [1_000.0, 0.0, 0.0], false).await;
     let hull = infinity_storage::dao::items::creation::rookie_ship(&db, pick(CATEGORY_SHIP), f.character, b, 0).await.unwrap();
     let module = infinity_storage::dao::items::creation::rookie_ship(&db, pick(CATEGORY_MODULE), f.character, hull, FLAG_FITTING_FIRST).await.unwrap();
-    let reload = infinity_storage::dao::items::pending_reloads::insert(&db, f.character, hull, module, FLAG_FITTING_FIRST, pick(CATEGORY_CHARGE), 1, FLAG_CARGO, hull).await.unwrap();
+    let reload = infinity_storage::dao::items::pending_reloads::insert(&db, f.character, hull, module, FLAG_FITTING_FIRST, pick(CATEGORY_CHARGE), 1, FLAG_CARGO, hull, None).await.unwrap();
     let radius = sde.types.get(wreck_type).and_then(|t| t.radius).unwrap_or(f64::from(DEBRIS_DEFAULT_RADIUS)) as f32;
     let transient = c.world.with(system, move |s|
         s.npc_wreck_spawn(wreck_type, f.character, 1, [1_000.0, 0.0, 0.0], radius, None, vec![])).await.unwrap().expect("reserved ids");

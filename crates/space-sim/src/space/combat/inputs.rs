@@ -90,6 +90,7 @@ pub(in crate::space) enum FitDeltaSources<'a> {
     Fitting(&'a CommittedFitting),
     /// Runtime source changes about to land; their collection IDs seed the receipt.
     Runtime(&'a [crate::space::dbuff::RuntimeStateChange]),
+    System(&'a [infinity_dogma::system::SystemModifier]),
     Owner(&'a OwnerInputs),
     /// An adaptive armor profile publication: the receipt pairs exactly the
     /// module's four operand rows with the ship's four resonance rows; a due
@@ -554,19 +555,23 @@ impl System {
                 .map(|change| (*change, self.runtime_source_snapshot(change.receiver, change.collection_id, change.source)))
                 .collect();
             let Some((expired, _, receipt)) = self.prepare_fit_publication(item, Some(FitDeltaSources::Runtime(&group))) else { continue };
-            let apply = |fit: &mut Fit| resolved.iter().fold(false, |changed, (change, snapshot)| {
+            let apply = |fit: &mut Fit, copied_owner: bool| resolved.iter()
+                .filter(|(change, _)| !copied_owner || change.source.producer != infinity_dogma::runtime::ABYSS_ENVIRONMENT_NAMESPACE)
+                .fold(false, |changed, (change, snapshot)| {
                 (match snapshot {
                     Some(source) => fit.dogma.replace_runtime_modifier_source(*source),
                     None => fit.dogma.remove_runtime_modifier_source(change.receiver, change.collection_id, change.source),
                 }) || changed
             });
             let changed = self.actor_combat.get_mut(&item).is_some_and(|record| {
-                if !apply(&mut record.fit) { return false; }
+                if !apply(&mut record.fit, false) { return false; }
                 record.fit_revision = record.fit_revision.saturating_add(1);
                 true
             });
-            if ship_anchored {
-                self.propagate_ship_input(item, FitDeltaSources::Runtime(&group), &apply);
+            // Spatial environment sources belong to each drone's own position,
+            // never to the copied owner-ship domain.
+            if ship_anchored && group.iter().any(|change| change.source.producer != infinity_dogma::runtime::ABYSS_ENVIRONMENT_NAMESPACE) {
+                self.propagate_ship_input(item, FitDeltaSources::Runtime(&group), |fit| apply(fit, true));
             }
             if expired || changed { self.rebase_fitted_outputs(item); }
             if let Some(before) = receipt { self.finish_fit_delta(before, None); }
@@ -577,6 +582,27 @@ impl System {
             }
         }
         moved
+    }
+
+    /// Publish a permanent system source through the ordinary condition,
+    /// capacitor, targeting, motion and owner-attribute receipt.
+    pub(in crate::space) fn publish_system_modifiers(&mut self, item: i64,
+        modifiers: std::sync::Arc<[infinity_dogma::system::SystemModifier]>) {
+        let changed_source = self.actor_combat.get(&item).is_some_and(|record|
+            record.fit.dogma.system_modifiers() != modifiers.as_ref());
+        if !changed_source { return; }
+        let revision = self.projection_revisions.entry(item).or_default();
+        *revision = revision.checked_add(1).expect("projection revision exhausted");
+        let revision = *revision;
+        let Some((expired, _, receipt)) = self.prepare_fit_publication(item,
+            Some(FitDeltaSources::System(&modifiers))) else { return };
+        let changed = self.actor_combat.get_mut(&item).is_some_and(|record| {
+            if !record.fit.replace_system_modifiers(modifiers, revision) { return false; }
+            record.fit_revision = record.fit_revision.saturating_add(1);
+            true
+        });
+        if expired || changed { self.rebase_fitted_outputs(item); }
+        if let Some(before) = receipt { self.finish_fit_delta(before, None); }
     }
 
     /// Pay one charge under a live permit; a last round also removes the fit
@@ -649,6 +675,7 @@ impl System {
         // A committed offline is the forced terminal for any tracked
         // activation on this module: the generation fence keeps it once.
         if !online {
+            self.clear_auto_compression_module(ship, module);
             crate::services::effects::active_cycle::finish_module(self, ship, module);
         }
         true

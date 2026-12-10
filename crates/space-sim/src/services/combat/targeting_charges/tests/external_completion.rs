@@ -27,10 +27,10 @@ async fn completion_case(removed: bool) {
         let source = transfers::insert(&test_db, box_type, fixture.character, parent, FLAG_CARGO, 1).await.unwrap();
         let contents = transfers::insert(&test_db, charge_type, fixture.character, source, FLAG_CARGO, 7).await.unwrap();
         test_db.execute("UPDATE game.items SET singleton=true WHERE item_id=ANY($1)", &[&&[outer, parent, source][..]]).await.unwrap();
-        let id = pending_reloads::insert(&test_db, fixture.character, fixture.ship, module_id, flag, charge_type, 3, FLAG_CARGO, source).await.unwrap();
+        let id = pending_reloads::insert(&test_db, fixture.character, fixture.ship, module_id, flag, charge_type, 3, FLAG_CARGO, source, None).await.unwrap();
         let facts = pending_reloads::for_ship(&test_db, fixture.ship).await.unwrap();
         assert_eq!(facts.len(), 1);
-        let pending = PendingLoad { owner: fixture.character, reload_ids: vec![id], external_sources: vec![source], external_facts: facts, load: (module_id, flag, charge_type, 3, 0) };
+        let pending = PendingLoad { owner: fixture.character, reload_ids: vec![id], external_sources: vec![source], external_facts: facts, load: (module_id, flag, charge_type, 3, 0, None) };
         let snapshot = loading::capacity_snapshot(&test_db, source).await.unwrap();
         let before_used = crate::services::inventory::hold_storage::container_room(&sde, snapshot.parent.as_ref().unwrap(), &snapshot.items, &snapshot.reloads).unwrap().unwrap().used;
         assert_eq!(before_used, infinity_service::item_volume::item_volume(&sde, charge_type, false, 10, None).unwrap());
@@ -40,7 +40,7 @@ async fn completion_case(removed: bool) {
             let bind = Value::tuple([Value::Int(station), Value::Int(CONTAINER_HANGAR), Value::Int(fixture.character)]);
             let args = [Value::Int(source), Value::Int(parent)];
             let kwargs = Value::Dict(vec![]);
-            let call = Call { service: crate::services::inventory::INVENTORY, method: "Add", args: &args, kwargs: &kwargs, bound: true, bind_params: Some(&bind) };
+            let call = Call { request: None, service: crate::services::inventory::INVENTORY, method: "Add", args: &args, kwargs: &kwargs, bound: true, bind_params: Some(&bind) };
             crate::services::inventory::dispatch(&mut client, &call).await.unwrap().unwrap();
             let moved = loading::load_items(&test_db, ItemQuery::Id(source)).await.unwrap().pop().unwrap();
             assert_eq!((moved.location_id, moved.flag_id), (station, FLAG_HANGAR));
@@ -62,7 +62,7 @@ async fn completion_case(removed: bool) {
             assert!(client.outbox.is_empty());
         } else {
             completion.unwrap();
-            assert_eq!(loaded(&test_db, fixture.ship, flag).await.unwrap(), Some((charge_type, 3)));
+            assert_eq!(loaded(&test_db, fixture.ship, flag).await.unwrap(), Some((charge_type, 3, None)));
             let snapshot = loading::capacity_snapshot(&test_db, source).await.unwrap();
             let after_used = crate::services::inventory::hold_storage::container_room(&sde, snapshot.parent.as_ref().unwrap(), &snapshot.items, &snapshot.reloads).unwrap().unwrap().used;
             assert_eq!(after_used, infinity_service::item_volume::item_volume(&sde, charge_type, false, 7, None).unwrap());

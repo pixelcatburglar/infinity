@@ -116,7 +116,7 @@ async fn launch(space: &mut Receiver, drone: i64) {
     let args = [Value::list([Value::tuple([Value::Int(drone), Value::Int(1)])]), Value::None, Value::Bool(false)];
     let kwargs = Value::None;
     let params = Value::tuple([Value::Int(space.system), Value::Int(GROUP_SOLAR_SYSTEM)]);
-    let call = Call { service: "ship", method: "LaunchDrones", args: &args, kwargs: &kwargs, bound: true, bind_params: Some(&params) };
+    let call = Call { request: None, service: "ship", method: "LaunchDrones", args: &args, kwargs: &kwargs, bound: true, bind_params: Some(&params) };
     let result = crate::services::ship::dispatch(&mut space.client, &call).await.expect("ship dispatch").expect("drone launch");
     assert_eq!(result, Value::Dict(vec![(Value::Int(drone), Value::list([Value::Int(drone)]))]), "original singleton launched");
 }
@@ -126,7 +126,7 @@ async fn engage(space: &mut Receiver, drone: i64, target: i64) {
     let args = [Value::list([Value::Int(drone)]), Value::Int(target)];
     let kwargs = Value::None;
     let params = Value::Int(space.system);
-    let call = Call { service: "entity", method: "CmdEngage", args: &args, kwargs: &kwargs, bound: true, bind_params: Some(&params) };
+    let call = Call { request: None, service: "entity", method: "CmdEngage", args: &args, kwargs: &kwargs, bound: true, bind_params: Some(&params) };
     let result = crate::services::drones::dispatch(&mut space.client, &call).await.expect("entity dispatch").expect("engage");
     assert_eq!(result, Value::Dict(vec![]), "drone engage accepted");
 }
@@ -135,7 +135,7 @@ async fn return_home(space: &mut Receiver, drone: i64) {
     let args = [Value::list([Value::Int(drone)])];
     let kwargs = Value::None;
     let params = Value::Int(space.system);
-    let call = Call { service: "entity", method: "CmdReturnHome", args: &args, kwargs: &kwargs, bound: true, bind_params: Some(&params) };
+    let call = Call { request: None, service: "entity", method: "CmdReturnHome", args: &args, kwargs: &kwargs, bound: true, bind_params: Some(&params) };
     assert_eq!(crate::services::drones::dispatch(&mut space.client, &call).await.expect("entity dispatch").expect("return home"), Value::Dict(vec![]));
 }
 

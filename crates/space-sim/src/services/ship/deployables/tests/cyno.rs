@@ -45,7 +45,7 @@ async fn native_beacon_drop(f: &mut Fixture, source: i64) -> i64 {
 
 async fn fleet(client: &mut crate::client::Client) -> i64 {
     let none = Value::None;
-    let create = Call { service: "fleetObjectHandler", method: "CreateFleet", args: &[], kwargs: &none, bound: false, bind_params: None };
+    let create = Call { request: None, service: "fleetObjectHandler", method: "CreateFleet", args: &[], kwargs: &none, bound: false, bind_params: None };
     crate::services::fleets::dispatch(client, &create).await.unwrap().unwrap();
     let id = client.bound.values().filter_map(|(service, value)| (service == "fleetObjectHandler").then(|| value.as_int()).flatten()).max().unwrap();
     let bound = Value::Int(id);
@@ -55,7 +55,7 @@ async fn fleet(client: &mut crate::client::Client) -> i64 {
     id
 }
 
-async fn stock(f: &Fixture, type_id: i32) -> i64 {
+pub(super) async fn stock(f: &Fixture, type_id: i32) -> i64 {
     let ty = f.sde.types.get(type_id).unwrap();
     for (&skill, level) in ATTR_REQUIRED_SKILLS.iter().zip(ATTR_REQUIRED_SKILL_LEVELS) {
         if let (Some(skill), Some(level)) = (ty.attribute(skill), ty.attribute(level)) {
@@ -71,7 +71,7 @@ async fn drop_refuses(f: &mut Fixture, source: i64) {
     let before = row(&f.db, source).await;
     let bind = Value::tuple([Value::Int(f.system), Value::Int(i64::from(GROUP_SOLAR_SYSTEM))]);
     let args = [Value::list([Value::tuple([Value::Int(source), Value::Int(1)])]), Value::None, Value::Int(0)];
-    let call = Call { service: "ship", method: "Drop", args: &args, kwargs: &Value::None, bound: true, bind_params: Some(&bind) };
+    let call = Call { request: None, service: "ship", method: "Drop", args: &args, kwargs: &Value::None, bound: true, bind_params: Some(&bind) };
     let answer = ship::dispatch(&mut f.client, &call).await.unwrap();
     // Drop reports a per-source UserError in its result, rather than failing the batch.
     assert!(answer.is_err() || answer.as_ref().is_ok_and(|value| match value {
@@ -128,7 +128,7 @@ async fn published_beacons_launch_activate_discover_refuse_scoop_and_leave_fleet
         }).await.expect("real component activation deadlines");
         assert_eq!(active, deployed.iter().copied().collect());
         let bind = Value::Int(fleet_id);
-        let init = Call { service: "fleetObjectHandler", method: "GetInitState", args: &[], kwargs: &Value::None, bound: true, bind_params: Some(&bind) };
+        let init = Call { request: None, service: "fleetObjectHandler", method: "GetInitState", args: &[], kwargs: &Value::None, bound: true, bind_params: Some(&bind) };
         crate::services::fleets::dispatch(&mut f.client, &init).await.unwrap().unwrap();
         let mut seeded = std::collections::BTreeSet::new();
         tokio::time::timeout(Duration::from_secs(5), async {
@@ -140,7 +140,7 @@ async fn published_beacons_launch_activate_discover_refuse_scoop_and_leave_fleet
             }
         }).await.unwrap();
         assert_eq!(seeded, active);
-        let leave = Call { service: "fleetMgr", method: "ForceLeaveFleet", args: &[], kwargs: &Value::None, bound: false, bind_params: None };
+        let leave = Call { request: None, service: "fleetMgr", method: "ForceLeaveFleet", args: &[], kwargs: &Value::None, bound: false, bind_params: None };
         crate::services::fleets::dispatch(&mut f.client, &leave).await.unwrap().unwrap();
         let mut removed = std::collections::BTreeSet::new();
         while let Ok((event, args)) = notifications.try_recv() {
@@ -259,7 +259,7 @@ async fn inhibitor_launch_suppresses_local_beacon_admission_and_destruction_repo
                 assert!(f.world.after(f.system, 1_000).await);
             }
         }).await.expect("real inhibitor activation");
-        let query = Call { service: "beyonce", method: "GetCynoJammerState", args: &[], kwargs: &Value::None, bound: false, bind_params: None };
+        let query = Call { request: None, service: "beyonce", method: "GetCynoJammerState", args: &[], kwargs: &Value::None, bound: false, bind_params: None };
         assert_eq!(crate::services::dispatch(&mut f.client, &query).await.unwrap(), Value::Int(0));
         let states: Vec<_> = std::iter::from_fn(|| notifications.try_recv().ok())
             .filter(|(event, _)| event == "OnCynoJammerChanged").map(|(_, args)| args).collect();
@@ -332,7 +332,7 @@ async fn inhibitor_launch_suppresses_local_beacon_admission_and_destruction_repo
             assert_eq!(reports[0].victim_character_id, None);
             assert_eq!(reports[0].final_char_id, Some(f.owner));
         }
-        let losses = crate::services::dispatch(&mut f.client, &Call {
+        let losses = crate::services::dispatch(&mut f.client, &Call { request: None,
             service: "corpRegistry", method: "GetRecentLosses", args: &[Value::Int(10)],
             kwargs: &Value::None, bound: false, bind_params: None,
         }).await.unwrap();

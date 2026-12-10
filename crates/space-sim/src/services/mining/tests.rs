@@ -4,6 +4,7 @@ use super::*;
 use super::reprocessing_svc::add_output;
 use crate::services::drones::tests::fixture::Fixture;
 use infinity_core::consts::{dogma::{ATTR_CAPACITY, ATTR_GENERAL_MINING_HOLD_CAPACITY, ATTR_MAX_RANGE}, FLAG_GENERAL_MINING_HOLD};
+use crate::services::tests::fixture::mining::mining_intent;
 use infinity_core::consts::CATEGORY_ASTEROID;
 use infinity_storage::dao::asteroids::NewAsteroid;
 use crate::space::asteroids::generation::{field_types, generation_inputs};
@@ -25,12 +26,10 @@ pub(super) async fn publish_fixture(db: &Db, world: &World, system: i64, field: 
 mod extraction;
 mod progress_delivery;
 
-fn fixed_intent(rock: i64, type_id: i32, unit_volume: f64, units: f64) -> crate::space::drone::PendingMining {
-    crate::space::drone::PendingMining {
-        rock, type_id, unit_volume,
-        inputs: rounding::MiningInputs { clamp_factor: 1.0, volume: unit_volume * units, waste_volume_multiplier: 0.0, waste_probability: 0.0, crit_quantity_multiplier: 0.0, crit_probability: 0.0, efficiency: 1.0 },
-        draws: rounding::MiningDraws { waste_check: 0, normal_round: 0.5, waste_round: 0.5, crit_check: 0.5, crit_round: 0.5 },
-    }
+
+async fn deliver(ex: &(impl infinity_storage::Executor + ?Sized), outbox: &mut crate::db::outbox::Outbox, sde: &infinity_sde::Sde, owner: i64, system: i64, source: i64, pending: &crate::space::drone::PendingMining, capacity: crate::services::inventory::hold_storage::HoldCapacity, field: i64) -> Result<DeliveryOutcome, CallError> {
+    let room = crate::services::inventory::hold_storage::room(ex, sde, owner, &capacity).await?;
+    super::deliver(ex, outbox, sde, owner, system, source, pending, capacity, field, room, pending.type_id).await
 }
 
 
@@ -93,7 +92,7 @@ async fn delivery_outcomes_preserve_full_and_depleted_rows() {
         .next()
         .expect("SDE must provide an ore and cargo and mining-hold fits supporting full and one-unit boundaries");
     let rock = infinity_storage::dao::asteroids::insert_batch(&tx, 103, &[NewAsteroid { field: 104, type_id: ore.type_id, quantity: 5, radius: 1.0, pos: [0.0; 3] }]).await.unwrap()[0].id;
-    let mut pending = fixed_intent(rock, ore.type_id, volume, 2.0);
+    let mut pending = mining_intent(rock, ore.type_id, volume, 2.0);
     let baseline = crate::dao::mining_ledger::list(&tx, owner, i64::MIN, i64::MAX).await.unwrap().len();
     let mut delivered_count = 0;
     let mut cargo_ship = 0;
@@ -112,16 +111,16 @@ async fn delivery_outcomes_preserve_full_and_depleted_rows() {
         let quantity = (capacity / volume).floor() as i64;
         let item = infinity_storage::dao::items::transfers::insert(&tx, ore.type_id, owner, ship, flag, quantity).await.unwrap();
         let mut outbox = crate::db::outbox::Outbox::default();
-        assert!(matches!(deliver(&tx, &mut outbox, &sde, owner, 103, 107, &pending, snapshot).await.ok().unwrap(), DeliveryOutcome::Full { flag: f } if f == flag));
+        assert!(matches!(deliver(&tx, &mut outbox, &sde, owner, 103, 107, &pending, snapshot, 104).await.ok().unwrap(), DeliveryOutcome::Full { flag: f } if f == flag));
         assert!(outbox.into_entries().is_empty());
         assert_eq!(crate::dao::mining_ledger::list(&tx, owner, i64::MIN, i64::MAX).await.unwrap().len(), baseline + delivered_count);
         assert_eq!(infinity_storage::dao::asteroids::lock(&tx, 103, rock, ore.type_id).await.unwrap(), Some(5));
         let drone_bay = crate::services::inventory::hold_storage::HoldCapacity::capture(&real_fit, infinity_core::consts::FLAG_DRONE_BAY).unwrap();
-        assert!(deliver(&tx, &mut crate::db::outbox::Outbox::default(), &sde, owner, 103, 107, &pending, drone_bay).await.is_err());
+        assert!(deliver(&tx, &mut crate::db::outbox::Outbox::default(), &sde, owner, 103, 107, &pending, drone_bay, 104).await.is_err());
         assert_eq!(infinity_storage::dao::asteroids::lock(&tx, 103, rock, ore.type_id).await.unwrap(), Some(5));
         tx.execute("UPDATE game.items SET quantity = quantity - 1 WHERE item_id = $1", &[&item]).await.unwrap();
         let mut outbox = crate::db::outbox::Outbox::default();
-        assert!(matches!(deliver(&tx, &mut outbox, &sde, owner, 103, 107, &pending, snapshot).await.ok().unwrap(), DeliveryOutcome::Delivered(d) if !d.repeat()));
+        assert!(matches!(deliver(&tx, &mut outbox, &sde, owner, 103, 107, &pending, snapshot, 104).await.ok().unwrap(), DeliveryOutcome::Delivered(d) if !d.repeat()));
         assert_eq!(outbox.into_entries().len(), 2);
         delivered_count += 1;
         let logs = crate::dao::mining_ledger::list(&tx, owner, i64::MIN, i64::MAX).await.unwrap();
@@ -136,7 +135,7 @@ async fn delivery_outcomes_preserve_full_and_depleted_rows() {
     assert!(infinity_storage::dao::items::dogma::set_override(&tx, cargo_ship, ATTR_CAPACITY, volume * (i64::MAX as f64 + 4096.0)).await.unwrap());
     let cargo_snapshot = destination(&Fit::load_unpiloted(&tx, sde.clone(), cargo_ship).await.unwrap(), ore.type_id).unwrap();
     let mut split_notices = crate::db::outbox::Outbox::default();
-    assert!(matches!(deliver(&tx, &mut split_notices, &sde, owner, 103, 107, &pending, cargo_snapshot).await.unwrap(), DeliveryOutcome::Delivered(_)));
+    assert!(matches!(deliver(&tx, &mut split_notices, &sde, owner, 103, 107, &pending, cargo_snapshot, 104).await.unwrap(), DeliveryOutcome::Delivered(_)));
     let stacks = infinity_service::items::load_items(&tx, &sde, infinity_storage::dao::items::loading::ItemQuery::LocationFlagTypeOwnerStack(cargo_ship, FLAG_CARGO, ore.type_id, owner)).await.unwrap();
     assert_eq!(stacks.len(), 2);
     assert_eq!(stacks.iter().map(|item| i128::from(item.quantity)).sum::<i128>(), i128::from(i64::MAX) + 7);
@@ -148,14 +147,15 @@ async fn delivery_outcomes_preserve_full_and_depleted_rows() {
     }
     infinity_storage::dao::items::dogma::clear_override(&tx, cargo_ship, ATTR_CAPACITY).await.unwrap();
     let cargo_snapshot = destination(&Fit::load_unpiloted(&tx, sde.clone(), cargo_ship).await.unwrap(), ore.type_id).unwrap();
-    tx.execute("UPDATE game.asteroids SET quantity = 5 WHERE asteroid_id = $1", &[&rock]).await.unwrap();
+    let rock = infinity_storage::dao::asteroids::insert_batch(&tx, 103, &[NewAsteroid { field: 104, type_id: ore.type_id, quantity: 5, radius: 1.0, pos: [0.0; 3] }]).await.unwrap()[0].id;
+    pending.rock = rock;
     let mut outbox = crate::db::outbox::Outbox::default();
     pending.inputs.volume = 0.0;
-    assert!(matches!(deliver(&tx, &mut outbox, &sde, owner, 103, 107, &pending, cargo_snapshot).await.ok().unwrap(), DeliveryOutcome::NoYield));
+    assert!(matches!(deliver(&tx, &mut outbox, &sde, owner, 103, 107, &pending, cargo_snapshot, 104).await.ok().unwrap(), DeliveryOutcome::NoYield));
     tx.execute("UPDATE game.asteroids SET quantity = 0 WHERE asteroid_id = $1", &[&rock]).await.unwrap();
-    assert!(matches!(deliver(&tx, &mut outbox, &sde, owner, 103, 107, &pending, cargo_snapshot).await.ok().unwrap(), DeliveryOutcome::Depleted { rock: r } if r == rock));
+    assert!(matches!(deliver(&tx, &mut outbox, &sde, owner, 103, 107, &pending, cargo_snapshot, 104).await.ok().unwrap(), DeliveryOutcome::Depleted(result) if result.rock == rock));
     pending.rock = rock + 1_000_000_000;
-    assert!(matches!(deliver(&tx, &mut outbox, &sde, owner, 103, 107, &pending, cargo_snapshot).await.ok().unwrap(), DeliveryOutcome::Missing));
+    assert!(matches!(deliver(&tx, &mut outbox, &sde, owner, 103, 107, &pending, cargo_snapshot, 105).await.ok().unwrap(), DeliveryOutcome::Missing));
     assert_eq!(crate::dao::mining_ledger::list(&tx, owner, i64::MIN, i64::MAX).await.unwrap().len(), baseline + delivered_count);
     assert!(outbox.into_entries().is_empty());
     tx.rollback().await.unwrap();
@@ -190,17 +190,28 @@ async fn zero_row_retry_reconciles_suppressed_delivery_callback() {
     let ore_type = ore.type_id;
     let volume = ore.volume.unwrap();
     let test_db = db.clone();
+    let (actor, field) = depletion_target(&world, system, rock).await.unwrap();
     let result = tokio::spawn(async move {
         let db = test_db;
         let _market = infinity_economy::market::lock().await;
-        let pending = fixed_intent(rock, ore_type, volume, 1.0);
-        let mut outbox = crate::db::outbox::Outbox::default();
+        let pending = mining_intent(rock, ore_type, volume, 1.0);
         let snapshot = destination(&Fit::load_unpiloted(&db, sde.clone(), ship).await.unwrap(), ore_type).unwrap();
-        assert!(matches!(deliver(&db, &mut outbox, &sde, owner, system, 107, &pending, snapshot).await.unwrap(), DeliveryOutcome::Delivered(_)));
+        let delivery = db.transaction(|tx, outbox| {
+            let pending = pending.clone();
+            let sde = sde.clone();
+            Box::pin(async move { deliver(tx, outbox, &sde, owner, system, 107, &pending, snapshot, field).await })
+        }, |delivery, _| async move { Ok(delivery) }).await.unwrap();
+        assert!(matches!(delivery, DeliveryOutcome::Delivered(_)));
         assert_eq!(world.with(system, move |s| s.rock_type(rock)).await.flatten(), Some(ore_type));
-        let mut retry_outbox = crate::db::outbox::Outbox::default();
-        assert!(matches!(deliver(&db, &mut retry_outbox, &sde, owner, system, 107, &pending, snapshot).await.unwrap(), DeliveryOutcome::Depleted { rock: r } if r == rock));
-        reconcile_depleted(&db, &world, system, rock).await.unwrap();
+        // The primary commit already retired the row; replay only republishes its deadline.
+        assert!(infinity_storage::dao::asteroids::lock(&db, system, rock, ore_type).await.unwrap().is_none());
+        let (replay, retry_outbox) = db.transaction(|tx, outbox| {
+            let pending = pending.clone();
+            let sde = sde.clone();
+            Box::pin(async move { deliver(tx, outbox, &sde, owner, system, 107, &pending, snapshot, field).await })
+        }, |delivery, outbox| async move { Ok((delivery, outbox)) }).await.unwrap();
+        let DeliveryOutcome::Depleted(result) = replay else { panic!("missing committed depletion replay") };
+        depleted(&world, system, &actor, result).await.unwrap();
         assert!(world.with(system, move |s| s.rock_type(rock)).await.flatten().is_none());
         assert!(infinity_storage::dao::asteroids::lock(&db, system, rock, ore_type).await.unwrap().is_none());
         assert!(retry_outbox.into_entries().is_empty());
@@ -221,8 +232,9 @@ async fn reordered_committed_projections_never_increase_quantity() {
     let ore = f.sde.types.iter().find(|t| t.category_id == Some(CATEGORY_ASTEROID)).unwrap().type_id;
     let rock = infinity_storage::dao::asteroids::insert_batch(&f.db, f.system, &[NewAsteroid { field: f.system, type_id: ore, quantity: 10, radius: 1.0, pos: [0.0; 3] }]).await.unwrap()[0].id;
     publish_fixture(&f.db, &f.world, f.system, f.system).await;
-    delivered(&f.db, &f.world, f.system, f.owner, Delivery { rock, left: 3, removed: 7, full: false }).await.unwrap();
-    delivered(&f.db, &f.world, f.system, f.owner, Delivery { rock, left: 7, removed: 3, full: false }).await.unwrap();
+    let actor = f.world.asteroid_actor(f.system).unwrap();
+    delivered(&f.world, f.system, &actor, f.owner, &Delivery { rock, left: 3, removed: 7, full: false, depletion: None }).await.unwrap();
+    delivered(&f.world, f.system, &actor, f.owner, &Delivery { rock, left: 7, removed: 3, full: false, depletion: None }).await.unwrap();
     let ship = f.ship;
     let rows = f.world.with(f.system, move |s| s.rocks_in_range(ship, 1_000_000.0)).await.flatten().unwrap();
     assert!(rows.contains(&(rock, ore, 3)));
@@ -240,6 +252,7 @@ async fn committed_depletion_replay_removes_stale_actor_rock() {
     let ore = f.sde.types.iter().find(|t| t.category_id == Some(CATEGORY_ASTEROID)).unwrap().type_id;
     let rock = infinity_storage::dao::asteroids::insert_batch(&f.db, f.system, &[NewAsteroid { field: f.system, type_id: ore, quantity: 1, radius: 1.0, pos: [0.0; 3] }]).await.unwrap()[0].id;
     publish_fixture(&f.db, &f.world, f.system, f.system).await;
+    let (actor, field) = depletion_target(&f.world, f.system, rock).await.unwrap();
     f.db.execute("UPDATE game.asteroids SET quantity=0 WHERE asteroid_id=$1", &[&rock]).await.unwrap();
     let _market = infinity_economy::market::lock().await;
     let system = f.system;
@@ -250,7 +263,15 @@ async fn committed_depletion_replay_removes_stale_actor_rock() {
     ).await.unwrap();
     assert!(matches!(result, infinity_storage::dao::asteroids::Depletion::Deleted { .. }));
     assert_eq!(f.world.with(f.system, move |s| s.rock_type(rock)).await.flatten(), Some(ore));
-    reconcile_depleted(&f.db, &f.world, f.system, rock).await.unwrap();
+    let sde = f.sde.clone();
+    let replay = f.db.transaction::<_, _, CallError, crate::db::outbox::Outbox<()>, _, _, _>(
+        |tx, _| {
+            let sde = sde.clone();
+            Box::pin(async move { deplete_in(tx, &sde, system, field, rock).await })
+        },
+        |result, _| async move { Ok(result) },
+    ).await.unwrap().unwrap();
+    depleted(&f.world, system, &actor, replay).await.unwrap();
     assert!(f.world.with(f.system, move |s| s.rock_field(rock)).await.flatten().is_none());
     drop(_market);
     f.db.execute("DELETE FROM game.asteroid_fields WHERE field_id=$1 AND system_id=$1", &[&f.system]).await.unwrap();
@@ -386,7 +407,7 @@ async fn delivery_rollback_restores_all_resource_types_and_suppresses_dispatch()
             let rock = infinity_storage::dao::asteroids::insert_batch(&f.db, f.system, &[NewAsteroid { field: f.system, type_id, quantity: 5, radius: 1.0, pos: [0.0; 3] }]).await?[0].id;
             rocks.push(rock);
             let before = crate::dao::mining_ledger::list(&f.db, f.owner, i64::MIN, i64::MAX).await?;
-            let mut pending = fixed_intent(rock, type_id, volume, 3.0);
+            let mut pending = mining_intent(rock, type_id, volume, 3.0);
             pending.inputs.waste_probability = 100.0;
             pending.inputs.waste_volume_multiplier = 10.0;
             let dispatched = AtomicBool::new(false);
@@ -394,6 +415,7 @@ async fn delivery_rollback_restores_all_resource_types_and_suppresses_dispatch()
             let owner = f.owner;
             let ship = f.ship;
             let system = f.system;
+            publish_fixture(&f.db, &f.world, system, system).await;
             let result: Result<(), CallError> = f.db.transaction(|tx, outbox: &mut crate::db::outbox::Outbox| {
                 let sde = sde.clone();
                 let pending = pending.clone();
@@ -401,7 +423,7 @@ async fn delivery_rollback_restores_all_resource_types_and_suppresses_dispatch()
                     infinity_storage::dao::items::dogma::set_override(tx, ship, ATTR_CAPACITY, volume * 10.0).await.map_err(infinity_service::call::db_err)?;
                     let snapshot = crate::services::inventory::hold_storage::HoldCapacity::capture(
                         &Fit::load_unpiloted(tx, sde.clone(), ship).await?, FLAG_CARGO)?;
-                    assert!(matches!(deliver(tx, outbox, &sde, owner, system, 1, &pending, snapshot).await?, DeliveryOutcome::Delivered(_)));
+                    assert!(matches!(deliver(tx, outbox, &sde, owner, system, 1, &pending, snapshot, system).await?, DeliveryOutcome::Delivered(_)));
                     let logs = crate::dao::mining_ledger::list(tx, owner, i64::MIN, i64::MAX).await?;
                     assert_eq!((logs[0].type_id, logs[0].quantity, logs[0].quantity_wasted), (type_id, 3, 2));
                     Err(CallError::Internal(anyhow::anyhow!("injected rollback")))

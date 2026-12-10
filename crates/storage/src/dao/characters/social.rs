@@ -1,14 +1,16 @@
 //! Character identity, paperdolls, notes and cfg lookups for `charMgr`,
 //! `paperDollServer` and `eve/common/script/sys/eveCfg.py`.
 //! Uses `game.characters`, `game.char_notes`, `game.items`, `game.corporations`
-//! and `game.alliances`. Static enrichment and wire values remain with services;
-//! transactions and notifications are not handled here.
+//! and `game.alliances`. Paperdoll reads exclude deleted characters; batch reads
+//! return stored appearance only, leaving missing entries and decoding to services.
+//! Static enrichment, wire values, transactions and notifications remain with services.
 use crate::Executor;
 use crate::Error;
 use tokio_postgres::Row;
 
 pub struct PublicInfo {
     pub name: String,
+    pub description: String,
     pub corporation_id: i64,
     pub race_id: i32,
     pub bloodline_id: i32,
@@ -21,6 +23,7 @@ impl PublicInfo {
     fn from_row(r: &Row) -> Self {
         Self {
             name: r.get("name"),
+            description: r.get("description"),
             corporation_id: r.get("corporation_id"),
             race_id: r.get("race_id"),
             bloodline_id: r.get("bloodline_id"),
@@ -33,7 +36,7 @@ impl PublicInfo {
 }
 pub async fn public_info(ex: &(impl Executor + ?Sized), id: i64, second: i64, epoch: i64) -> Result<Option<PublicInfo>, Error> {
     let row = ex.query_opt(
-        "SELECT name, corporation_id, race_id, bloodline_id, ancestry_id, school_id, gender_id,\n                    (extract(epoch FROM created_at) * $2::bigint)::bigint + $3::bigint AS created\n             FROM game.characters WHERE character_id = $1",
+        "SELECT name, description, corporation_id, race_id, bloodline_id, ancestry_id, school_id, gender_id,\n                    (extract(epoch FROM created_at) * $2::bigint)::bigint + $3::bigint AS created\n             FROM game.characters WHERE character_id = $1",
         &[&id, &second, &epoch],
     ).await?;
     Ok(row.as_ref().map(PublicInfo::from_row))
@@ -62,8 +65,30 @@ impl DollBlob {
 pub async fn doll_blob(ex: &impl Executor, id: i64, column: DollColumn) -> Result<Option<Vec<u8>>, Error> {
     let selected = column;
     let column = column.name();
-    let row = ex.query_opt(&format!("SELECT {column} FROM game.characters WHERE character_id = $1"), &[&id]).await?;
+    let row = ex.query_opt(&format!("SELECT {column} FROM game.characters WHERE character_id = $1 AND NOT deleted"), &[&id]).await?;
     Ok(row.as_ref().and_then(|r| DollBlob::from_row(r, selected).blob))
+}
+
+pub struct AppearanceBlob {
+    pub character_id: i64,
+    pub appearance: Option<Vec<u8>>,
+}
+
+impl AppearanceBlob {
+    fn from_row(row: &Row) -> Self {
+        Self {
+            character_id: row.get("character_id"),
+            appearance: row.get("appearance"),
+        }
+    }
+}
+
+pub async fn appearance_blobs(ex: &(impl Executor + ?Sized), ids: &[i64]) -> Result<Vec<AppearanceBlob>, Error> {
+    let rows = ex.query(
+        "SELECT character_id, appearance FROM game.characters WHERE character_id = ANY($1::bigint[]) AND NOT deleted",
+        &[&ids],
+    ).await?;
+    Ok(rows.iter().map(AppearanceBlob::from_row).collect())
 }
 pub async fn store_doll(ex: &impl Executor, id: i64, user: i64, appearance: &[u8], portrait: &[u8]) -> Result<u64, Error> {
     ex.execute(

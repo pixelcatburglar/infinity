@@ -1,7 +1,8 @@
 //! Parses native crate presentation, rewards and references at startup.
 //! Mirrors the client's item-pack metadata without implementing opening or rolls.
 //! Input is the `sde_native.crates` JSONB catalogue; policy is loaded separately.
-//! Conflicting or malformed records cannot supply preview rewards.
+//! Conflicting or malformed records cannot supply preview rewards. Race-table
+//! selection is retained for opening eligibility, even when its reference map is empty.
 
 use std::collections::BTreeMap;
 
@@ -23,9 +24,12 @@ pub(super) struct NativeDefinition {
     pub ordinary: Vec<NativeReward>,
     pub custom: Vec<NativeReward>,
     pub special: bool,
+    pub fittings: Vec<i32>,
+    pub skill_bundle: Option<i32>,
     pub ambiguous: bool,
     pub malformed: bool,
     pub reference_count: usize,
+    pub race_based: bool,
     pub missing_fields: usize,
     pub empty_fields: usize,
 }
@@ -70,7 +74,9 @@ fn parse_validated(rows: Vec<NativeRow>, exists: impl Fn(i32) -> bool) -> Native
         let mut definition = NativeDefinition {
             type_id, source_keys, splash: String::new(), ordinary: Vec::new(), custom: Vec::new(),
             special: false, ambiguous, malformed: !exists(type_id), reference_count: 0,
+            race_based: rows.iter().any(|row| row.data.get("lootTableType").and_then(Value::as_str) == Some("byCharacterRace")),
             ordinary_present: false, custom_present: false, missing_fields: 0, empty_fields: 0,
+            fittings: Vec::new(), skill_bundle: None,
         };
         if ambiguous {
             for row in &rows {
@@ -117,6 +123,8 @@ fn parse_validated(rows: Vec<NativeRow>, exists: impl Fn(i32) -> bool) -> Native
                 definition.custom = parsed.custom;
                 definition.special = parsed.special;
                 definition.reference_count = parsed.reference_count;
+                definition.fittings = parsed.fittings;
+                definition.skill_bundle = parsed.skill_bundle;
             }
             ContentsParse { special, reference_count, .. } => {
                 definition.special = special;
@@ -164,6 +172,8 @@ struct ParsedContents {
     ordinary: Vec<NativeReward>,
     custom: Vec<NativeReward>,
     special: bool,
+    fittings: Vec<i32>,
+    skill_bundle: Option<i32>,
     reference_count: usize,
 }
 
@@ -212,17 +222,15 @@ fn parse_contents(data: &Value, exists: &impl Fn(i32) -> bool) -> ContentsParse 
                 references += 1;
             }
         }
-        let bundle = match data.get("skillBundleID") {
-            None | Some(Value::Null) => false,
-            Some(value) if empty(value) => false,
-            Some(value) => { positive_id(value)?; references += 1; true }
+        let skill_bundle = match data.get("skillBundleID") {
+            None | Some(Value::Null) => None,
+            Some(value) if empty(value) => None,
+            Some(value) => { references += 1; Some(positive_id(value)?) }
         };
-        let fittings = array_field(data, "fittings")?;
-        for fitting in fittings {
-            positive_id(fitting)?;
-            references += 1;
-        }
-        Some(ParsedContents { ordinary, custom, special: bundle || !fittings.is_empty(), reference_count: references })
+        let fittings = array_field(data, "fittings")?.iter().map(positive_id).collect::<Option<Vec<_>>>()?;
+        if fittings.iter().enumerate().any(|(i, id)| fittings[..i].contains(id)) { return None; }
+        references += fittings.len();
+        Some(ParsedContents { ordinary, custom, special: skill_bundle.is_some() || !fittings.is_empty(), fittings, skill_bundle, reference_count: references })
     })();
     let reference_count = parsed.as_ref().map_or(0, |parsed| parsed.reference_count);
     ContentsParse { parsed, special, reference_count }

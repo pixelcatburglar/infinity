@@ -9,6 +9,10 @@
 //! nonempty results retain the ordinary listing's authority and visibility.
 //! Bound `StripFitting` and `FitFitting` on an own assembled station-hangar ship
 //! reuse the same custody, movement, charge, bank and fitting rules.
+//! Soul-binding queries use the same visible item set as List; GM changes
+//! delegate to the shared transactional binding mechanism.
+//! Project-hangar deposits validate the complete Add/MultiAdd selection and
+//! allocate its physical quantities inside the same project/item transaction.
 
 use super::access::{container_of, Container}; use infinity_service::inventory::{custody_allowed, may_view_corp_hangar};
 use super::movement;
@@ -16,7 +20,7 @@ use super::fitting;
 use super::stacks::{merge_operations, stack_all};
 use super::reachability::{Endpoint, Reachability};
 use crate::client::{short, Client};
-use infinity_core::consts::{CARGO_CONTAINER_GROUPS, CATEGORY_SHIP, FLAG_CARGO, FLAG_CORP_DELIVERIES, FLAG_FLEET_HANGAR, FLAG_HANGAR, FLAG_HIDDEN_MODIFIERS, FLAG_PILOT, FLAG_SHIP_HANGAR, GROUP_WRECK, TYPE_CHARACTER, TYPE_PLASTIC_WRAP};
+use infinity_core::consts::{CARGO_CONTAINER_GROUPS, CATEGORY_SHIP, FLAG_CARGO, FLAG_FLEET_HANGAR, FLAG_HANGAR, FLAG_HIDDEN_MODIFIERS, FLAG_PILOT, FLAG_SHIP_HANGAR, GROUP_WRECK, TYPE_CHARACTER, TYPE_PLASTIC_WRAP};
 use infinity_storage::dao::items::loading::{self, GameItem, Item, ItemQuery};
 use infinity_storage::Executor;
 use infinity_core::messages;
@@ -31,6 +35,7 @@ fn kw_or_arg<'a>(call: &'a Call<'_>, name: &str, idx: usize) -> Option<&'a Value
 fn physical_container(item: &Item) -> bool {
     item.category_id == i64::from(CATEGORY_SHIP)
         || i64::from(GROUP_WRECK) == item.group_id
+        || super::site_containers::group(item.group_id)
         || CARGO_CONTAINER_GROUPS.iter().any(|group| i64::from(*group) == item.group_id)
 }
 
@@ -54,7 +59,7 @@ async fn office_access(c: &Client, id: i64, require_query: bool, admission: &mut
     let me = c.session.int("charid").unwrap_or(0);
     let authority = infinity_service::corporation::load(&c.db, me).await?;
     let query_roles = (0..infinity_core::consts::CORP_HANGAR_DIVISIONS)
-        .fold(0, |mask, n| mask | (infinity_core::consts::ROLE_HANGAR_CAN_QUERY_1 << n));
+        .fold(infinity_core::consts::ROLE_DELIVERIES_VIEW, |mask, n| mask | (infinity_core::consts::ROLE_HANGAR_CAN_QUERY_1 << n));
     Ok(Some(authority.is_some_and(|a| a.live && a.corporation == lease.corporation_id
         && (!require_query || infinity_service::corporation::allows_at(&a, lease.corporation_id, lease.station_id, query_roles)))))
 }
@@ -115,11 +120,11 @@ async fn list(c: &Client, container: &Container, flags: Option<Vec<i64>>, admiss
             let flags = flags.unwrap_or_else(|| vec![FLAG_HANGAR]);
             load_items(&c.db, &c.sde, ItemQuery::LocationOwnerFlags(*station_id, *owner_id, &flags)).await.map_err(db_err)?
         }
-        Container::Deliveries { station_id, owner_id } => {
+        Container::Deliveries { station_id, owner_id, flag } => {
             if c.session.int("stationid") != Some(*station_id) || c.sde.map.station(*station_id).is_none()
-                || !may_view_corp_hangar(&c.db, me, *owner_id, *station_id, FLAG_CORP_DELIVERIES).await?
-                || flags.as_ref().is_some_and(|f| !f.contains(&FLAG_CORP_DELIVERIES)) { return Ok(vec![]); }
-            load_items(&c.db, &c.sde, ItemQuery::LocationOwnerFlags(*station_id, *owner_id, &[FLAG_CORP_DELIVERIES])).await.map_err(db_err)?
+                || !may_view_corp_hangar(&c.db, me, *owner_id, *station_id, *flag).await?
+                || flags.as_ref().is_some_and(|f| !f.contains(flag)) { return Ok(vec![]); }
+            load_items(&c.db, &c.sde, ItemQuery::LocationOwnerFlags(*station_id, *owner_id, &[*flag])).await.map_err(db_err)?
         }
         Container::Item(item_id) => {
             let mut items = match &flags {
@@ -274,6 +279,7 @@ async fn self_item(c: &Client, container: &Container, admission: &ReadAdmission)
             group_id: 1,
             category_id: 1,
             custom_info: None,
+            binding_owner: None,
         }));
     }
     // A station (or other static location) as an item.
@@ -288,6 +294,7 @@ async fn self_item(c: &Client, container: &Container, admission: &ReadAdmission)
             group_id: celestial.group_id.unwrap_or(0),
             category_id: i64::from(data.category_id.unwrap_or(0)),
             custom_info: None,
+            binding_owner: None,
         }))
     });
     item.ok_or_else(|| notify_error(messages::ITEM_NOT_AT_ORIGINAL_LOCATION))
@@ -388,11 +395,25 @@ async fn capacity(c: &Client, container: &Container, flag: i32, admission: &Read
 }
 /// Calls on a bound inventory.
 pub(super) async fn inventory(c: &mut Client, call: &Call<'_>) -> CallResult {
+    // PI has no item or wallet path until colony commodity transfers are modelled.
+    if call.method == "ImportExportWithPlanet" {
+        return Err(notify_error(messages::skyhooks::PI_UNAVAILABLE));
+    }
     let Some(container) = container_of(call.bind_params) else {
         return Err(CallError::Internal(anyhow::anyhow!("bad inventory bind params {:?}", call.bind_params)));
     };
+    if matches!(call.method, "Add" | "MultiAdd")
+        && call.kwargs.get("flag").and_then(Value::as_int) == Some(i64::from(infinity_core::consts::FLAG_CORP_GOAL_DELIVERIES)) {
+        return super::project_deliveries::deposit_at(c, call, &container, infinity_core::time::filetime_now()).await;
+    }
+    if matches!(call.method, "ALSCConfigGet" | "ALSCConfigSet" | "ALSCLockItems" | "ALSCUnlockItems" | "ALSCLogGet" | "RetrievePassword") {
+        return super::audit::rpc(c, call, &container).await;
+    }
     if matches!(call.method, "HasExistingPasswordSet" | "SetPassword" | "EnterPassword") {
         return super::secure::rpc(c, call, &container).await;
+    }
+    if matches!(call.method, "QABound" | "QAUnBound") {
+        return super::gm::soul_binding(c, call, &container).await;
     }
     if let Container::Hangar { station_id, owner_id } = &container {
         if matches!(call.method, "List" | "ListByFlags" | "GetSelfInvItem" | "GetItem" | "GetCapacity"
@@ -401,16 +422,21 @@ pub(super) async fn inventory(c: &mut Client, call: &Call<'_>) -> CallResult {
             return Err(notify_error(messages::ITEM_NOT_AT_ORIGINAL_LOCATION));
         }
     }
-    if let Container::Deliveries { station_id, owner_id } = &container {
+    if let Container::Deliveries { station_id, owner_id, flag } = &container {
         let me = c.session.int("charid").unwrap_or(0);
         if c.session.int("stationid") != Some(*station_id) || c.sde.map.station(*station_id).is_none()
-            || !may_view_corp_hangar(&c.db, me, *owner_id, *station_id, FLAG_CORP_DELIVERIES).await? {
+            || !may_view_corp_hangar(&c.db, me, *owner_id, *station_id, *flag).await? {
             return Err(notify_error(messages::ITEM_NOT_AT_ORIGINAL_LOCATION));
         }
     }
     let mut transient = None;
     let mut admission = ReadAdmission::default();
     if let Container::Item(id) = &container {
+        if infinity_storage::dao::skyhooks::custody(&c.db, &[*id]).await.map_err(db_err)?
+            || infinity_storage::dao::mercenary_dens::custody(&c.db, &[*id]).await.map_err(db_err)?
+            || infinity_storage::dao::sov_upgrades::custody(&c.db, &[*id]).await.map_err(db_err)? {
+            return Err(notify_error(messages::ITEM_NOT_AT_ORIGINAL_LOCATION));
+        }
         // A root this actor knows is answered from the actor in one turn; the
         // trade reservation, office and corporate custody checks exist only for
         // database items and are skipped for it.
@@ -433,7 +459,7 @@ pub(super) async fn inventory(c: &mut Client, call: &Call<'_>) -> CallResult {
                 if super::super::trade::is_trade_container(*id) {
                     return Err(notify_error(messages::trade::TRADE_CONTAINER_RESERVED));
                 }
-                if !infinity_storage::dao::trades::reserved(&c.db, &[*id]).await.map_err(db_err)?.is_empty() {
+                if !infinity_storage::dao::items::reservations::reserved(&c.db, &[*id]).await.map_err(db_err)?.is_empty() {
                     return Err(notify_error(messages::trade::TRADE_CONTAINER_RESERVED));
                 }
                 let read = matches!(call.method, "List" | "ListByFlags" | "GetSelfInvItem" | "GetItem" | "GetCapacity" | "GetAvailableTurretSlots" | "ListSoulBound" | "ListServiceLifeDamage");
@@ -534,7 +560,7 @@ pub(super) async fn inventory(c: &mut Client, call: &Call<'_>) -> CallResult {
             let flag = kw_or_arg(call, "flag", 0).and_then(|v| v.as_int());
             let (location, owner, flag) = match &container {
                 Container::Hangar { station_id, owner_id } => (*station_id, Some(*owner_id), Some(flag.unwrap_or(i64::from(FLAG_HANGAR)))),
-                Container::Deliveries { station_id, owner_id } => (*station_id, Some(*owner_id), Some(i64::from(FLAG_CORP_DELIVERIES))),
+                Container::Deliveries { station_id, owner_id, flag } => (*station_id, Some(*owner_id), Some(i64::from(*flag))),
                 Container::Item(id) => (*id, None, flag),
             };
             let mut damage = infinity_storage::dao::items::service_life::in_container(&c.db, location, owner, flag).await.map_err(db_err)?;
@@ -549,8 +575,14 @@ pub(super) async fn inventory(c: &mut Client, call: &Call<'_>) -> CallResult {
             Ok(Value::Dict(damage.into_iter().map(|(id, value)| (Value::Int(id.get()), Value::Float(value))).collect()))
         }
         "ListSoulBound" => {
-            if transient.is_none() { self_item(c, &container, &admission).await?; }
-            Ok(Value::Dict(vec![]))
+            if transient.is_some() { return Ok(Value::List(vec![])); }
+            self_item(c, &container, &admission).await?;
+            let flag = kw_or_arg(call, "flag", 0).and_then(Value::as_int);
+            let items = list(c, &container, flag.map(|flag| vec![flag]), &admission).await?;
+            let ids: Vec<_> = items.iter().map(|item| item.item_id).collect();
+            let bindings = infinity_storage::dao::items::soul_bound::bindings(&c.db, &ids).await.map_err(db_err)?;
+            Ok(Value::List(items.iter().filter_map(|item| bindings.get(&item.item_id)
+                .map(|owner| infinity_service::soul_bound::binding_value(item.item_id, *owner, true))).collect()))
         }
         "StripFitting" => fitting::strip(c, &container, call).await,
         "FitFitting" => fitting::fit(c, &container, call).await,
@@ -571,4 +603,4 @@ pub(super) async fn inventory(c: &mut Client, call: &Call<'_>) -> CallResult {
 #[path = "tests/deliveries.rs"]
 mod deliveries;
 
-#[cfg(all(test, feature = "tests-inventory"))] pub(in crate::services::inventory) mod tests;
+#[cfg(all(test, feature = "tests-inventory"))] pub(in crate::services) mod tests;

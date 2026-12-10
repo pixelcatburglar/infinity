@@ -228,6 +228,7 @@ impl System {
             }
         }
         self.refresh_cyno_position(id);
+        crate::services::crimewatch::police::visibility(self, id);
     }
     /// Whether the birth entry already applied for this exact token.
     pub(super) fn scene_ready(&self, token: BallToken) -> bool {

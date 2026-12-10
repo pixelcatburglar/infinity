@@ -53,16 +53,20 @@ pub async fn launch(ex: &(impl Executor + ?Sized), item: &Item, count: i32, owne
         ids.push(item.item_id);
     }
     for _ in 0..(count - i32::from(move_original)) {
-        ids.push(creation::positioned(ex, item.type_id, owner, system, pos).await?);
+        let new = creation::positioned(ex, item.type_id, owner, system, pos).await?;
+        super::soul_bound::copy_binding(ex, item.item_id, new).await?;
+        ids.push(new);
     }
     Ok(Some(ids))
 }
 
 pub async fn return_to_bay(ex: &(impl Executor + ?Sized), id: i64, expected_owner: i64, system: i64, new_owner: i64, ship: i64) -> Result<bool, crate::Error> {
+    if !super::soul_bound::transfer_allowed(ex, &[id], new_owner).await? { return Ok(false); }
     Ok(ex.execute("UPDATE game.items SET owner_id = $4, location_id = $5, flag_id = $6, x = NULL, y = NULL, z = NULL WHERE item_id = $1 AND owner_id = $2 AND location_id = $3 AND flag_id = 0 AND singleton AND quantity = 1 AND x IS NOT NULL AND y IS NOT NULL AND z IS NOT NULL", &[&id, &expected_owner, &system, &new_owner, &ship, &FLAG_DRONE_BAY]).await? != 0)
 }
 
 pub async fn abandon(ex: &(impl Executor + ?Sized), id: i64, owner: i64, system: i64) -> Result<bool, crate::Error> {
+    if !super::soul_bound::transfer_allowed(ex, &[id], OWNER_UNOWNED).await? { return Ok(false); }
     Ok(ex.execute("UPDATE game.items SET owner_id = $4 WHERE item_id = $1 AND owner_id = $2 AND location_id = $3 AND flag_id = 0 AND singleton AND quantity = 1 AND x IS NOT NULL AND y IS NOT NULL AND z IS NOT NULL", &[&id, &owner, &system, &OWNER_UNOWNED]).await? != 0)
 }
 

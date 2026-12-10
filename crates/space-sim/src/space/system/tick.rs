@@ -75,6 +75,7 @@ impl System {
         for step in 0..steps {
             self.warp_corrections.clear();
             self.exited_ids.clear();
+            self.intercept_warp_routes();
             self.apply_scene_prefix(collisions);
             let logical_ms = (self.current_time + 1) * MILLISECONDS_PER_SECOND;
             let anchor_ms = if due > MAX_CATCHUP_STEPS { ms }
@@ -146,6 +147,7 @@ impl System {
             } else { mark = phase!(Behavior); }
             self.scan_missile_segment(logical_ms, anchor_ms, evolved);
             self.current_time += 1;
+            crate::space::abyssal::tick(self);
             mark = phase!(Missiles);
             self.broadcast_warp_corrections(self.current_time, collisions);
             self.publish_scene_boundary(self.current_time, collisions);
@@ -154,7 +156,8 @@ impl System {
                 if let Some(update) = collision::reset_event(id, self.current_time, collisions) {
                     self.publish_destiny(id, |_| vec![update]);
                 }
-                if let Some(intent) = self.warp_exits.remove(&id) {
+                if let Some(mut intent) = self.warp_exits.remove(&id) {
+                    self.completed_legacy_warp(id, &mut intent);
                     if let Some(arrival) = intent.arrival {
                         if intent.full && intent.generation == (self.persistent_generation(id), self.combat_membership_generation(id))
                             && self.actor_combat.get(&id).is_none_or(|record| record.phase == combat::CombatPhase::Live) {

@@ -16,9 +16,9 @@ fn all_event_variants_round_trip() {
         GameEvent::SkillTrained { char_id: 1, type_id: 2, level: 3 },
         GameEvent::SkillStateChanged { char_id: 1 },
         GameEvent::MarketOrderPlaced { char_id: 1, order_id: 2, type_id: 3, quantity: (1_i64 << 53) + 1, price: infinity_core::isk::IskAmount::from_cents(550).unwrap(), is_buy: true },
-        GameEvent::MarketOrderFilled { order_id: 1, buyer_id: 2, seller_id: 3, type_id: 4, quantity: (1_i64 << 53) + 1, price: infinity_core::isk::IskAmount::from_cents(650).unwrap() },
+        GameEvent::MarketOrderFilled { order_id: 1, buyer_id: 2, seller_id: 3, type_id: 4, quantity: (1_i64 << 53) + 1, price: infinity_core::isk::IskAmount::from_cents(650).unwrap(), details: None },
         GameEvent::MissionAccepted { char_id: 1, agent_id: 2, mission_id: 3 },
-        GameEvent::MissionCompleted { char_id: 1, agent_id: 2, mission_id: 3 },
+        GameEvent::MissionCompleted { char_id: 1, agent_id: 2, mission_id: 3, details: None },
         GameEvent::BallparkBound { char_id: 1, system_id: 2 },
         GameEvent::Targeted { char_id: 1, by_ball_id: 2, system_id: 3 },
         GameEvent::Damaged { char_id: 1, ship_id: 2, attacker_ball_id: 3, system_id: 4 },
@@ -65,7 +65,7 @@ fn exact_wallet_payload_and_lua_projection() {
 #[test]
 fn exact_market_price_round_trip_and_lua_projection() {
     let amount = infinity_core::isk::IskAmount::parse_decimal("9999999999999999999999999999999999.99").unwrap();
-    let event = GameEvent::MarketOrderFilled { order_id: 1, buyer_id: 2, seller_id: 3, type_id: 4, quantity: 5, price: amount };
+    let event = GameEvent::MarketOrderFilled { order_id: 1, buyer_id: 2, seller_id: 3, type_id: 4, quantity: 5, price: amount, details: None };
     let payload = encode(&event).unwrap();
     assert!(payload.contains("\"price\":\"9999999999999999999999999999999999.99\""));
     assert_eq!(decode(SCHEMA_VERSION, event.kind(), &payload).unwrap(), event);
@@ -102,7 +102,7 @@ fn resource_facts_round_trip_and_reject_bad_slices() {
 
 #[test]
 fn old_payload_representation_is_unchanged() {
-    let event = GameEvent::MissionCompleted { char_id: 1, agent_id: 2, mission_id: 3 };
+    let event = GameEvent::MissionCompleted { char_id: 1, agent_id: 2, mission_id: 3, details: None };
     let payload = r#"{"MissionCompleted":{"char_id":1,"agent_id":2,"mission_id":3}}"#;
     assert_eq!(encode(&event).unwrap(), payload);
     assert_eq!(decode(SCHEMA_VERSION, "MissionCompleted", payload).unwrap(), event);
@@ -151,3 +151,4 @@ fn mining_ids_and_loyalty_sources_are_validated_on_encode_and_decode() {
         assert!(decode(SCHEMA_VERSION, event.kind(), &payload).is_err());
     }
 }
+

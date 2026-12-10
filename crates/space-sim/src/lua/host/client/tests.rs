@@ -418,7 +418,7 @@ async fn sovereignty_snapshot_rechecks_membership_and_returns_wire() {
         invoke(&mut client, &lua, invocation, vec![], deadline, None, None).await.unwrap();
         let binding = client.bound.values().find_map(|(service, params)| (service == "allianceRegistry").then_some(params.clone())).unwrap();
         let kwargs = Value::Dict(vec![]);
-        let call = infinity_service::call::Call { service: "allianceRegistry", method: "GetCapitalSystemInfo", args: &[], kwargs: &kwargs, bound: true, bind_params: Some(&binding) };
+        let call = infinity_service::call::Call { request: None, service: "allianceRegistry", method: "GetCapitalSystemInfo", args: &[], kwargs: &kwargs, bound: true, bind_params: Some(&binding) };
         let query = crate::lua::sovereignty_query(&call, Some(fixture.chars[0]), None).unwrap();
         let (invocation, deadline) = run("local ctx = ...; return ctx:content_snapshot('sovereignty')");
         assert!(invoke(&mut client, &lua, invocation, vec![], deadline, Some((fixture.chars[0], query)), None).await.is_err());

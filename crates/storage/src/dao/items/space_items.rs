@@ -176,6 +176,16 @@ pub async fn clear_pending(
     ).await? == 1)
 }
 
+/// Delete one locked lifecycle row during terminal reclamation of a leased room.
+pub async fn delete_reclaimed(
+    ex: &(impl Executor + ?Sized), item_id: i64, deployment_id: i64,
+) -> Result<bool, crate::Error> {
+    Ok(ex.execute(
+        "DELETE FROM game.space_item_state WHERE item_id = $1 AND deployment_id = $2",
+        &[&item_id, &deployment_id],
+    ).await? == 1)
+}
+
 /// Delete one exact claimed lifecycle. The pending bytes and epoch are part of the CAS.
 pub async fn delete_claimed(
     ex: &(impl Executor + ?Sized), item_id: i64, deployment_id: i64, operation_revision: i64, epoch: i64, pending: &Value,

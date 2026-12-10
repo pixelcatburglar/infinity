@@ -4,6 +4,7 @@
 //! and sovereignty replay queries live in `infinity_storage::dao::progress`.
 #[cfg(test)]
 pub(crate) mod sovereignty;
+pub(crate) mod projects;
 
 use infinity_storage::Executor;
 use infinity_storage::Error;

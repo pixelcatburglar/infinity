@@ -33,12 +33,12 @@ async fn singleton_encoded_quantity_stages_as_one() {
     let kwargs = Value::dict([("qty", Value::Int(1))]);
     let invalid = Value::dict([("qty", Value::Int(2))]);
     let bind = Value::Int(trade.id);
-    let rejected = super::super::route(&mut c, &Call { service: "trademgr", method: "Add", args: &args, kwargs: &invalid, bound: true, bind_params: Some(&bind) }).await;
+    let rejected = super::super::route(&mut c, &Call { request: None, service: "trademgr", method: "Add", args: &args, kwargs: &invalid, bound: true, bind_params: Some(&bind) }).await;
     assert!(rejected.is_err());
-    let result = super::super::route(&mut c, &Call { service: "trademgr", method: "Add", args: &args, kwargs: &kwargs, bound: true, bind_params: Some(&bind) }).await;
+    let result = super::super::route(&mut c, &Call { request: None, service: "trademgr", method: "Add", args: &args, kwargs: &kwargs, bound: true, bind_params: Some(&bind) }).await;
     assert!(result.is_ok(), "singleton staging failed: {result:?}");
     let control_args = [Value::Int(control), Value::Int(station)];
-    let result = super::super::route(&mut c, &Call { service: "trademgr", method: "Add", args: &control_args, kwargs: &kwargs, bound: true, bind_params: Some(&bind) }).await;
+    let result = super::super::route(&mut c, &Call { request: None, service: "trademgr", method: "Add", args: &control_args, kwargs: &kwargs, bound: true, bind_params: Some(&bind) }).await;
     assert!(result.is_ok(), "singleton staging failed: {result:?}");
     let row = db.query_one("SELECT location_id, quantity FROM game.items WHERE item_id = $1", &[&item]).await.unwrap();
     assert_eq!(row.get::<_, i64>("location_id"), trade.id);

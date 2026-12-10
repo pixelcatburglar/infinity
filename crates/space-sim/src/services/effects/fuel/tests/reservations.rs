@@ -27,7 +27,7 @@ async fn open_trade_ancestry_reserves_direct_and_nested_fuel() {
                 tx.execute("UPDATE game.items SET location_id=$2 WHERE item_id=$1", &[&ship, &container]).await.unwrap();
             }
             let items = load_items(&tx, &sde, ItemQuery::LocationOwnerFlags(ship, owner, &flags)).await.unwrap();
-            let reserved = trades::reserved(&tx, &[stack]).await.unwrap();
+            let reserved = infinity_storage::dao::items::reservations::reserved(&tx, &[stack]).await.unwrap();
             assert_eq!(reserved, vec![stack]);
             assert!(plan(&[(fuel, 1)], &items, &reserved, &sde, owner, crate::services::inventory::fuel::HoldOrder::ClientDefault).is_err());
             assert_eq!(load_items(&tx, &sde, ItemQuery::Id(stack)).await.unwrap()[0].quantity, 3);

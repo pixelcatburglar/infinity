@@ -6,8 +6,11 @@ use std::time::{Duration, Instant};
 use mlua::{Lua, Table, UserData, UserDataFields, Value, chunk::ChunkMode};
 use serde::Deserialize;
 use super::Package;
-use infinity_core::consts::FILETIME_SECOND;
+use infinity_core::consts::{FILETIME_DAY, FILETIME_HOUR, FILETIME_SECOND};
 use crate::lua::vm;
+pub(crate) mod council;
+pub(crate) mod campaign;
+mod recon;
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Rule { InitializeCapital, CapitalLost, SelfDestruct }
@@ -47,6 +50,7 @@ pub enum PolicyPlan {
     Capital { current_system: i64, not_before: i64 },
     CapitalLost { not_before: i64 },
     SelfDestruct { due: i64 },
+    Council(infinity_storage::dao::sovereignty::policy::PolicyRow),
 }
 
 #[derive(Deserialize)]
@@ -57,6 +61,14 @@ struct Data {
     capital_cooldown_seconds: i64,
     self_destruct_seconds: i64,
     capture_checkpoint_seconds: i64,
+    capital_transition_seconds: Option<i64>,
+    prime_delay_seconds: Option<i64>,
+    prime_min_hour: Option<i64>,
+    prime_max_hour: Option<i64>,
+    initial_prime_hour: Option<i64>,
+    window_seconds: Option<i64>,
+    campaign: Option<campaign::Authored>,
+    recon: Option<recon::Authored>,
 }
 
 #[derive(Clone)]
@@ -64,9 +76,19 @@ pub(super) struct Values {
     capital_cooldown_ticks: i64,
     self_destruct_ticks: i64,
     pub checkpoint_ms: u64,
+    pub(super) transition_ticks: Option<i64>,
+    pub(super) prime_delay_ticks: Option<i64>,
+    pub(super) prime_min_hour: Option<i64>,
+    pub(super) prime_max_hour: Option<i64>,
+    pub(super) initial_prime_hour: Option<i64>,
+    pub(super) window_ticks: Option<i64>,
+    pub(super) campaign: Option<campaign::CampaignPolicy>,
+    recon: Option<recon::Authored>,
+    recon_targets: Vec<recon::Target>,
 }
 
 impl Values {
+    pub(super) fn has_recon(&self) -> bool { !self.recon_targets.is_empty() }
     pub(super) fn parse(bytes: &[u8], version: &str) -> mlua::Result<Self> {
         let data: Data = serde_json::from_slice(bytes).map_err(mlua::Error::external)?;
         if data.version != version || data.source.is_empty() { return Err(mlua::Error::runtime("invalid policy data identity")); }
@@ -82,7 +104,23 @@ impl Values {
         if checkpoint_ms > i64::MAX as u64 || Instant::now().checked_add(Duration::from_millis(checkpoint_ms)).is_none() {
             return Err(mlua::Error::runtime("checkpoint interval exceeds timer range"));
         }
-        Ok(Self { capital_cooldown_ticks: ticks(data.capital_cooldown_seconds)?, self_destruct_ticks: ticks(data.self_destruct_seconds)?, checkpoint_ms })
+        let fields = [data.capital_transition_seconds, data.prime_delay_seconds, data.prime_min_hour,
+            data.prime_max_hour, data.initial_prime_hour, data.window_seconds];
+        let count = fields.iter().filter(|value| value.is_some()).count();
+        // Old retained packages have no council capability. They remain usable
+        // for their original Hub obligations, never as a fallback council policy.
+        if count != 0 && count != fields.len() { return Err(mlua::Error::runtime("incomplete council policy")); }
+        if let (Some(min), Some(max), Some(initial)) = (data.prime_min_hour, data.prime_max_hour, data.initial_prime_hour) {
+            if min < 0 || max < min || max >= FILETIME_DAY / FILETIME_HOUR || !(min..=max).contains(&initial) {
+                return Err(mlua::Error::runtime("invalid prime hour policy"));
+            }
+        }
+        Ok(Self { capital_cooldown_ticks: ticks(data.capital_cooldown_seconds)?, self_destruct_ticks: ticks(data.self_destruct_seconds)?, checkpoint_ms,
+            transition_ticks: data.capital_transition_seconds.map(ticks).transpose()?, prime_delay_ticks: data.prime_delay_seconds.map(ticks).transpose()?,
+            prime_min_hour: data.prime_min_hour, prime_max_hour: data.prime_max_hour,
+            initial_prime_hour: data.initial_prime_hour, window_ticks: data.window_seconds.map(ticks).transpose()?,
+            campaign: data.campaign.map(campaign::Authored::compile).transpose()?,
+            recon: data.recon, recon_targets: Vec::new() })
     }
 }
 
@@ -90,21 +128,38 @@ impl UserData for Values {
     fn add_fields<F: UserDataFields<Self>>(fields: &mut F) {
         fields.add_field_method_get("capital_cooldown_ticks", |_, this| Ok(this.capital_cooldown_ticks));
         fields.add_field_method_get("self_destruct_ticks", |_, this| Ok(this.self_destruct_ticks));
+        fields.add_field_method_get("transition_ticks", |_, this| Ok(this.transition_ticks));
+        fields.add_field_method_get("prime_delay_ticks", |_, this| Ok(this.prime_delay_ticks));
+        fields.add_field_method_get("prime_min_hour", |_, this| Ok(this.prime_min_hour));
+        fields.add_field_method_get("prime_max_hour", |_, this| Ok(this.prime_max_hour));
+        fields.add_field_method_get("initial_prime_hour", |_, this| Ok(this.initial_prime_hour));
+        fields.add_field_method_get("window_ticks", |_, this| Ok(this.window_ticks));
+        fields.add_field_method_get("has_campaign", |_, this| Ok(this.campaign.is_some()));
+        fields.add_field_method_get("has_recon", |_, this| Ok(this.recon.is_some()));
     }
 }
 
 fn run(lua: &Lua, package: &Package, rule: Option<Rule>, input: Option<&PolicyInput>) -> mlua::Result<Value> {
     let source = std::str::from_utf8(&package.row.source).map_err(mlua::Error::external)?;
+    let initialize = Rule::InitializeCapital.name();
+    let lost = Rule::CapitalLost.name();
+    let destruct = Rule::SelfDestruct.name();
     let wrapper = format!(r#"local rule, input, policy = ...
         local exports = (function()
 {source}
         end)()
-        if type(exports) ~= 'table' or type(exports.InitializeCapital) ~= 'function'
-            or type(exports.CapitalLost) ~= 'function' or type(exports.SelfDestruct) ~= 'function' then
+        if type(exports) ~= 'table' or type(exports.{initialize}) ~= 'function'
+            or type(exports.{lost}) ~= 'function' or type(exports.{destruct}) ~= 'function' then
             error('invalid policy exports')
         end
+        if rule == nil and policy.transition_ticks ~= nil
+            and (type(exports.Council) ~= 'function' or type(exports.Window) ~= 'function') then
+            error('missing alliance policy capability')
+        end
+        if rule == nil and policy.has_campaign and type(exports.Campaign) ~= 'function' then error('missing campaign policy capability') end
+        if rule == nil and policy.has_recon and type(exports.Recon) ~= 'function' then error('missing recon policy capability') end
         for k in pairs(exports) do
-            if k ~= 'InitializeCapital' and k ~= 'CapitalLost' and k ~= 'SelfDestruct' then error('unknown policy export') end
+            if k ~= '{initialize}' and k ~= '{lost}' and k ~= '{destruct}' and k ~= 'Council' and k ~= 'Window' and k ~= 'Campaign' and k ~= 'Recon' then error('unknown policy export') end
         end
         if rule == nil then return true end
         return exports[rule](input, policy)
@@ -117,7 +172,10 @@ fn run(lua: &Lua, package: &Package, rule: Option<Rule>, input: Option<&PolicyIn
 /// Executes text in a capability-closed environment with the ordinary call budget.
 pub(super) fn run_closed<A: mlua::IntoLuaMulti>(lua: &Lua, source: &str, config: &infinity_config::lua::LuaConfig, args: A, caller_deadline: Option<Instant>) -> mlua::Result<Value> {
     let env = lua.create_table()?;
-    for name in ["type", "error", "pairs"] { env.set(name, lua.globals().get::<Value>(name)?)?; }
+    for name in ["type", "error", "pairs", "ipairs"] { env.set(name, lua.globals().get::<Value>(name)?)?; }
+    let math = lua.create_table()?;
+    math.set("floor", lua.globals().get::<Table>("math")?.get::<mlua::Function>("floor")?)?;
+    env.set("math", math)?;
     let factory = lua.load(source).set_mode(ChunkMode::Text).set_environment(env).into_function()?;
     let own_deadline = Instant::now().checked_add(Duration::from_millis(config.call_budget_ms))
         .ok_or_else(|| mlua::Error::runtime("invalid policy budget"))?;
@@ -131,6 +189,16 @@ pub(super) fn run_closed<A: mlua::IntoLuaMulti>(lua: &Lua, source: &str, config:
 
 pub(super) fn validate(lua: &Lua, package: &Package) -> mlua::Result<()> {
     match run(lua, package, None, None)? { Value::Boolean(true) => Ok(()), _ => Err(mlua::Error::runtime("invalid policy exports")) }
+}
+
+/// Builds the optional target projection once, never on an analyzer turn.
+pub(super) fn compile_recon(lua: &Lua, package: &mut Package, sde: &infinity_sde::Sde) -> mlua::Result<()> {
+    if let super::PackageDomain::Sovereignty(values) = &mut package.domain {
+        if let Some(authored) = &values.recon {
+            values.recon_targets = recon::compile(lua, &package.row.source, &package.config, authored, sde)?;
+        }
+    }
+    Ok(())
 }
 
 fn integer(table: &Table, key: &str) -> mlua::Result<i64> {

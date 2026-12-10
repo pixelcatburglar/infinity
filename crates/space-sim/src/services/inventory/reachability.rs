@@ -189,6 +189,7 @@ fn in_range(gap: Option<f64>, operational_distance: Option<f64>) -> bool {
 /// Evaluate an already-sampled physical root; visibility and ancestry remain caller responsibilities.
 pub(crate) fn root_in_range(sde: &Sde, type_id: i32, flag: i32, active_ship: bool, gap: Option<f64>) -> bool {
     let Some(ty) = sde.types.get(type_id) else { return false };
+    if super::site_containers::candidate(sde, type_id) && !matches!(flag, 0 | infinity_core::consts::FLAG_CARGO) { return false; }
     if ty.category_id == Some(CATEGORY_SHIP) {
         if active_ship { return gap.is_some(); }
         let attribute = match flag {
@@ -198,7 +199,7 @@ pub(crate) fn root_in_range(sde: &Sde, type_id: i32, flag: i32, active_ship: boo
         };
         if !ty.attribute(attribute).is_some_and(|capacity| capacity.is_finite() && capacity > 0.0) { return false; }
         in_range(gap, Some(MAX_CARGO_CONTAINER_TRANSFER_DISTANCE))
-    } else if ty.group_id.is_some_and(|g| g == GROUP_WRECK || CARGO_CONTAINER_GROUPS.contains(&g)) {
+    } else if super::site_containers::candidate(sde, type_id) || ty.group_id.is_some_and(|g| g == GROUP_WRECK || CARGO_CONTAINER_GROUPS.contains(&g)) {
         in_range(gap, ty.attribute(ATTR_MAX_OPERATIONAL_DISTANCE))
     } else { false }
 }
@@ -221,7 +222,7 @@ impl Reachability {
         }
         if !ids.is_empty() {
             for row in infinity_storage::dao::items::deliveries::ancestry_many(db, &ids).await.map_err(db_err)? {
-                candidates.insert(row.ancestor.item_id, character != Some(row.ancestor.owner_id));
+                candidates.insert(row.ancestor.item_id, character != Some(row.ancestor.owner_id) || super::site_containers::candidate(world.sde(), row.ancestor.type_id));
                 ancestry.get_mut(&row.origin).expect("seeded lineage").push(row);
             }
         }
@@ -406,8 +407,8 @@ impl Inspector<'_> {
             if valid {
                 for row in &rows {
                     if self.passwords && super::secure::secure_type(sde, row.ancestor.type_id) {
-                        super::secure::check(ex, row.ancestor.item_id, row.ancestor.owner_id,
-                            self.character.unwrap_or(0), self.session, super::secure::GENERAL).await?;
+                        super::secure::check_open(ex, sde, row.ancestor.item_id, row.ancestor.owner_id,
+                            self.character.unwrap_or(0), self.session).await?;
                     }
                     if self.foreign_ship(sde, &row.ancestor) { hulls.insert((row.ancestor.item_id, row.ancestor.owner_id)); }
                     if let Some(office) = &row.office { offices.insert(row.ancestor.item_id, office.clone()); }
@@ -428,6 +429,13 @@ impl Inspector<'_> {
             .flat_map(|(_, rows)| rows.keys().copied()).collect();
         ancestor_ids.sort_unstable();
         ancestor_ids.dedup();
+        // Secure and surplus balances are domain custody, never ordinary cargo.
+        if infinity_storage::dao::skyhooks::custody(ex, &ancestor_ids).await.map_err(db_err)?
+            || infinity_storage::dao::mercenary_dens::custody(ex, &ancestor_ids).await.map_err(db_err)?
+            || infinity_storage::dao::sov_upgrades::custody(ex, &ancestor_ids).await.map_err(db_err)? {
+            return Ok(CheckedEndpoints { admitted: vec![false; endpoints.len()], depots: HashMap::new(),
+                depot_clock: None, lineages, full_lineages, debris: HashMap::new() });
+        }
         let debris = infinity_storage::dao::items::persistent_debris::by_roots(ex, &ancestor_ids).await.map_err(db_err)?;
         let permissions = super::bay_access::permissions_many(ex, self.character.unwrap_or(0), &hulls).await?;
         let (depots, depot_clock) = match &self.physical {
@@ -447,13 +455,21 @@ impl Inspector<'_> {
             }
             Physical::ColdOwn => HashMap::new(),
         };
+        let mut site_ids: Vec<_> = lineages.values().flat_map(|(_, rows)| rows.values())
+            .filter(|row| super::site_containers::candidate(sde, row.type_id)).map(|row| row.item_id).collect();
+        site_ids.sort_unstable();
+        site_ids.dedup();
+        let opened = super::site_containers::opened(ex, &site_ids, self.system).await?;
         let mut admitted = Vec::with_capacity(endpoints.len());
         let now = filetime_now();
         for (index, &endpoint) in endpoints.iter().enumerate() {
             let (valid, rows) = &lineages[&endpoint.location];
             let expired = rows.keys().any(|id| debris.get(id).is_some_and(|meta| meta.expires_at <= now));
             let source = sources.is_some_and(|flags| flags[index]);
-            admitted.push(if *valid && !expired { self.check_endpoint(sde, endpoint, rows, &offices, &permissions, current_corporation, &states, &debris, source) } else { false });
+            let site_allowed = rows.values().filter(|row| super::site_containers::candidate(sde, row.type_id))
+                .all(|row| opened.contains(&row.item_id) && self.station.is_none()
+                    && Some(row.location_id) == self.system && !sources.is_some_and(|flags| !flags[index]));
+            admitted.push(if *valid && !expired && site_allowed { self.check_endpoint(sde, endpoint, rows, &offices, &permissions, current_corporation, &states, &debris, source) } else { false });
         }
         Ok(CheckedEndpoints { admitted, depots, depot_clock, lineages, full_lineages, debris })
     }
@@ -501,7 +517,8 @@ impl Inspector<'_> {
             }
             let Some(ty) = sde.types.get(row.type_id) else { return false };
             let is_ship = ty.category_id == Some(CATEGORY_SHIP);
-            let is_cargo = ty.group_id.is_some_and(|g| g == GROUP_WRECK || CARGO_CONTAINER_GROUPS.contains(&g));
+            let site = super::site_containers::candidate(sde, row.type_id);
+            let is_cargo = site || ty.group_id.is_some_and(|g| g == GROUP_WRECK || CARGO_CONTAINER_GROUPS.contains(&g));
             if sde.space_components.cargo_capacity(row.type_id).is_some() {
                 // A published Mobile Homes root admits the shared read proof:
                 // owner, in this system's actor, its own row carrying flag 0
@@ -530,7 +547,7 @@ impl Inspector<'_> {
                 return match &self.physical {
                     Physical::Live(gaps, _, _, _) => {
                         let sample = gaps.get(&id);
-                        if (debris_root == Some(id) || is_ship && self.character != Some(row.owner_id))
+                        if (site || debris_root == Some(id) || is_ship && self.character != Some(row.owner_id))
                             && !sample.is_some_and(|sample| sample.visible) { return false; }
                         root_in_range(sde, row.type_id, flag, self.ship == Some(id), sample.map(|sample| sample.gap))
                     }

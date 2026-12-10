@@ -11,10 +11,6 @@ register.rpc("infoGatheringMgr", "GetStateAndConfig", function(ctx, args, kwargs
     }
 end)
 
-register.rpc("characterRenameMgr", "GetDetails", function(ctx, args, kwargs)
-    return eve.dict{byGM = eve.int(0)}
-end)
-
 register.rpc("localizationServer", "GetAllTextChanges", function(ctx, args, kwargs)
     return eve.none
 end)

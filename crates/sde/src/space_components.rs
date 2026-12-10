@@ -1,7 +1,7 @@
-//! Published mobile deployable components from `sde_native.spacecomponentsbytype`.
+//! Mobile deployable, skyhook and mercenary-den components from `sde_native.spacecomponentsbytype`.
 //! Client readers include `spacecomponents/common/helper.py`; the decay component
 //! enables interaction extensions and does not itself deploy, activate or scoop.
-//! Unpublished types, other groups and runtime state are not loaded here.
+//! The unpublished reagent silo is loaded as a skyhook-owned entity; unrelated types and runtime state are not loaded.
 use anyhow::{ensure, Context};
 use infinity_core::consts::{dogma::{ATTR_CAPACITY, ATTR_DISALLOW_IN_EMPIRE_SPACE, ATTR_WARP_SCRAMBLE_RANGE, EFFECT_ANCHOR_DROP, EFFECT_ANCHOR_LIFT}, CATEGORY_DEPLOYABLE, GROUP_MOBILE_HOMES};
 use serde_json::Value;
@@ -10,6 +10,9 @@ use crate::rows::space_components::ComponentRow;
 use super::types::Types;
 pub mod tractor;
 pub mod cyno;
+pub mod skyhooks;
+pub mod mercenary_dens;
+pub mod remaining;
 
 /// SDE inventory group Mobile Warp Disruptor.
 const GROUP_MOBILE_WARP_DISRUPTOR: i32 = 361;
@@ -66,13 +69,21 @@ pub struct SpaceComponents {
     depot: BTreeMap<i32, DepotDefinition>,
     tractor: BTreeMap<i32, tractor::TractorDefinition>,
     cyno: BTreeMap<i32, cyno::CynoDefinition>,
+    remaining: BTreeMap<i32, remaining::RemainingDefinition>,
+    skyhook: BTreeMap<i32, skyhooks::SkyhookDefinition>,
+    silo: BTreeMap<i32, skyhooks::SiloDefinition>,
+    mercenary_den: BTreeMap<i32, mercenary_dens::EmitAttackDefinition>,
 }
 
 impl SpaceComponents {
-    /// Targeted startup reads in the original disruptor, depot, tractor order.
+    /// Targeted startup reads of published deployables and the owned silo.
     pub fn component_types(types: &Types) -> impl Iterator<Item = &super::types::TypeData> {
-        [GROUP_MOBILE_WARP_DISRUPTOR, GROUP_MOBILE_HOMES, tractor::GROUP_MOBILE_TRACTOR_UNIT, cyno::GROUP_MOBILE_CYNOSURAL_BEACON, cyno::GROUP_MOBILE_CYNOSURAL_INHIBITOR]
+        [GROUP_MOBILE_WARP_DISRUPTOR, GROUP_MOBILE_HOMES, tractor::GROUP_MOBILE_TRACTOR_UNIT, cyno::GROUP_MOBILE_CYNOSURAL_BEACON, cyno::GROUP_MOBILE_CYNOSURAL_INHIBITOR,
+            infinity_core::consts::deployables::GROUP_MOBILE_MICRO_JUMP_UNIT, infinity_core::consts::deployables::GROUP_MOBILE_SCAN_INHIBITOR,
+            infinity_core::consts::deployables::GROUP_MOBILE_OBSERVATORIES]
             .into_iter().flat_map(move |group| types.iter().filter(move |ty| ty.group_id == Some(group) && ty.published == Some(true)))
+            .chain(types.iter().filter(|ty| ty.type_id == skyhooks::TYPE_REAGENT_SILO || (ty.type_id == skyhooks::TYPE_SKYHOOK && ty.published == Some(true))))
+            .chain(types.iter().filter(|ty| ty.group_id == Some(infinity_core::consts::mercenary_dens::GROUP_MERCENARY_DEN) && ty.published == Some(true)))
     }
 
     /// Startup initialization only; publication follows all row validation.
@@ -82,6 +93,10 @@ impl SpaceComponents {
             ComponentDefinition::Depot(row) => { self.depot.insert(type_id, row); }
             ComponentDefinition::Tractor(row) => { self.tractor.insert(type_id, row); }
             ComponentDefinition::Cyno(row) => { self.cyno.insert(type_id, row); }
+            ComponentDefinition::Remaining(row) => { self.remaining.insert(type_id, row); }
+            ComponentDefinition::Skyhook(row) => { self.skyhook.insert(type_id, row); }
+            ComponentDefinition::Silo(row) => { self.silo.insert(type_id, row); }
+            ComponentDefinition::MercenaryDen(row) => { self.mercenary_den.insert(type_id, row); }
         }
     }
 
@@ -91,6 +106,11 @@ impl SpaceComponents {
     pub fn depot(&self, type_id: i32) -> Option<&DepotDefinition> { self.depot.get(&type_id) }
     pub fn tractor(&self, type_id: i32) -> Option<&tractor::TractorDefinition> { self.tractor.get(&type_id) }
     pub fn cyno(&self, type_id: i32) -> Option<&cyno::CynoDefinition> { self.cyno.get(&type_id) }
+    pub fn remaining(&self, type_id: i32) -> Option<&remaining::RemainingDefinition> { self.remaining.get(&type_id) }
+    pub fn skyhook(&self, type_id: i32) -> Option<&skyhooks::SkyhookDefinition> { self.skyhook.get(&type_id) }
+    pub fn silo(&self, type_id: i32) -> Option<&skyhooks::SiloDefinition> { self.silo.get(&type_id) }
+    pub fn mercenary_den(&self, type_id: i32) -> Option<&mercenary_dens::EmitAttackDefinition> { self.mercenary_den.get(&type_id) }
+    pub fn link_type_lists(&self) -> impl Iterator<Item = i64> + '_ { self.silo.values().map(|row| row.ship_type_list) }
     pub fn cargo_capacity(&self, type_id: i32) -> Option<f64> {
         self.depot(type_id).map(|row| row.cargo_capacity_m3)
             .or_else(|| self.tractor(type_id).map(|row| row.cargo_capacity_m3))
@@ -103,12 +123,21 @@ pub enum ComponentDefinition {
     Depot(DepotDefinition),
     Tractor(tractor::TractorDefinition),
     Cyno(cyno::CynoDefinition),
+    Remaining(remaining::RemainingDefinition),
+    Skyhook(skyhooks::SkyhookDefinition),
+    Silo(skyhooks::SiloDefinition),
+    MercenaryDen(mercenary_dens::EmitAttackDefinition),
 }
 
 impl ComponentDefinition {
     pub fn from_rows(rows: Vec<ComponentRow>, ty: &super::types::TypeData) -> anyhow::Result<Self> {
         let type_id = ty.type_id;
         let data = component_data(rows, type_id)?;
+        if type_id == skyhooks::TYPE_SKYHOOK { return Ok(Self::Skyhook(skyhooks::skyhook(ty, &data)?)); }
+        if type_id == skyhooks::TYPE_REAGENT_SILO { return Ok(Self::Silo(skyhooks::silo(&data)?)); }
+        if ty.group_id == Some(infinity_core::consts::mercenary_dens::GROUP_MERCENARY_DEN) {
+            return Ok(Self::MercenaryDen(mercenary_dens::definition(ty, &data)?));
+        }
         if ty.group_id == Some(GROUP_MOBILE_WARP_DISRUPTOR) {
             let decay_row = data.get("decay").context("missing decay")?;
             ensure!(decay_row.get("enableInteractionExtensions").and_then(Value::as_i64) == Some(1), "decay extension flag");
@@ -127,6 +156,8 @@ impl ComponentDefinition {
             Ok(Self::Depot(depot_definition(type_id, ty.category_id, ty.fit_attribute(ATTR_CAPACITY), &data)?))
         } else if matches!(ty.group_id, Some(cyno::GROUP_MOBILE_CYNOSURAL_BEACON | cyno::GROUP_MOBILE_CYNOSURAL_INHIBITOR)) {
             Ok(Self::Cyno(cyno::definition(ty, &data)?))
+        } else if remaining::supported_group(ty.group_id) {
+            Ok(Self::Remaining(remaining::definition(ty, &data)?))
         } else {
             ensure!(ty.group_id == Some(tractor::GROUP_MOBILE_TRACTOR_UNIT), "unsupported component type {type_id}");
             Ok(Self::Tractor(tractor::definition(ty, &data)?))

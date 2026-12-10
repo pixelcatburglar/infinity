@@ -98,6 +98,7 @@ impl System {
             self.remove_projections_from(id);
             self.salvage_stop(id);
             if !self.bind_control(id, Some(ship), Some(owner)) { continue; }
+            self.abort_safe_logoff(ship, crate::space::safe_logoff::Reason::Drones);
             let b = self.drones.get_mut(&id).unwrap();
             b.salvage.auto = false;
             b.salvage.blocked = false;

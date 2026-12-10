@@ -324,12 +324,12 @@ fn bundled_reference_scripts_return_expected_wire_values() -> mlua::Result<()> {
     lua.load(source.as_slice()).set_environment(env.clone()).exec()?;
     open.store(false, Ordering::Release);
     let claims = claims.lock().unwrap();
-    assert_eq!(claims.rpc.len(), 5);
+    assert_eq!(claims.rpc.len(), 4);
     let call = |service: &str, method: &str| -> mlua::Result<Wire> {
         let function = &claims.rpc.get(&(service.into(), method.into())).unwrap().function;
         value::from_lua(function.call::<mlua::Value>(())?)
     };
-    assert_eq!(call("characterRenameMgr", "GetDetails")?, Wire::dict([("byGM", Wire::Int(0))]));
+    assert!(!claims.rpc.contains_key(&("characterRenameMgr".into(), "GetDetails".into())));
     assert_eq!(call("localizationServer", "GetAllTextChanges")?, Wire::None);
     assert_eq!(call("localizationServer", "UpdateLocalizationQAWrap")?, Wire::None);
     assert_eq!(call("eveacsMgr", "IsCanary")?, Wire::Bool(false));

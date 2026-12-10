@@ -136,7 +136,8 @@ pub(crate) async fn observations(ex: &(impl Executor + ?Sized), systems: &[i64])
         "SELECT input.system_id AS system_id, \
             s.system_id AS s_system_id, s.hub_item_id AS s_hub_item_id, s.claim_corporation_id AS s_claim_corporation_id, s.alliance_id AS s_alliance_id, s.claim_time AS s_claim_time, s.ownership_epoch AS s_ownership_epoch, s.revision AS s_revision, \
             d.system_id AS d_system_id, d.military_points AS d_military_points, d.industrial_points AS d_industrial_points, d.evaluated_at AS d_evaluated_at, d.revision AS d_revision, d.activation_ordinal AS d_activation_ordinal, d.trend_start_at AS d_trend_start_at, d.military_trend_base AS d_military_trend_base, d.industrial_trend_base AS d_industrial_trend_base, d.tail_occurred_at AS d_tail_occurred_at, d.tail_namespace AS d_tail_namespace, d.tail_source_key AS d_tail_source_key, d.tail_ordinal AS d_tail_ordinal, d.tail_slice_id AS d_tail_slice_id, \
-            p.alliance_id AS p_alliance_id, p.current_capital_system AS p_current_capital_system, p.last_capital_changed_at AS p_last_capital_changed_at, p.capital_lost_at AS p_capital_lost_at, p.capital_change_not_before AS p_capital_change_not_before, p.revision AS p_revision \
+            p.alliance_id AS p_alliance_id, p.current_capital_system AS p_current_capital_system, p.last_capital_changed_at AS p_last_capital_changed_at, p.capital_lost_at AS p_capital_lost_at, p.capital_change_not_before AS p_capital_change_not_before, p.revision AS p_revision, \
+            p.pending_capital_system AS p_pending_capital_system, p.pending_capital_epoch AS p_pending_capital_epoch, p.pending_effective_at AS p_pending_effective_at, p.pending_content_version AS p_pending_content_version, p.current_prime_hour AS p_current_prime_hour, p.pending_prime_hour AS p_pending_prime_hour, p.prime_valid_after AS p_prime_valid_after, p.prime_content_version AS p_prime_content_version \
          FROM unnest($1::bigint[]) AS input(system_id) \
          LEFT JOIN game.sov_systems s ON s.system_id = input.system_id \
          LEFT JOIN game.sov_development d ON d.system_id = input.system_id \
@@ -162,6 +163,14 @@ pub(crate) async fn observations(ex: &(impl Executor + ?Sized), systems: &[i64])
             capital_lost_at: row.get("p_capital_lost_at"),
             capital_change_not_before: row.get("p_capital_change_not_before"),
             revision: row.get("p_revision"),
+            pending_capital_system: row.get("p_pending_capital_system"),
+            pending_capital_epoch: row.get("p_pending_capital_epoch"),
+            pending_effective_at: row.get("p_pending_effective_at"),
+            pending_content_version: row.get("p_pending_content_version"),
+            current_prime_hour: row.get("p_current_prime_hour"),
+            pending_prime_hour: row.get("p_pending_prime_hour"),
+            prime_valid_after: row.get("p_prime_valid_after"),
+            prime_content_version: row.get("p_prime_content_version"),
         });
         ObservationRow { system_id: row.get("system_id"), system, development, capital }
     }).collect())

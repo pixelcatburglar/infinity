@@ -143,7 +143,7 @@ async fn deferred_actor_snapshots_uncloak_and_npc_registration() {
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
         notify_receivers.push(rx);
         world.register_pilot(who.character, tx);
-        world.set_online_session(who.character, Some(OnlineSession {
+        world.set_online_session(who.character, Some(OnlineSession { corp_account_key: None,
             character_id: who.character, user_id: Some(who.account), session_id: 1,
             ship_id: Some(ego), station_id: None, system_id: Some(system), corporation_id: None,
             alliance_id: None, faction_id: None, fleet_id: None, role: 0, corporation_role: 0,

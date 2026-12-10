@@ -2,7 +2,7 @@
 //! Authority and durable ACLs live in chat services/DAO; cached occupant roles are
 //! refreshed after commits. Virtual occupants have no transport and join only
 //! authority-derived system rooms; durable custom virtual rooms are unsupported.
-//! Password rooms, corporate ACLs and proxy ownership are unsupported.
+//! Password admission uses durable credentials; proxy ownership is unsupported.
 //! Room membership and its reverse nick index share the same state lock.
 use super::*;
 use crate::services::{chat::authority}; use infinity_service::call::CallError;
@@ -10,7 +10,7 @@ use crate::services::{chat::authority}; use infinity_service::call::CallError;
 /// Server-designated XMPP resource for protocol metadata, not an authenticated socket.
 pub(super) const VIRTUAL_RESOURCE: &str = "virtual";
 
-pub(super) enum JoinError { Forbidden, Conflict, Domain(CallError) }
+pub(super) enum JoinError { Forbidden, NotAuthorized, Conflict, Domain(CallError) }
 
 impl Rooms {
     fn unindex(&mut self, room: &str, nick: &str) {
@@ -28,9 +28,10 @@ impl Rooms {
 }
 
 impl Hub {
-    pub(super) async fn join_room(&self, session: &infinity_core::session::OnlineSession, name: &str, full: &str, real: Option<(&Tx, &str)>) -> Result<(), JoinError> {
+    pub(super) async fn join_room(&self, session: &infinity_core::session::OnlineSession, name: &str, full: &str, real: Option<(&Tx, &str)>, password: Option<&str>) -> Result<(), JoinError> {
         let epoch = infinity_core::poison::lock_or_exit(self.rooms.lock()).epoch;
         let admission = authority::admit(&self.db, self.world.sde(), session, name).await.map_err(JoinError::Domain)?.ok_or(JoinError::Forbidden)?;
+        if !authority::password_matches(&self.db, name, &admission, password).await.map_err(JoinError::Domain)? { return Err(JoinError::NotAuthorized); }
         self.commit_admissions(session, epoch, &[(name.to_owned(), admission)], full, real)
     }
 
@@ -80,7 +81,7 @@ impl Hub {
             admissions.push((name, admission));
         }
         self.commit_admissions(&session, epoch, &admissions, &full, None)
-            .map_err(|error| match error { JoinError::Domain(error) => error, JoinError::Forbidden | JoinError::Conflict => denied() })?;
+            .map_err(|error| match error { JoinError::Domain(error) => error, JoinError::Forbidden | JoinError::NotAuthorized | JoinError::Conflict => denied() })?;
         Ok(())
     }
 }
@@ -160,6 +161,24 @@ impl Hub {
             let channel = room.split('@').next().unwrap_or("");
             ["local_", "wormhole_", "nolocal_", "nullsec_", "triglavian_", "corp_", "alliance_", "faction_", "fleet_"].iter().any(|prefix| channel.starts_with(prefix)) && !allowed.iter().any(|name| name == channel)
         }, false);
+        let channels: Vec<_> = {
+            let rooms = infinity_core::poison::lock_or_exit(self.rooms.lock());
+            rooms.by_nick.get(&character).into_iter().flatten()
+                .filter_map(|room| room.split_once('@').map(|(name, _)| name))
+                .filter(|name| name.starts_with("player_")).map(str::to_owned).collect()
+        };
+        if !channels.is_empty() {
+            let weak = self.weak.clone();
+            // Event-driven refresh, not a timer; speech independently rechecks admission.
+            tokio::spawn(async move {
+                let Some(hub) = weak.upgrade() else { return };
+                for channel in channels {
+                    if let Err(error) = hub.refresh_permissions(&channel).await {
+                        tracing::warn!(?error, "session chat permissions refresh failed");
+                    }
+                }
+            });
+        }
     }
 
     pub(crate) fn refresh_profile(&self, session: &infinity_core::session::OnlineSession) {

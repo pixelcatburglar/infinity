@@ -203,9 +203,17 @@ async fn corporation_member_scoops_foreign_deployment() {
             ("solarsystemid2", Value::Int(owner.system)),
         ]);
         owner.world.register_pilot(member.owner, member_client.notify_tx.clone());
+        let (tx, mut notices) = tokio::sync::mpsc::unbounded_channel();
+        owner.world.register_pilot(member.owner, tx);
         native_scoop(&mut member_client, owner.system, item).await.unwrap();
         let moved = load_items(&owner.db, ItemQuery::Id(item)).await.unwrap().pop().expect("scooped item");
         assert_eq!((moved.location_id, moved.owner_id, moved.flag_id), (member.ship, owner.owner, FLAG_CARGO));
+        let visible = infinity_service::items::enrich_item(&owner.sde, moved).unwrap();
+        let expected = vec![infinity_service::items::item_row(&visible),
+            infinity_service::items::item_change_dict([(infinity_core::consts::IX_LOCATION_ID, Value::Int(owner.system)),
+                (infinity_core::consts::IX_FLAG, Value::Int(0))]), Value::None];
+        assert!(std::iter::from_fn(|| notices.try_recv().ok()).any(|(event, args)| event == "OnItemChange" && args == expected),
+            "the acting corporation member receives the scoop notice even when item custody stays with its owner");
         let receipt = terminal_receipt(&owner.db, before.deployment_id).await.expect("scoop receipt");
         assert_eq!(receipt.terminal_kind, "Scoop");
         assert_eq!(receipt.actor_character_id, Some(member.owner));
@@ -263,7 +271,7 @@ async fn activate(fixture: &mut Fixture, item: i64, effect: &str) {
     let kwargs = Value::None;
     let params = Value::tuple([Value::Int(fixture.system), Value::Int(i64::from(GROUP_SOLAR_SYSTEM))]);
     let args = [Value::Int(item), Value::str(effect), Value::None, Value::Int(0)];
-    let call = Call { service: "dogmaIM", method: "Activate", args: &args, kwargs: &kwargs, bound: true, bind_params: Some(&params) };
+    let call = Call { request: None, service: "dogmaIM", method: "Activate", args: &args, kwargs: &kwargs, bound: true, bind_params: Some(&params) };
     crate::services::dogma::dispatch(&mut fixture.client, &call).await.unwrap();
 }
 

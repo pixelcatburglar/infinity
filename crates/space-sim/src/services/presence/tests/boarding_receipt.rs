@@ -116,7 +116,7 @@ pub(super) async fn cancel_after_receipt(f: &mut Fixture, method: &str, args: &[
     let tx = blocker.transaction().await.unwrap();
     let kwargs = Value::None;
     let params = Value::tuple([Value::Int(f.system), Value::Int(infinity_core::consts::GROUP_SOLAR_SYSTEM)]);
-    let call = Call { service: "ship", method, args, kwargs: &kwargs, bound, bind_params: bound.then_some(&params) };
+    let call = Call { request: None, service: "ship", method, args, kwargs: &kwargs, bound, bind_params: bound.then_some(&params) };
     let db = f.db.clone();
     let world = f.world.clone();
     let (owner, system, old) = (f.owner, f.system, f.ship);
@@ -203,7 +203,7 @@ pub(super) async fn leave_and_select(f: &mut Fixture, selected: i64, armor: f64)
         ("solarsystemid", Value::None), ("solarsystemid2", Value::None)]);
     let args = [Value::Int(f.owner)];
     let kwargs = Value::None;
-    let call = Call { service: "charUnboundMgr", method: "SelectCharacterID", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+    let call = Call { request: None, service: "charUnboundMgr", method: "SelectCharacterID", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
     crate::services::dispatch(&mut f.client, &call).await.map_err(|e| format!("{e:?}"))?;
     if f.client.session.int("shipid") != Some(selected) { return Err("wrong selected hull".into()); }
     let owner = f.owner;

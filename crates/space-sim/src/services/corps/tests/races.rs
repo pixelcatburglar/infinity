@@ -98,7 +98,7 @@ async fn waiting_operations_recheck_authority_after_issuer_lock() {
         let op = shares::operation_id(&tx).await.unwrap();
         send.send((tx.query_one("SELECT pg_backend_pid() AS pid", &[]).await.unwrap().get::<_, i32>("pid"), op)).unwrap();
         let mut out = Outbox::<()>::default();
-        assert!(dividends::payout_core(&tx, &mut out, op, ceo, issuer, 10.0, 1).await.is_err());
+        assert!(dividends::payout_core(&tx, &mut out, op, ceo, issuer, true, 10.0, 1).await.is_err());
         assert!(out.into_entries().is_empty());
         tx.rollback().await.unwrap();
     });

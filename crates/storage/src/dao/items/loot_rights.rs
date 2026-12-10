@@ -129,6 +129,14 @@ pub async fn root(ex: &(impl Executor + ?Sized), id: i64) -> Result<Option<Posit
         .as_ref().map(positioned))
 }
 
+/// Lock the complete requested root set once in ascending item order. Missing
+/// or non-positioned rows are omitted; callers reject an incomplete batch.
+pub async fn roots_for_update(ex: &(impl Executor + ?Sized), ids: &[i64]) -> Result<Vec<PositionedRoot>, Error> {
+    if ids.is_empty() { return Ok(Vec::new()); }
+    let rows = ex.query(&format!("{POSITIONED} AND i.flag_id = 0 AND i.item_id = ANY($1) ORDER BY i.item_id FOR UPDATE OF i"), &[&ids]).await?;
+    Ok(rows.iter().map(positioned).collect())
+}
+
 /// Every positioned singleton root in one system with its rights row.
 /// Cold loading reads them once; the service filters the applicable groups
 /// from static data.

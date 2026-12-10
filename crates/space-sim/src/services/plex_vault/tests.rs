@@ -23,7 +23,7 @@ async fn committed_change_notifies_bound_apps_and_rollback_stays_silent() {
     let register = |character: i64, user: i64| {
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
         world.register_pilot(character, tx);
-        world.set_online_session(character, Some(OnlineSession { character_id: character, user_id: Some(user), session_id: 1, ship_id: None, station_id: None, system_id: None, corporation_id: None, alliance_id: None, faction_id: None, fleet_id: None, role: 0, corporation_role: 0 }));
+        world.set_online_session(character, Some(OnlineSession { corp_account_key: None, character_id: character, user_id: Some(user), session_id: 1, ship_id: None, station_id: None, system_id: None, corporation_id: None, alliance_id: None, faction_id: None, fleet_id: None, role: 0, corporation_role: 0 }));
         rx
     };
     let mut macho = register(character, user);

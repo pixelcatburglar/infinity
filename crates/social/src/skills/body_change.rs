@@ -32,7 +32,7 @@ pub async fn begin_tx(ex: &(impl SkillExecutor + ?Sized), outbox: &mut impl Skil
 /// Finish after the body mutations, with the same locks and timestamp as `begin_tx`.
 /// Notifications are queued in the transaction and dispatched by the caller.
 pub async fn finish_tx<O: SkillEffects>(ex: &(impl SkillExecutor + ?Sized), outbox: &mut O, sde: &Arc<Sde>, fences: &O::Fences, owner: i64, now: i64, mut change: BodyChange, implants_changed: bool, boosters_changed: bool) -> Result<(), CallError> {
-    training::retime_after_change_tx(ex, sde, owner, now, &change.before, &mut change.progress).await?;
+    training::retime_after_change_tx(ex, outbox, sde, owner, now, &change.before, &mut change.progress).await?;
     change.progress.brain_changed |= implants_changed || boosters_changed;
     change.progress.boosters_changed |= boosters_changed;
     if boosters_changed {

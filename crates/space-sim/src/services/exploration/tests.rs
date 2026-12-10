@@ -2,8 +2,7 @@ use super::*;
 mod npc_sleep;
 
 pub(in crate::services) async fn hacking_site(db: &Db, system: i64, container: i64) -> i64 {
-    let mut site = new_site(system, [0.0; 3], Kind::Signature, STRENGTH_RADAR, 1.0, &mut HashSet::new());
-    site.id = infinity_storage::dao::exploration::next_site_id(db).await.unwrap();
+    let mut site = new_site(infinity_storage::dao::exploration::next_site_id(db).await.unwrap(), system, [0.0; 3], Kind::Signature, STRENGTH_RADAR, 1.0, &mut HashSet::new());
     site.containers = Some(vec![container]);
     save_site(db, &site).await.unwrap();
     let id = site.id;
@@ -17,7 +16,7 @@ pub(in crate::services) async fn remove_hacking_site(db: &Db, id: i64) {
 }
 
 fn site(pos: infinity_core::vector::V3, ease: f64) -> Site {
-    new_site(1, pos, Kind::Signature, STRENGTH_ALL, ease, &mut HashSet::new())
+    new_site(1, 1, pos, Kind::Signature, STRENGTH_ALL, ease, &mut HashSet::new())
 }
 
 #[tokio::test]
@@ -95,8 +94,7 @@ async fn hacked_empty_containers_journal_once_and_preserve_claims() {
     let system = owner.character * 100 + 90;
     let a = infinity_storage::dao::exploration::insert_container(&db, 1, system, [0.0; 3]).await.unwrap();
     let b = infinity_storage::dao::exploration::insert_container(&db, 1, system, [0.0; 3]).await.unwrap();
-    let mut site = new_site(system, [0.0; 3], Kind::Signature, STRENGTH_RADAR, 1.0, &mut HashSet::new());
-    site.id = infinity_storage::dao::exploration::next_site_id(&db).await.unwrap();
+    let mut site = new_site(infinity_storage::dao::exploration::next_site_id(&db).await.unwrap(), system, [0.0; 3], Kind::Signature, STRENGTH_RADAR, 1.0, &mut HashSet::new());
     site.containers = Some(vec![a, b]);
     save_site(&db, &site).await.unwrap();
     state().sites.insert(site.id, site.clone());
@@ -135,8 +133,7 @@ async fn distinct_hackers_race_empty_and_nonempty_containers() {
     let full = infinity_storage::dao::exploration::insert_container(&db, 1, system, [0.0; 3]).await.unwrap();
     let ship = infinity_storage::dao::exploration::insert_container(&db, 1, system, [0.0; 3]).await.unwrap();
     infinity_storage::dao::exploration::insert_loot(&db, 1, full, 1).await.unwrap();
-    let mut site = new_site(system, [0.0; 3], Kind::Signature, STRENGTH_RADAR, 1.0, &mut HashSet::new());
-    site.id = infinity_storage::dao::exploration::next_site_id(&db).await.unwrap();
+    let mut site = new_site(infinity_storage::dao::exploration::next_site_id(&db).await.unwrap(), system, [0.0; 3], Kind::Signature, STRENGTH_RADAR, 1.0, &mut HashSet::new());
     site.archetype = Some(45);
     site.containers = Some(vec![empty, full]);
     save_site(&db, &site).await.unwrap();
@@ -197,8 +194,7 @@ async fn hack_postclaim_error_and_stale_membership_do_not_publish() {
     let system = owner.character * 100 + 94;
     let container = infinity_storage::dao::exploration::insert_container(&db, 1, system, [0.0; 3]).await.unwrap();
     infinity_storage::dao::exploration::insert_loot(&db, 1, container, 1).await.unwrap();
-    let mut site = new_site(system, [0.0; 3], Kind::Signature, STRENGTH_ALL, 1.0, &mut HashSet::new());
-    site.id = infinity_storage::dao::exploration::next_site_id(&db).await.unwrap();
+    let mut site = new_site(infinity_storage::dao::exploration::next_site_id(&db).await.unwrap(), system, [0.0; 3], Kind::Signature, STRENGTH_ALL, 1.0, &mut HashSet::new());
     site.containers = Some(vec![container]);
     save_site(&db, &site).await.unwrap();
     let id = site.id;
@@ -257,15 +253,15 @@ async fn gm_site_alias_lists_real_ids_and_classes() {
     ];
     let mut taken = HashSet::new();
     let (mut expected, mut sites): (Vec<String>, Vec<Site>) = cases.iter().enumerate().map(|(i, (kind, attr, archetype, what))| {
-        let mut s = new_site(system, [0.0; 3], *kind, *attr, 1.0, &mut taken);
-        s.id = base + i as i64; s.target = format!("GM-{i}"); s.archetype = *archetype;
+        let mut s = new_site(base + i as i64, system, [0.0; 3], *kind, *attr, 1.0, &mut taken);
+        s.target = format!("GM-{i}"); s.archetype = *archetype;
         let label = if *kind == Kind::Anomaly { messages::gm::GM_SITE_ANOMALY } else { messages::gm::GM_SITE_SIGNATURE };
         (messages::gm::gm_site_row_strength(s.id, &s.target, label, *what, "", (*kind == Kind::Signature).then_some(s.ease * PERCENT_SCALE)), s)
     }).unzip();
     sites[3].wormhole = Some(Wormhole { type_id: 30831, dest_system: base + 90, dest_class: 3, other: base + 91, born: 1, life_minutes: 60.0, mass_max: 1.0, mass_used: 0.0, jump_mass: 1.0, nebula: 0 });
     let w = sites[3].wormhole.as_ref().unwrap();
     expected[3] = messages::gm::gm_site_row_strength(sites[3].id, &sites[3].target, messages::gm::GM_SITE_SIGNATURE, &messages::gm::gm_wormhole_site(w.type_id, w.dest_system, w.dest_class), "", Some(PERCENT_SCALE));
-    let alien = { let mut s = new_site(system + 1, [0.0; 3], Kind::Signature, STRENGTH_ALL, 1.0, &mut taken); s.id = base + 99; s.target = "ALIEN".into(); s };
+    let alien = { let mut s = new_site(base + 99, system + 1, [0.0; 3], Kind::Signature, STRENGTH_ALL, 1.0, &mut taken); s.target = "ALIEN".into(); s };
     let scenario_db = db.clone();
     let result = tokio::spawn(async move {
         { let mut st = state(); st.loaded.insert(system); for s in sites.into_iter().chain([alien]) { st.sites.insert(s.id, s); } }
@@ -277,7 +273,7 @@ async fn gm_site_alias_lists_real_ids_and_classes() {
         let text = rpc(&mut client, "/sites").await.unwrap().as_text().unwrap().into_owned();
         assert_eq!(text, expected.join("\n"));
         assert_eq!(text.as_str(), rpc(&mut client, "/sigs").await.unwrap().as_text().unwrap().as_ref());
-        for i in 9..51 { let mut s = new_site(system, [0.0; 3], Kind::Signature, STRENGTH_ALL, 1.0, &mut taken); s.id = base + i as i64; expected.push(messages::gm::gm_site_row_strength(s.id, &s.target, messages::gm::GM_SITE_SIGNATURE, messages::gm::GM_SITE_COMBAT, "", Some(PERCENT_SCALE))); state().sites.insert(s.id, s); }
+        for i in 9..51 { let s = new_site(base + i as i64, system, [0.0; 3], Kind::Signature, STRENGTH_ALL, 1.0, &mut taken); expected.push(messages::gm::gm_site_row_strength(s.id, &s.target, messages::gm::GM_SITE_SIGNATURE, messages::gm::GM_SITE_COMBAT, "", Some(PERCENT_SCALE))); state().sites.insert(s.id, s); }
         expected.sort();
         let shown = format!("{}\n{}", expected[..50].join("\n"), messages::gm::gm_rows_truncated(1));
         for line in ["/sites", "/sigs"] { assert_eq!(rpc(&mut client, line).await.unwrap().as_text().unwrap().as_ref(), shown.as_str()); }

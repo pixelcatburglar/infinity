@@ -12,7 +12,7 @@ pub async fn requirement_stacks(
     ex: &(impl Executor + ?Sized), sde: &Sde, owner_id: i64, location_id: i64, type_ids: &[i32],
 ) -> Result<Vec<Item>, crate::Error> {
     let rows = ex.query(
-        "SELECT item_id, type_id, owner_id, location_id, flag_id, quantity, singleton, custom_info FROM game.items WHERE owner_id = $1 AND location_id = $2 AND flag_id = $3 AND NOT singleton AND type_id = ANY($4) ORDER BY item_id",
+        "SELECT item_id, type_id, owner_id, location_id, flag_id, quantity, singleton, custom_info, (SELECT bound_owner_id FROM game.item_soul_bindings b WHERE b.item_id = game.items.item_id) AS binding_owner FROM game.items WHERE owner_id = $1 AND location_id = $2 AND flag_id = $3 AND NOT singleton AND type_id = ANY($4) ORDER BY item_id FOR UPDATE",
         &[&owner_id, &location_id, &FLAG_HANGAR, &type_ids],
     ).await?;
     Ok(rows.iter().map(|row| {
@@ -25,6 +25,7 @@ pub async fn requirement_stacks(
             group_id: i64::from(data.and_then(|t| t.group_id).unwrap_or(0)),
             category_id: i64::from(data.and_then(|t| t.category_id).unwrap_or(0)),
             custom_info: row.get("custom_info"),
+            binding_owner: row.get("binding_owner"),
         }
     }).collect())
 }

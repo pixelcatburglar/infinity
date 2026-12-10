@@ -10,9 +10,13 @@
 //! are not modelled and that query uses no data or space state.
 //! Fleet bridge commands retain their distinct beacon tuples and use the
 //! live portal lifecycle plus the shared travel settlement.
+//! Secure-container info reads the live actor's FILETIME deadline without
+//! ownership, password access, persistence reads or lifetime renewal.
 use super::*;
 use crate::client::short;
 use tracing::warn;
+
+mod container_expiry;
 
 fn wants_fleet(call: &Call<'_>) -> bool {
     call.kwargs.get("fleet").is_some_and(|v| matches!(v, Value::Bool(true)) || v.as_int().is_some_and(|i| i != 0))
@@ -25,13 +29,21 @@ async fn fleet_order(c: &Client, call: &Call<'_>) -> Result<Option<super::super:
         Ok(None)
     }
 }
-fn lifecycle_args<const N: usize>(c: &Client, call: &Call<'_>) -> Result<[i64; N], CallError> {
+fn space_binding(c: &Client, call: &Call<'_>) -> Result<(), CallError> {
     let invalid = || infinity_service::call::notify_error(infinity_core::messages::STRUCTURE_OPERATION_INVALID);
     let system = c.session.int("solarsystemid").ok_or_else(invalid)?;
     if !call.bound || c.session.int("stationid").is_some()
         || !matches!(call.bind_params, Some(Value::Int(id)) if *id == system)
-        || !(matches!(call.kwargs, Value::None) || matches!(call.kwargs, Value::Dict(v) if v.is_empty()))
-        || call.args.len() != N { return Err(invalid()); }
+        || !(matches!(call.kwargs, Value::None) || matches!(call.kwargs, Value::Dict(v) if v.is_empty())) {
+        return Err(invalid());
+    }
+    Ok(())
+}
+
+fn lifecycle_args<const N: usize>(c: &Client, call: &Call<'_>) -> Result<[i64; N], CallError> {
+    let invalid = || infinity_service::call::notify_error(infinity_core::messages::STRUCTURE_OPERATION_INVALID);
+    space_binding(c, call)?;
+    if call.args.len() != N { return Err(invalid()); }
     let mut ids = [0; N];
     for (id, value) in ids.iter_mut().zip(call.args) {
         match value { Value::Int(value) if *value > 0 => *id = *value, _ => return Err(invalid()) }
@@ -45,7 +57,13 @@ async fn lifecycle_command(c: &Client, call: &Call<'_>) -> CallResult {
     match call.method {
         "CmdTransferCorpAssetOwnership" => {
             let [item, old_owner, new_owner] = lifecycle_args(c, call)?;
-            crate::services::sovereignty::lifecycle::transfer(resources, identity, item, old_owner, new_owner).await?;
+            if infinity_storage::dao::skyhooks::read(&c.db, item).await.map_err(infinity_service::call::db_err)?.is_some() {
+                crate::services::skyhooks::ownership::transfer(
+                    crate::services::skyhooks::rpc::resources(c), identity, item, old_owner, new_owner,
+                ).await?;
+            } else {
+                crate::services::sovereignty::lifecycle::transfer(resources, identity, item, old_owner, new_owner).await?;
+            }
         }
         _ => {
             let [item] = lifecycle_args(c, call)?;
@@ -54,6 +72,20 @@ async fn lifecycle_command(c: &Client, call: &Call<'_>) -> CallResult {
     }
     Ok(Value::None)
 }
+async fn skyhook_component(c: &mut Client, call: &Call<'_>) -> CallResult {
+    space_binding(c, call)?;
+    let invalid = || infinity_service::call::notify_error(infinity_core::messages::STRUCTURE_OPERATION_INVALID);
+    let [Value::Int(item), component, method, args @ ..] = call.args else { return Err(invalid()) };
+    if *item <= 0 { return Err(invalid()); }
+    let component=component.as_text().ok_or_else(invalid)?;
+    let method=method.as_text().ok_or_else(invalid)?;
+    if component.as_ref()=="mercenaryDen" {
+        crate::services::mercenary_dens::components::call(c,*item,&component,&method,args).await
+    } else {
+        crate::services::skyhooks::components::call(c,*item,&component,&method,args).await
+    }
+}
+
 
 
 pub(crate) async fn stop(identity: &Identity, world: &space::World, space_system: Option<i64>) -> CallResult {
@@ -123,7 +155,12 @@ pub(crate) async fn warp_to_ball(
 pub(super) async fn dispatch(c: &mut Client, call: &Call<'_>) -> Option<CallResult> {
     let a = call.args;
     Some(match (call.service, call.method) {
+        ("beyonce", "GetContainerExpiryDate") => container_expiry::get(c, call).await,
         ("beyonce", "CmdTransferCorpAssetOwnership" | "CmdSelfDestructStructure" | "CmdAbortSelfDestructStructure") => lifecycle_command(c, call).await,
+        ("beyonce", "CallComponentFromClient") if a.get(1).and_then(Value::as_text)
+            .is_some_and(|component| component.as_ref() == "microJumpDriver") => deployables::micro_jump::call(c, call).await,
+        ("beyonce", "CallComponentFromClient") if a.get(1).and_then(Value::as_text)
+            .is_some_and(|component| matches!(component.as_ref(), "orbitalSkyhook" | "linkWithShip" | "mercenaryDen")) => skyhook_component(c, call).await,
         ("beyonce", "GetOperationSpawnpointPosition") => Err(infinity_service::call::notify_error(infinity_core::messages::npe::OPERATION_SITE_UNAVAILABLE)),
         ("beyonce", "BookmarkLocation") => super::super::bookmarks::beyonce::space_location(c, call).await,
         ("beyonce", "BookmarkScanResult") => super::super::bookmarks::beyonce::scan_result(c, call).await,
@@ -144,7 +181,7 @@ pub(super) async fn dispatch(c: &mut Client, call: &Call<'_>) -> Option<CallResu
                 return Some(Err(infinity_service::call::notify_error(infinity_core::messages::ITEM_NOT_AT_ORIGINAL_LOCATION)));
             };
             if ids.is_empty() { return Some(Err(infinity_service::call::notify_error(infinity_core::messages::ITEM_NOT_AT_ORIGINAL_LOCATION))); }
-            crate::services::crimewatch::loot::abandon(&Identity::from_session(&c.session), &c.db, &c.world, &c.sde, ids)
+            crate::services::crimewatch::loot::abandon(&Identity::from_session(&c.session), c.session.sid, &c.db, &c.world, &c.sde, ids)
                 .await.map(|_| Value::None)
         }
         ("beyonce", "UpdateStateRequest") => send_state(c).await.map(|_| Value::None),
@@ -187,6 +224,12 @@ pub(super) async fn dispatch(c: &mut Client, call: &Call<'_>) -> Option<CallResu
                 orbit(&identity, &c.world, system, target, range).await
             } else {
                 follow_ball(&identity, &c.world, system, target, range).await
+            }
+        }
+        ("beyonce", "CmdWarpToStuff") if a.first().and_then(|v| v.as_text()).as_deref() == Some("externalDungeon") => {
+            match a.get(1) {
+                Some(identifier) => crate::services::exploration::dungeons::instances::warp(c, identifier).await,
+                None => Err(notify_error(infinity_core::messages::exploration::GATE_UNAVAILABLE)),
             }
         }
         ("beyonce", "CmdWarpToStuff") if a.first().and_then(|v| v.as_text()).as_deref() == Some("scan") => {

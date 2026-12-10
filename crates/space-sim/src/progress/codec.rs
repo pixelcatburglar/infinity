@@ -10,6 +10,10 @@ use std::collections::HashSet;
 pub(crate) const SCHEMA_VERSION: i32 = 3;
 
 fn validate(event: &GameEvent) -> anyhow::Result<()> {
+    crate::lua::events::achievements::validate(event)?;
+    if let Some(time) = crate::lua::events::operations::occurred_at(event) {
+        anyhow::ensure!(time > 0, "invalid operation occurrence time");
+    }
     if crate::lua::events::combat::kind(event).is_some() {
         return crate::lua::events::combat::validate(event);
     }
@@ -17,6 +21,25 @@ fn validate(event: &GameEvent) -> anyhow::Result<()> {
         return crate::lua::events::goals::validate(event);
     }
     match event {
+        GameEvent::MiningCyclesCompleted { cycle_count, .. } => {
+            anyhow::ensure!(*cycle_count > 0, "invalid completed mining cycle count");
+            Ok(())
+        }
+        GameEvent::MiningLaserActivated { activation_count, .. } => {
+            anyhow::ensure!(*activation_count > 0, "invalid mining activation count");
+            Ok(())
+        }
+        GameEvent::ChargesLoaded { quantity, .. } => {
+            anyhow::ensure!(*quantity > 0, "invalid loaded charge quantity");
+            Ok(())
+        }
+        GameEvent::WarpCompleted { char_id, ship_id, ship_type_id, system_id, occurred_at, context } => {
+            anyhow::ensure!(*char_id > 0 && *ship_id > 0 && *ship_type_id > 0 && *system_id > 0 && *occurred_at > 0
+                && context.ship_id == Some(*ship_id) && context.ship_type_id == Some(*ship_type_id)
+                && context.system_id == Some(*system_id) && context.station_id.is_none()
+                && context.origin == FactOrigin::Natural, "invalid completed warp");
+            Ok(())
+        }
         GameEvent::OreMined { slices, .. } | GameEvent::GasHarvested { slices, .. } => {
             anyhow::ensure!(!slices.is_empty(), "empty mining event");
             let mut quantity = 0_i64;

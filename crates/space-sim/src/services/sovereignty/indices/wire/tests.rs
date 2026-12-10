@@ -64,10 +64,10 @@ async fn export_sovereignty_index_client_samples() {
         content_version: "test".into(), self_destruct_due_at: None, self_destruct_actor: None },
         type_id: 1, owner_id: 103, x: None, y: None, z: None };
     let structure = crate::services::sovereignty::wire::structures;
-    let available = structure(std::slice::from_ref(&hub), &[], Some(std::slice::from_ref(&zero))).unwrap();
-    let unavailable = structure(std::slice::from_ref(&hub), &[], None).unwrap();
+    let available = structure(std::slice::from_ref(&hub), &[], Some(std::slice::from_ref(&zero)), &[], &[]).unwrap();
+    let unavailable = structure(std::slice::from_ref(&hub), &[], None, &[], &[]).unwrap();
     let mut bad = zero.clone(); bad.defense_multiplier = f64::NAN;
-    assert!(structure(std::slice::from_ref(&hub), &[], Some(&[bad])).is_err());
+    assert!(structure(std::slice::from_ref(&hub), &[], Some(&[bad]), &[], &[]).is_err());
     let Value::Dict(entries) = development_system(&v, compiled) else { panic!("expected dict") };
     assert_eq!(entries.len(), 3);
     assert_eq!(entries[0].0, Value::Int(compiled.military_attribute));
@@ -140,7 +140,7 @@ async fn export_sovereignty_index_client_samples() {
             activation_ordinal: 1, trend_start_at: now - now.rem_euclid(compiled.decay_interval_ticks),
             military_trend_base: 0.0, industrial_trend_base: 0.0, tail: None };
         let policy = PolicyRow { alliance_id: 104, current_capital_system: capital.then_some(system_id),
-            last_capital_changed_at: None, capital_lost_at: None, capital_change_not_before: None, revision: 1 };
+            last_capital_changed_at: None, capital_lost_at: None, capital_change_not_before: None, revision: 1, ..Default::default() };
         let projected = rules::project(Some(&row), Some(&system), Some(&policy), &history, system_id, now).unwrap();
         multipliers.push(serde_json::json!({"military":projected.military.level, "industrial":projected.industrial.level,
             "strategic":projected.strategic.level, "capital":capital, "defense_multiplier":projected.defense_multiplier}));

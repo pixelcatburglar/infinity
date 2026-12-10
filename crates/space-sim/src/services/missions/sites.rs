@@ -162,3 +162,6 @@ pub(super) async fn objective_done(c: &Client, m: &Mission) -> bool {
 
 #[cfg(all(test, feature = "tests-content"))]
 mod tests;
+
+#[cfg(all(test, feature = "tests-social"))]
+pub(super) mod project_fixture;

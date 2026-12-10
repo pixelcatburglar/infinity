@@ -5,6 +5,8 @@ use crate::Executor;
 use crate::Error;
 use tokio_postgres::Row;
 
+pub mod corporations;
+
 #[derive(Clone)]
 pub struct Group {
     pub group_id: i64, pub creator_id: i64, pub name: String, pub description: String,

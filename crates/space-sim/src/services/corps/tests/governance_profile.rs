@@ -5,7 +5,7 @@ use marshal::Value;
 async fn update(client: &mut crate::client::Client, corp: i64, method: &str, args: &[Value]) -> infinity_service::call::CallResult {
     let kwargs = Value::Dict(vec![]);
     let binding = Value::Int(corp);
-    let call = infinity_service::call::Call { service: "corpRegistry", method, args, kwargs: &kwargs, bound: true, bind_params: Some(&binding) };
+    let call = infinity_service::call::Call { request: None, service: "corpRegistry", method, args, kwargs: &kwargs, bound: true, bind_params: Some(&binding) };
     super::super::dispatch(client, &call).await.unwrap()
 }
 

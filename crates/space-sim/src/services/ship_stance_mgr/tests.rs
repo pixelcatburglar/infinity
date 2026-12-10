@@ -6,7 +6,7 @@ use infinity_core::consts::{FLAG_HANGAR, FLAG_HIDDEN_MODIFIERS, IX_LOCATION_ID};
 use tokio::sync::mpsc::unbounded_channel;
 
 fn call<'a>(args: &'a [Value], kwargs: &'a Value) -> Call<'a> {
-    Call { service: "shipStanceMgr", method: "SetShipStance", args, kwargs, bound: false, bind_params: None }
+    Call { request: None, service: "shipStanceMgr", method: "SetShipStance", args, kwargs, bound: false, bind_params: None }
 }
 fn refused(result: CallResult, text: &str) {
     match result { Err(CallError::User { dict, .. }) => assert_eq!(dict, vec![("notify".into(), Value::unicode(text))]), other => panic!("expected refusal, got {other:?}") }
@@ -22,7 +22,7 @@ async fn docked() -> (crate::db::Db, Client, fixture::Fixture, i64, i64) {
     c.session.apply(vec![("charid", Value::Int(actor.character)), ("stationid", Value::Int(station)), ("shipid", Value::Int(ship))]);
     let bind = Value::tuple([Value::Int(ship)]);
     let init_kwargs = Value::Dict(vec![(Value::str("flag"), Value::Int(i64::from(FLAG_HIDDEN_MODIFIERS)))]);
-    let initialize = Call { service: "invInventory", method: "List", args: &[], kwargs: &init_kwargs, bound: true, bind_params: Some(&bind) };
+    let initialize = Call { request: None, service: "invInventory", method: "List", args: &[], kwargs: &init_kwargs, bound: true, bind_params: Some(&bind) };
     crate::services::dispatch(&mut c, &initialize).await.unwrap();
     (db, c, actor, ship, station)
 }

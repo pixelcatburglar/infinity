@@ -1,7 +1,9 @@
 //! Active character membership and organization from `game.characters`, corporations
 //! and alliances, excluding deleted characters and deleted game organizations.
-//! This DAO has no direct client mirror or wire contract; owning services supply those.
-//! Membership policy, transactions, refusals, notifications and World are caller concerns.
+//! Batch organization details serve `charMgr.GetOrganizationInfoForCharacters`
+//! for `local_chat/channel_controller.py`.
+//! NPC corporation IDs survive absent player-corporation rows. No militia enrollment
+//! is modeled here; wire values, transactions and notifications remain caller concerns.
 
 use crate::Executor;
 use crate::Error;
@@ -39,4 +41,34 @@ pub async fn organization(ex: &(impl Executor + ?Sized), character_id: i64) -> R
 pub async fn organizations(ex: &(impl Executor + ?Sized), ids: &[i64]) -> Result<std::collections::HashMap<i64, i64>, Error> {
     let rows = ex.query("SELECT ch.character_id, ch.corporation_id FROM game.characters ch LEFT JOIN game.corporations co ON co.corporation_id = ch.corporation_id WHERE ch.character_id = ANY($1) AND NOT ch.deleted AND (co.corporation_id IS NULL OR NOT co.deleted)", &[&ids]).await?;
     Ok(rows.iter().map(|row| (row.get("character_id"), row.get("corporation_id"))).collect())
+}
+
+pub struct OrganizationInfo {
+    pub character_id: i64,
+    pub corporation_id: i64,
+    pub alliance_id: Option<i64>,
+}
+
+impl OrganizationInfo {
+    fn from_row(row: &tokio_postgres::Row) -> Self {
+        Self {
+            character_id: row.get("character_id"),
+            corporation_id: row.get("corporation_id"),
+            alliance_id: row.get("alliance_id"),
+        }
+    }
+}
+
+/// Current organization details, with the same deletion rules as `organization`.
+pub async fn organization_info(ex: &(impl Executor + ?Sized), ids: &[i64]) -> Result<Vec<OrganizationInfo>, Error> {
+    let rows = ex.query(
+        "SELECT ch.character_id, ch.corporation_id, a.alliance_id
+         FROM game.characters ch
+         LEFT JOIN game.corporations co ON co.corporation_id = ch.corporation_id
+         LEFT JOIN game.alliances a ON a.alliance_id = co.alliance_id AND NOT a.deleted
+         WHERE ch.character_id = ANY($1::bigint[]) AND NOT ch.deleted
+           AND (co.corporation_id IS NULL OR NOT co.deleted)",
+        &[&ids],
+    ).await?;
+    Ok(rows.iter().map(OrganizationInfo::from_row).collect())
 }

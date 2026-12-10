@@ -44,14 +44,10 @@ pub const FLEET_LEADER_REQUIRED_TO_RENAME_WING_OR_SQUAD: &str = "只有舰队指
 pub const INVALID_REQUEST: &str = "舰队请求无效。";
 /// Fleet leader authority required.
 pub const LEADER_REQUIRED: &str = "只有舰队指挥官才能执行此操作。";
-/// Fleet setups are not supported.
-pub const LOAD_SETUP_UNSUPPORTED: &str = "暂不支持加载舰队配置。";
 /// Fleet warp authority required.
 pub const WARP_NOT_AUTHORIZED: &str = "你无权发起此次舰队跃迁。";
 /// Fleet advertisement unavailable.
 pub const AD_NOT_AVAILABLE: &str = "该舰队招募广告不可用。";
-/// Arrangement cannot automatically remove unmatched members.
-pub const ARRANGE_REMOVAL_UNSUPPORTED: &str = "无法自动移除不符合条件的成员，请手动调动或移除。";
 /// Fleet invitation question.
 pub fn fleet_invitation(name: &str) -> String { format!("{name}邀请你加入舰队。是否接受？") }
 /// Default fleet wing name.

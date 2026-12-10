@@ -5,17 +5,20 @@
 //!
 //! Destination queries apply the same authorization and eligibility checks as
 //! opening, without reserving anything; opening checks the current state again.
-//! Authorized, reachable ordinary direct-list crates are opened transactionally:
-//! source quantities are consumed, rewards are created at the destination, and
-//! durable receipts are recorded in `game.crate_rewards`. `ClaimLoot` only
-//! acknowledges a matching receipt; it neither creates nor moves items.
-//! Custom opening and special rewards such as skill bundles and fittings are
-//! unsupported.
+//! Authorized, reachable direct-list crates and complete docked native choice
+//! crates open transactionally. Quantities, canonical reward bindings and durable
+//! `game.crate_openings` request receipts commit together. A replay returns the
+//! original rows without loading the source or notifying again. Internal calls
+//! without transport request identity retain one execution per call.
+//! `game.crate_rewards` supports optional `ClaimLoot` acknowledgement; rewards
+//! already exist when opening returns. Authored special entitlements survive the
+//! source crate and are consumed atomically with fitted assets or non-downgrading skills.
 
 mod catalogue;
 mod crate_service;
 mod opening;
 mod runtime;
+mod special;
 
 use crate::client::Client;
 use infinity_service::call::{Call, CallResult};

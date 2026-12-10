@@ -18,12 +18,12 @@ pub struct NewContract<'a> {
     pub assignee: i64,
     pub start: i64,
     pub end: i64,
-    pub price: f64,
-    pub reward: f64,
-    pub collateral: f64,
-    pub paid_deposit: f64,
-    pub auction_tax_rate: f64,
-    pub auction_tax_maximum: f64,
+    pub price: i128,
+    pub reward: i128,
+    pub collateral: i128,
+    pub paid_deposit: i128,
+    pub auction_tax_rate: i128,
+    pub auction_tax_maximum: i128,
     pub title: &'a str,
     pub description: &'a str,
     pub num_days: i32,
@@ -41,9 +41,13 @@ pub async fn insert(ex: &(impl Executor + ?Sized), c: &NewContract<'_>) -> Resul
     let row = ex.query_one(
         "INSERT INTO game.contracts (type, issuer_id, issuer_corp_id, assignee_id, start_station_id, end_station_id, price, reward,
             collateral, title, description, num_days, status, date_issued, date_expired, for_corp, issuer_wallet_key, issuer_hangar_flag, issuer_source_location,
-            paid_deposit, auction_tax_rate, auction_tax_maximum)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22) RETURNING contract_id",
-        &[&c.kind, &c.issuer, &c.issuer_corp, &c.assignee, &c.start, &c.end, &c.price, &c.reward, &c.collateral, &c.title, &c.description, &c.num_days, &c.status, &c.issued, &c.expires, &c.for_corp, &c.issuer_wallet_key, &c.issuer_hangar_flag, &c.issuer_source_location, &c.paid_deposit, &c.auction_tax_rate, &c.auction_tax_maximum],
+            paid_deposit, auction_tax_rate_millionths, auction_tax_maximum)
+         VALUES ($1, $2, $3, $4, $5, $6, $7::text::numeric, $8::text::numeric, $9::text::numeric, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20::text::numeric, $21::text::numeric, $22::text::numeric) RETURNING contract_id",
+        &[&c.kind, &c.issuer, &c.issuer_corp, &c.assignee, &c.start, &c.end,
+          &super::decimal(c.price)?, &super::decimal(c.reward)?, &super::decimal(c.collateral)?,
+          &c.title, &c.description, &c.num_days, &c.status, &c.issued, &c.expires,
+          &c.for_corp, &c.issuer_wallet_key, &c.issuer_hangar_flag, &c.issuer_source_location,
+          &super::decimal(c.paid_deposit)?, &c.auction_tax_rate.to_string(), &super::decimal(c.auction_tax_maximum)?],
     ).await?;
     Ok(ContractId::from_row(&row).contract_id)
 }
@@ -89,8 +93,8 @@ pub async fn clear_deposit(ex: &(impl Executor + ?Sized), id: i64) -> Result<u64
     ex.execute("UPDATE game.contracts SET paid_deposit = 0 WHERE contract_id = $1", &[&id]).await
 }
 
-pub async fn insert_bid(ex: &(impl Executor + ?Sized), id: i64, bidder: i64, wallet_key: i32, amount: f64, now: i64) -> Result<u64, Error> {
-    ex.execute("INSERT INTO game.contract_bids (contract_id, bidder_id, wallet_key, amount, date) VALUES ($1, $2, $3, $4, $5)", &[&id, &bidder, &wallet_key, &amount, &now]).await
+pub async fn insert_bid(ex: &(impl Executor + ?Sized), id: i64, bidder: i64, wallet_key: i32, amount: i128, now: i64) -> Result<u64, Error> {
+    ex.execute("INSERT INTO game.contract_bids (contract_id, bidder_id, wallet_key, amount, date) VALUES ($1, $2, $3, $4::text::numeric, $5)", &[&id, &bidder, &wallet_key, &super::decimal(amount)?, &now]).await
 }
 
 pub async fn expire_outstanding(ex: &(impl Executor + ?Sized), id: i64, observed_expiry: i64, now: i64, outstanding_status: i32) -> Result<bool, Error> {
@@ -100,5 +104,5 @@ pub async fn expire_outstanding(ex: &(impl Executor + ?Sized), id: i64, observed
 pub async fn expired_auctions_with_bids(ex: &(impl Executor + ?Sized), kind: i32, status: i32, now: i64) -> Result<Vec<super::Contract>, Error> {
     let where_sql = "c.type = $1 AND c.status = $2 AND c.date_expired <= $3 AND EXISTS (SELECT 1 FROM game.contract_bids b WHERE b.contract_id = c.contract_id)";
     let rows = ex.query(&format!("{} WHERE {where_sql} ORDER BY c.contract_id DESC LIMIT 1000", super::CONTRACT_SELECT), &[&kind, &status, &now]).await?;
-    Ok(rows.iter().map(super::Contract::from_row).collect())
+    rows.iter().map(super::Contract::from_row).collect()
 }

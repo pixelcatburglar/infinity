@@ -8,7 +8,7 @@ fn call<'a>(service: &'a str, method: &'a str, kwargs: &'a Value) -> Call<'a> {
 }
 
 fn call_args<'a>(service: &'a str, method: &'a str, args: &'a [Value], kwargs: &'a Value, bound: bool) -> Call<'a> {
-    Call { service, method, args, kwargs, bound, bind_params: None }
+    Call { request: None, service, method, args, kwargs, bound, bind_params: None }
 }
 
 #[test]
@@ -114,7 +114,7 @@ async fn real_dispatch_refusals_preserve_owner_other_and_connection() {
                     let before = (crate::dao::tests::structure_snapshot(&test_db, owner.character).await.unwrap(), crate::dao::tests::structure_snapshot(&test_db, other.character).await.unwrap());
                     let session: Vec<_> = client.session.attributes().map(|(k, v)| (k.to_owned(), v.clone())).collect();
                     let outbox = client.outbox.len();
-                    let c = Call { service: "essMgr", method, args: arguments, kwargs: kw, bound, bind_params: None };
+                    let c = Call { request: None, service: "essMgr", method, args: arguments, kwargs: kw, bound, bind_params: None };
                     refusal(services::dispatch(&mut client, &c).await.unwrap_err());
                     assert_eq!((crate::dao::tests::structure_snapshot(&test_db, owner.character).await.unwrap(), crate::dao::tests::structure_snapshot(&test_db, other.character).await.unwrap()), before);
                     assert_eq!(client.session.attributes().map(|(k, v)| (k.to_owned(), v.clone())).collect::<Vec<_>>(), session);

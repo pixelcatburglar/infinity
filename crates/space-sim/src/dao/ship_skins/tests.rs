@@ -17,7 +17,7 @@ async fn licenses_applications_guards_and_cascades() {
         let account: i64 = tx.query_one("INSERT INTO game.accounts (user_name,password_hash,role) VALUES ('skin-fixture-' || nextval('game.accounts_user_id_seq')::text,$1,0) RETURNING user_id", &[&&b"fixture"[..]]).await?.get("user_id");
         let character: i64 = tx.query_one("INSERT INTO game.characters (user_id,name,race_id,bloodline_id,gender_id,corporation_id) VALUES ($1,'skin-fixture-' || nextval('game.characters_character_id_seq')::text,1,1,1,1) RETURNING character_id", &[&account]).await?.get("character_id");
         let item_id: i64 = tx.query_one("INSERT INTO game.items (type_id,owner_id,location_id,flag_id,quantity,singleton) VALUES (1,$1,1,1,1,true) RETURNING item_id", &[&character]).await?.get("item_id");
-        let ship = Item { item_id, type_id: 1, owner_id: character, location_id: 1, flag_id: 1, quantity: 1, singleton: true, group_id: 1, category_id: 1, custom_info: None };
+        let ship = Item { item_id, type_id: 1, owner_id: character, location_id: 1, flag_id: 1, quantity: 1, singleton: true, group_id: 1, category_id: 1, custom_info: None, binding_owner: None };
         let now = 100_i64;
         assert!(insert_license(tx, character, 1, None).await?);
         assert!(!insert_license(tx, character, 1, Some(now)).await?);

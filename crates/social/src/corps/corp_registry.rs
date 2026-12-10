@@ -7,6 +7,8 @@ use std::sync::Arc;
 pub mod welcome_mail;
 pub mod dispatch;
 pub mod inputs;
+pub mod org_social;
+pub mod mail_settings;
 
 /// Open server application states used by the corporation UI.
 pub(super) const OPEN_APPLICATION: [i32; 3] = [APP_APPLIED, APP_ACCEPTED_BY_CORPORATION, APP_INVITED_BY_CORPORATION];

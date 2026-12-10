@@ -131,6 +131,9 @@ pub(in crate::services) async fn verify_closure<'tx>(
     ancestors.sort_unstable();
     ancestors.dedup();
     let captured = inventory_dao::descendants_and_ancestors(tx, &prepared.roots, &ancestors).await.map_err(db_err)?;
+    if infinity_storage::dao::skyhooks::custody(tx, &captured).await.map_err(db_err)?
+        || infinity_storage::dao::mercenary_dens::custody(tx, &captured).await.map_err(db_err)?
+        || infinity_storage::dao::sov_upgrades::custody(tx, &captured).await.map_err(db_err)? { return Err(refuse()); }
     let mut ship_ids = std::collections::BTreeSet::new();
     for item in &prepared.snapshots {
         if item.category_id == i64::from(CATEGORY_SHIP) {
@@ -223,6 +226,10 @@ pub(in crate::services) async fn verify_closure<'tx>(
         || a.type_id != b.type_id || a.singleton != b.singleton || a.quantity != b.quantity) {
         return Err(refuse());
     }
+    for item in &items {
+        super::audit::refuse_locked(tx, sde, item).await?;
+        super::audit::refuse_nonempty(tx, sde, item).await?;
+    }
     if let CustodyRule::GmDebris { system } = custody {
         // The selector bound each root to a live system ball; under the locks and
         // the freshly loaded rows every root must still be a singleton debris type
@@ -244,7 +251,7 @@ pub(in crate::services) async fn verify_closure<'tx>(
             return Err(refuse());
         }
     }
-    if !infinity_storage::dao::trades::reserved(tx, &closure).await.map_err(db_err)?.is_empty()
+    if !infinity_storage::dao::items::reservations::reserved(tx, &closure).await.map_err(db_err)?.is_empty()
         || infinity_storage::dao::industry::has_active_blueprint_job(tx, &closure).await.map_err(db_err)? {
         return Err(refuse());
     }

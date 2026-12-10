@@ -103,12 +103,14 @@ impl Interest {
 
 /// Celestial groups authorized for the always-present roster layer: suns,
 /// planets, moons, asteroid belt waypoints and stargates. NPC stations join
-/// by their group and loaded always-global sovereignty hubs by theirs;
-/// ores, NPCs and other structures are never promoted.
-const GLOBAL_GROUPS: [i32; 6] = [
+/// by their group, loaded always-global sovereignty Hubs by theirs, and
+/// server-spawned campaign nodes remain discoverable for direct warp.
+/// Ores, NPCs and other structures are never promoted.
+const GLOBAL_GROUPS: [i32; 7] = [
     infinity_core::consts::GROUP_SUN, infinity_core::consts::GROUP_PLANET,
     infinity_core::consts::GROUP_MOON, infinity_core::consts::GROUP_ASTEROID_BELT,
     infinity_core::consts::GROUP_STARGATE, infinity_core::consts::GROUP_SOVEREIGNTY_HUB,
+    infinity_core::consts::sovereignty::GROUP_SOVEREIGNTY_COMMAND_NODE,
 ];
 
 impl System {

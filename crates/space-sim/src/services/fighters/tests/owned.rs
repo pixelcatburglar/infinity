@@ -381,12 +381,12 @@ async fn lua_dispatched_load_uses_the_pinned_package_and_refuses_bad_kwargs() {
         let args = [marshal::Value::Int(carrier.source()), marshal::Value::Int(159)];
         let empty = marshal::Value::Dict(vec![]);
         let bad = marshal::Value::dict([("unexpected", marshal::Value::Bool(true))]);
-        let bad_call = infinity_service::call::Call { service: "fighterMgr", method: "LoadFightersToTube", args: &args, kwargs: &bad, bound: false, bind_params: None };
+        let bad_call = infinity_service::call::Call { request: None, service: "fighterMgr", method: "LoadFightersToTube", args: &args, kwargs: &bad, bound: false, bind_params: None };
         assert!(crate::lua::dispatch(&mut client, &bad_call).await.expect("fighter Load captured by Lua").is_err());
         let before = infinity_service::items::load_items(&carrier.db, &carrier.sde, infinity_storage::dao::items::loading::ItemQuery::Id(carrier.source())).await.unwrap().pop().unwrap().quantity;
         let job = super::super::lifecycle::job_id(carrier.ship, 159);
         assert_eq!(carrier.db.query_one("SELECT count(*) AS n FROM game.jobs WHERE job_id=$1", &[&job]).await.unwrap().get::<_, i64>("n"), 0);
-        let call = infinity_service::call::Call { service: "fighterMgr", method: "LoadFightersToTube", args: &args, kwargs: &empty, bound: false, bind_params: None };
+        let call = infinity_service::call::Call { request: None, service: "fighterMgr", method: "LoadFightersToTube", args: &args, kwargs: &empty, bound: false, bind_params: None };
         let result = crate::lua::dispatch(&mut client, &call).await.expect("fighter Load captured by Lua").unwrap();
         assert_eq!(result, marshal::Value::None);
         let tube = infinity_storage::dao::fighters::tubes::list(&carrier.db, carrier.ship).await.unwrap().pop().unwrap();
@@ -433,7 +433,7 @@ async fn lua_carrier_loop_lands_refuels_and_conserves_quantity() {
         let empty = Value::Dict(vec![]);
         let bad = Value::dict([("unexpected", Value::Bool(true))]);
         let args = [Value::Int(source), Value::Int(flag)];
-        let call = infinity_service::call::Call { service: "fighterMgr", method: "LoadFightersToTube", args: &args, kwargs: &bad, bound: false, bind_params: None };
+        let call = infinity_service::call::Call { request: None, service: "fighterMgr", method: "LoadFightersToTube", args: &args, kwargs: &bad, bound: false, bind_params: None };
         assert!(crate::lua::dispatch(&mut client, &call).await.unwrap().is_err());
         carrier.assert_untouched(carrier.owner).await;
         let call = infinity_service::call::Call { kwargs: &empty, ..call };
@@ -446,7 +446,7 @@ async fn lua_carrier_loop_lands_refuels_and_conserves_quantity() {
         let left = infinity_service::items::load_items(&carrier.db, &carrier.sde, infinity_storage::dao::items::loading::ItemQuery::Id(source)).await.unwrap().pop().unwrap().quantity;
         let count = before - left;
         assert!(count > 0 && left > 0);
-        let snapshot = infinity_service::call::Call { service: "fighterMgr", method: "GetFightersForShip", args: &[], kwargs: &empty, bound: false, bind_params: None };
+        let snapshot = infinity_service::call::Call { request: None, service: "fighterMgr", method: "GetFightersForShip", args: &[], kwargs: &empty, bound: false, bind_params: None };
         assert_eq!(crate::lua::dispatch(&mut client, &snapshot).await.unwrap().unwrap(), Value::Tuple(vec![Value::List(vec![crate::services::fighters::wire::row(flag, squadron, carrier.fighter_type, count)]), Value::List(vec![]), Value::Dict(vec![])]));
         let expected = vec![Value::Int(flag), Value::str(tube.phase.as_str()), Value::Int(tube.started_at.unwrap()), Value::Int(tube.deadline.unwrap()), Value::None];
         assert!(std::iter::from_fn(|| notices.try_recv().ok()).any(|(name, args)| name == "OnFighterTubeTaskStatus" && args == expected));
@@ -456,7 +456,7 @@ async fn lua_carrier_loop_lands_refuels_and_conserves_quantity() {
         assert_eq!(infinity_storage::dao::fighters::members::list(&carrier.db, squadron, loading.roster_generation).await.unwrap().len() as i64, count);
         assert_eq!(infinity_storage::dao::fighters::tubes::list(&carrier.db, carrier.ship).await.unwrap().pop().unwrap().phase, crate::space::fighters::tubes::READY);
         let args = [Value::List(vec![Value::Int(flag)])];
-        let call = infinity_service::call::Call { service: "fighterMgr", method: "LaunchFightersFromTubes", args: &args, kwargs: &empty, bound: false, bind_params: None };
+        let call = infinity_service::call::Call { request: None, service: "fighterMgr", method: "LaunchFightersFromTubes", args: &args, kwargs: &empty, bound: false, bind_params: None };
         assert_eq!(crate::lua::dispatch(&mut client, &call).await.unwrap().unwrap(), Value::Dict(vec![(Value::Int(flag), Value::None)]));
         assert_eq!(fixture::finish_task(&carrier, &world, flag).await.task, Task::Launch);
         let state = crate::lua::dispatch(&mut client, &snapshot).await.unwrap().unwrap();
@@ -481,7 +481,7 @@ async fn lua_carrier_loop_lands_refuels_and_conserves_quantity() {
         ] {
             let mut args = vec![Value::List(vec![Value::Int(squadron)]), Value::str(command)];
             args.extend(extra);
-            let call = infinity_service::call::Call { service: "fighterMgr", method: "ExecuteMovementCommandOnFighters", args: &args, kwargs: &empty, bound: false, bind_params: None };
+            let call = infinity_service::call::Call { request: None, service: "fighterMgr", method: "ExecuteMovementCommandOnFighters", args: &args, kwargs: &empty, bound: false, bind_params: None };
             let result = crate::lua::dispatch(&mut client, &call).await.unwrap();
             if let Err(error) = &result {
                 panic!("fighter movement command {command} args {args:?} refused with {error:?}");
@@ -495,7 +495,7 @@ async fn lua_carrier_loop_lands_refuels_and_conserves_quantity() {
             }).await.expect("fighter movement did not reach the actor");
         }
         let args = [Value::List(vec![Value::Int(squadron), Value::Int(source)]), Value::str("GOTO_POINT"), Value::Tuple(vec![Value::Float(200.0), Value::Float(0.0), Value::Float(0.0)])];
-        let call = infinity_service::call::Call { service: "fighterMgr", method: "ExecuteMovementCommandOnFighters", args: &args, kwargs: &empty, bound: false, bind_params: None };
+        let call = infinity_service::call::Call { request: None, service: "fighterMgr", method: "ExecuteMovementCommandOnFighters", args: &args, kwargs: &empty, bound: false, bind_params: None };
         assert!(crate::lua::dispatch(&mut client, &call).await.unwrap().is_err());
         assert!(world.with(carrier.system, move |system| system.ball(squadron).is_some_and(|ball| ball.mode == crate::space::MODE_STOP)).await.unwrap());
         let initial = infinity_storage::dao::fighters::abilities::member_states_read(&carrier.db, squadron, loading.roster_generation).await.unwrap();
@@ -503,7 +503,7 @@ async fn lua_carrier_loop_lands_refuels_and_conserves_quantity() {
         let tube_before = infinity_storage::dao::fighters::tubes::list(&carrier.db, carrier.ship).await.unwrap();
         let job_id = super::super::lifecycle::job_id(carrier.ship, flag as i32);
         let args = [Value::List(vec![Value::Int(source)])];
-        let call = infinity_service::call::Call { service: "fighterMgr", method: "RecallFightersToTubes", args: &args, kwargs: &empty, bound: false, bind_params: None };
+        let call = infinity_service::call::Call { request: None, service: "fighterMgr", method: "RecallFightersToTubes", args: &args, kwargs: &empty, bound: false, bind_params: None };
         match crate::lua::dispatch(&mut client, &call).await.unwrap().unwrap() {
             Value::Dict(results) => {
                 assert_eq!(results.len(), 1);
@@ -516,12 +516,12 @@ async fn lua_carrier_loop_lands_refuels_and_conserves_quantity() {
         assert!(carrier.db.query_opt("SELECT job_id FROM game.jobs WHERE job_id=$1", &[&job_id]).await.unwrap().is_none());
         assert_eq!(infinity_service::items::load_items(&carrier.db, &carrier.sde, infinity_storage::dao::items::loading::ItemQuery::Id(source)).await.unwrap().pop().unwrap().quantity, left);
         let args = [Value::List(vec![Value::Int(squadron)])];
-        let call = infinity_service::call::Call { service: "fighterMgr", method: "RecallFightersToTubes", args: &args, kwargs: &empty, bound: false, bind_params: None };
+        let call = infinity_service::call::Call { request: None, service: "fighterMgr", method: "RecallFightersToTubes", args: &args, kwargs: &empty, bound: false, bind_params: None };
         assert_eq!(crate::lua::dispatch(&mut client, &call).await.unwrap().unwrap(), Value::Dict(vec![(Value::Int(squadron), Value::None)]));
         let landing = wait_for_landing(&carrier, flag).await;
         let contact = landing.landing.as_ref().unwrap().contact;
         let args = [Value::List(vec![Value::Int(squadron)]), Value::str("STOP")];
-        let call = infinity_service::call::Call { service: "fighterMgr", method: "ExecuteMovementCommandOnFighters", args: &args, kwargs: &empty, bound: false, bind_params: None };
+        let call = infinity_service::call::Call { request: None, service: "fighterMgr", method: "ExecuteMovementCommandOnFighters", args: &args, kwargs: &empty, bound: false, bind_params: None };
         assert!(crate::lua::dispatch(&mut client, &call).await.unwrap().is_err());
         assert!(world.with(carrier.system, move |system| system.owns_contact(squadron, contact)).await.unwrap());
         assert_eq!(fixture::finish_task(&carrier, &world, flag).await, landing);
@@ -530,7 +530,7 @@ async fn lua_carrier_loop_lands_refuels_and_conserves_quantity() {
         assert_eq!(infinity_storage::dao::fighters::members::list(&carrier.db, squadron, loading.roster_generation).await.unwrap().len() as i64, count);
         assert_eq!(infinity_storage::dao::fighters::abilities::member_states_read(&carrier.db, squadron, loading.roster_generation).await.unwrap(), initial);
         let args = [Value::Int(flag)];
-        let call = infinity_service::call::Call { service: "fighterMgr", method: "UnloadTubeToFighterBay", args: &args, kwargs: &empty, bound: false, bind_params: None };
+        let call = infinity_service::call::Call { request: None, service: "fighterMgr", method: "UnloadTubeToFighterBay", args: &args, kwargs: &empty, bound: false, bind_params: None };
         assert_eq!(crate::lua::dispatch(&mut client, &call).await.unwrap().unwrap(), Value::None);
         assert_eq!(fixture::finish_task(&carrier, &world, flag).await.task, Task::Unload);
         let tube = infinity_storage::dao::fighters::tubes::list(&carrier.db, carrier.ship).await.unwrap().pop().unwrap();
@@ -580,7 +580,7 @@ async fn lua_rearm_quote_uses_actual_skill_and_rejects_forged_hull() {
         carrier.set_skill(skill, 0).await;
         let empty = Value::Dict(vec![]);
         let args = [Value::Int(i64::from(ship_type)), Value::Int(i64::from(fighter_type))];
-        let call = infinity_service::call::Call { service: "fighterMgr", method: "GetFighterAbilityRearmPerChargeBonusTime", args: &args, kwargs: &empty, bound: false, bind_params: None };
+        let call = infinity_service::call::Call { request: None, service: "fighterMgr", method: "GetFighterAbilityRearmPerChargeBonusTime", args: &args, kwargs: &empty, bound: false, bind_params: None };
         let untrained = crate::lua::dispatch(&mut client, &call).await.unwrap().unwrap();
         carrier.set_skill(skill, 1).await;
         let trained = crate::lua::dispatch(&mut client, &call).await.unwrap().unwrap();
@@ -614,7 +614,7 @@ async fn lua_rearm_quote_uses_actual_skill_and_rejects_forged_hull() {
         let _pilot = fixture::bind_launch_pilot(&world, &carrier, sender).await;
         let squadron = fixture::launch_in_space(&carrier, &world, 159).await;
         let quote_args = [Value::Int(i64::from(ship_type)), Value::Int(i64::from(fighter_type))];
-        let quote_call = infinity_service::call::Call { service: "fighterMgr", method: "GetFighterAbilityRearmPerChargeBonusTime", args: &quote_args, kwargs: &empty, bound: false, bind_params: None };
+        let quote_call = infinity_service::call::Call { request: None, service: "fighterMgr", method: "GetFighterAbilityRearmPerChargeBonusTime", args: &quote_args, kwargs: &empty, bound: false, bind_params: None };
         let Value::Float(quoted) = crate::lua::dispatch(&mut client, &quote_call).await.unwrap().unwrap() else { panic!("missing charged slot quote") };
         let spec = definitions.carrier.iter().find(|spec| spec.type_id == fighter_type).unwrap().clone();
         let sde = carrier.sde.clone();

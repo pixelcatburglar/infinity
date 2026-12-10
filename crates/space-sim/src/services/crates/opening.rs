@@ -1,28 +1,31 @@
-//! Ordinary crate destination queries and transactional opening for the client crate controller.
-//! Authorized shared sources preserve guest ownership until consumption; rewards go
-//! to the opener's station hangar or active ship cargo. Uses game.items and crate
-//! receipts; special and custom crate definitions remain unavailable.
-//! The open-reply reward rows are projected to the client display limit;
-//! inserted item quantities stay exact.
+//! Ordinary and native choice crate destination queries and atomic opening.
+//! Mirrors the client crate controllers using startup SDE, game.items, canonical
+//! instance bindings and crate receipts. Rewards go immediately to the opener's
+//! hangar or cargo; choices and authored special entitlements require docking.
+//! Exact request replays precede source loading and publish no duplicate effects.
 
 use crate::{client::Client, db::outbox::{dispatch_client, Outbox}, services::inventory::{self, access::Container, notifications::Audience, reachability::{Endpoint, Reachability}}};
-use infinity_service::{call::{CallError, CallResult}, identity::Identity};
+use infinity_service::{call::{CallError, CallResult, RequestKey}, identity::Identity};
 use infinity_storage::dao::items::loading::Item;
 use marshal::Value;
 
 struct Preparation {
     identity: Identity,
     item: Item,
-    rewards: Vec<(i32, i64)>,
+    rewards: Vec<infinity_sde::crates::Choice>,
     destination_location: i64,
     destination_flag: i32,
     reach: Reachability,
     container: Container,
 }
 
-async fn prepare(c: &Client, source_id: i64, amount: i32) -> Result<Preparation, CallError> {
+async fn prepare(c: &Client, source_id: i64, amount: i32, selected: Option<i32>, location_only: bool) -> Result<Preparation, CallError> {
     let identity = Identity { system_id: c.session.int("solarsystemid"), ..Identity::from_session(&c.session) };
-    let infinity_economy::crates::opening::Quote { item, rewards, destination_location, destination_flag } = infinity_economy::crates::opening::quote(&c.db, &c.sde, &identity, source_id, amount).await?;
+    let infinity_economy::crates::opening::Quote { item, rewards, destination_location, destination_flag } = if location_only {
+        infinity_economy::crates::opening::location_quote(&c.db, &c.sde, &identity, source_id).await?
+    } else {
+        infinity_economy::crates::opening::quote(&c.db, &c.sde, &identity, source_id, amount, selected).await?
+    };
     let endpoint = Endpoint { location: item.location_id, flag: item.flag_id };
     let destination_endpoint = Endpoint { location: destination_location, flag: destination_flag };
     let endpoints = [endpoint, destination_endpoint];
@@ -36,22 +39,53 @@ async fn prepare(c: &Client, source_id: i64, amount: i32) -> Result<Preparation,
 }
 
 pub(super) async fn location(c: &Client, source_id: i64) -> CallResult {
-    let prepared = prepare(c, source_id, 1).await?;
+    let prepared = prepare(c, source_id, 1, None, true).await?;
     Ok(Value::tuple([Value::Int(prepared.destination_location), Value::Int(i64::from(prepared.destination_flag))]))
 }
 
-pub(super) async fn open(c: &mut Client, source_id: i64, amount: i32, stack_response: bool) -> CallResult {
-    let Preparation { identity, item, rewards, destination_location, destination_flag, reach, container } = prepare(c, source_id, amount).await?;
+pub(super) async fn open(c: &mut Client, source_id: i64, amount: i32, stack_response: bool, selected: Option<i32>, request: Option<RequestKey>) -> CallResult {
+    // Internal calls without transport identity retain one execution per call.
+    let recipient = Identity::from_session(&c.session).char_id;
+    if recipient == 0 { return Err(super::invalid_source()); }
+    let replay_db = c.db.clone();
+    let replay = || infinity_economy::crates::opening::replay(&replay_db, recipient, request, source_id, amount, stack_response, selected);
+    {
+        let _market = infinity_economy::market::lock().await;
+        if let Some(reply) = replay().await? { return Ok(reply); }
+    }
+    let prepared = match prepare(c, source_id, amount, selected, false).await {
+        Ok(prepared) => prepared,
+        Err(error) => {
+            let _market = infinity_economy::market::lock().await;
+            return replay().await?.map_or(Err(error), Ok);
+        }
+    };
+    let Preparation { identity, item, rewards, destination_location, destination_flag, reach, container } = prepared;
     let ships: Vec<_> = identity.system_id.filter(|_| identity.station_id.is_none()).into_iter()
         .flat_map(|system| [item.location_id, destination_location].map(move |ship| (system, ship))).collect();
-    let armed = crate::services::combat::loaded::LoadedHolds::arm(&c.world, &ships, super::invalid_source()).await?;
+    // Arm must quiesce admitted finite work before acquiring the market guard.
+    let armed = match crate::services::combat::loaded::LoadedHolds::arm(&c.world, &ships, super::invalid_source()).await {
+        Ok(armed) => armed,
+        Err(error) => {
+            let _market = infinity_economy::market::lock().await;
+            return replay().await?.map_or(Err(error), Ok);
+        }
+    };
     let _market = infinity_economy::market::lock().await;
     let hulls: Vec<_> = reach.ship_ids(&c.sde).filter(|_| identity.station_id.is_none()).collect();
     let _ship_guards = c.world.lock_ships(&hulls).await;
     let mut holds = crate::services::combat::loaded::LoadedHolds::lock(&c.world, armed, super::invalid_source()).await?;
+    match replay().await {
+        Ok(Some(reply)) => return holds.finish(&c.db, &c.world, Ok(reply), &[]).await,
+        Err(error) => return holds.finish(&c.db, &c.world, Err(error), &[]).await,
+        Ok(None) => {}
+    }
     let settle = holds.settlement();
     let endpoints = [Endpoint { location: item.location_id, flag: item.flag_id }, Endpoint { location: destination_location, flag: destination_flag }];
-    let audience = Audience::capture(&identity, &c.db, &c.world, identity.system_id, &endpoints).await?;
+    let audience = match Audience::capture(&identity, &c.db, &c.world, identity.system_id, &endpoints).await {
+        Ok(audience) => audience,
+        Err(error) => return holds.finish(&c.db, &c.world, Err(error), &[]).await,
+    };
     // The crate's source may sit in a Mobile Homes root: with the market and
     // every prefetch held, one fresh actor turn refreshes this capture's
     // depot facts and judges their Take proof.
@@ -60,7 +94,7 @@ pub(super) async fn open(c: &mut Client, source_id: i64, amount: i32, stack_resp
         reach.depot_root(item.location_id)
             .map(|observed| (observed.item_id, crate::services::inventory::deployable_access::DepotCapability::Take)).into_iter().collect();
     if reach.refresh_depots(&c.world, &depot_writes, false).await.is_none() {
-        return Err(super::invalid_source());
+        return holds.finish(&c.db, &c.world, Err(super::invalid_source()), &[]).await;
     }
     let depot_accessed: Vec<crate::services::inventory::deployable_access::DepotObserved> =
         depot_writes.iter().filter_map(|&(id, _)| reach.depot(id)).collect();
@@ -86,7 +120,7 @@ pub(super) async fn open(c: &mut Client, source_id: i64, amount: i32, stack_resp
                 settle.settle_in(tx, outbox).await?;
                 settle.refresh_cargo_on_commit(outbox);
                 let access = super::runtime::Runtime { identity: &identity, reach: &reach, container: &container, audience: &audience };
-                infinity_economy::crates::opening::open_in(tx, outbox, &sde, &access, &source, &rewards, destination, recipient, amount, stack_response).await
+                infinity_economy::crates::opening::open_in(tx, outbox, &sde, &access, &source, &rewards, destination, recipient, amount, stack_response, selected, request).await
             })
         },
         move |(value, empty), outbox| async move {

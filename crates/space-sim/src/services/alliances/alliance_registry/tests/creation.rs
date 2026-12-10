@@ -8,7 +8,7 @@ fn args(corp: i64, prefix: char) -> Vec<Value> {
 async fn rpc(client: &mut Client, bind_corp: i64, values: &[Value]) -> CallResult {
     let bind = Value::Int(bind_corp);
     let kwargs = Value::None;
-    let call = Call { service: "corpRegistry", method: "CreateAlliance", args: values, kwargs: &kwargs, bound: true, bind_params: Some(&bind) };
+    let call = Call { request: None, service: "corpRegistry", method: "CreateAlliance", args: values, kwargs: &kwargs, bound: true, bind_params: Some(&bind) };
     crate::services::corps::dispatch(client, &call).await.expect("creation RPC routed")
 }
 

@@ -1,7 +1,8 @@
 //! XMPP MUC wire handling for `xmppchatsvc.py` and `xmppchannelsettings.py`.
 //! Chat services authorize durable DAO-backed room data; occupants and their
-//! cached admission roles are runtime state. Password rooms, corporate/alliance
-//! ACLs and proxy ownership are unsupported.
+//! cached admission roles are runtime state. Corporation/alliance affiliation
+//! subjects use the client's reason discriminator. Passwords use standard MUC
+//! configuration and admission; proxy ownership is unsupported.
 use super::*;
 use infinity_core::messages::chat as text;
 use {infinity_storage::dao::chat_channels::Restriction, crate::services::{chat::{authority, expiry}}}; use infinity_service::call::CallError;
@@ -53,7 +54,8 @@ fn reply(c: &Conn, el: &Element, payload: &str) {
 }
 fn error(c: &Conn, el: &Element, condition: &str, description: &str) {
     let code = match condition { "bad-request" => ERROR_BAD_REQUEST, "not-authorized" => ERROR_NOT_AUTHORIZED, "forbidden" => ERROR_FORBIDDEN, "conflict" => ERROR_CONFLICT, "internal-server-error" => ERROR_INTERNAL, _ => ERROR_UNSUPPORTED };
-    let _ = c.tx.send(format!("<{} type='error' id='{}' from='{}' to='{}'><error type='cancel' code='{code}'><{} xmlns='urn:ietf:params:xml:ns:xmpp-stanzas'/><text xmlns='urn:ietf:params:xml:ns:xmpp-stanzas'>{}</text></error></{}>", el.local(), esc(el.attr("id").unwrap_or("")), esc(el.attr("to").unwrap_or(&c.hub.host)), esc(c.full_jid.as_deref().unwrap_or("")), condition, esc(description), el.local()));
+    let kind = if condition == "not-authorized" { "auth" } else { "cancel" };
+    let _ = c.tx.send(format!("<{} type='error' id='{}' from='{}' to='{}'><error type='{kind}' code='{code}'><{} xmlns='urn:ietf:params:xml:ns:xmpp-stanzas'/><text xmlns='urn:ietf:params:xml:ns:xmpp-stanzas'>{}</text></error></{}>", el.local(), esc(el.attr("id").unwrap_or("")), esc(el.attr("to").unwrap_or(&c.hub.host)), esc(c.full_jid.as_deref().unwrap_or("")), condition, esc(description), el.local()));
 }
 fn domain_error(c: &Conn, el: &Element, failure: CallError) {
     match failure {
@@ -171,7 +173,7 @@ async fn iq(c: &mut Conn, el: &Element) -> Result<()> {
                     let mut out = format!("<query xmlns='{OWNER}'><x xmlns='jabber:x:data' type='form'>");
                     out.push_str(&form_field("FORM_TYPE", "hidden", ROOM_CONFIG_FORM));
                     out.push_str(&form_field("muc#roomconfig_roomname", "text-single", &config.display_name));
-                    for (key, value) in [("muc#roomconfig_membersonly", !config.public), ("muc#roomconfig_moderatedroom", config.moderated), ("members_by_default", config.members_by_default), ("muc#roomconfig_allowinvites", config.public), ("muc#roomconfig_passwordprotectedroom", false)] { out.push_str(&form_field(key, "boolean", if value { "1" } else { "0" })); }
+                    for (key, value) in [("muc#roomconfig_membersonly", !config.public), ("muc#roomconfig_moderatedroom", config.moderated), ("members_by_default", config.members_by_default), ("muc#roomconfig_allowinvites", config.public), ("muc#roomconfig_passwordprotectedroom", config.password_hash.is_some())] { out.push_str(&form_field(key, "boolean", if value { "1" } else { "0" })); }
                     out.push_str("</x></query>"); reply(c, el, &out);
                 }
                 Err(e) => domain_error(c, el, e),
@@ -181,10 +183,17 @@ async fn iq(c: &mut Conn, el: &Element) -> Result<()> {
         if kind == "set" {
             let Some(form) = q.child("x").filter(|x| x.attr("xmlns") == Some("jabber:x:data") && x.attr("type") == Some("submit")) else { error(c, el, "feature-not-implemented", ""); return Ok(()) };
             if field(form, "FORM_TYPE") != Some(ROOM_CONFIG_FORM) || form.children.iter().filter(|f| f.local() == "field").any(|f| f.attr("var").is_none() || f.child("value").is_none() || form.children.iter().filter(|other| other.local() == "field" && other.attr("var") == f.attr("var")).count() != 1) { error(c, el, "bad-request", ""); return Ok(()) }
-            if field(form, "muc#roomconfig_roomsecret").is_some_and(|v| !v.is_empty()) { error(c, el, "feature-not-implemented", text::UNSUPPORTED_PASSWORD); return Ok(()); }
-            if let Some(v) = field(form, "muc#roomconfig_passwordprotectedroom") { match bool_value(v) { Some(false) => (), Some(true) => { error(c, el, "feature-not-implemented", text::UNSUPPORTED_PASSWORD); return Ok(()) }, None => { error(c, el, "bad-request", ""); return Ok(()) } } }
             if form.children.iter().filter(|f| f.local() == "field").any(|f| !matches!(f.attr("var"), Some("FORM_TYPE" | "muc#roomconfig_roomname" | "muc#roomconfig_membersonly" | "muc#roomconfig_moderatedroom" | "members_by_default" | "muc#roomconfig_allowinvites" | "muc#roomconfig_passwordprotectedroom" | "muc#roomconfig_roomsecret"))) { error(c, el, "feature-not-implemented", ""); return Ok(()); }
             let mut config = match authority::room_config(&c.hub.db, &s, name).await { Ok(config) => config, Err(e) => { domain_error(c, el, e); return Ok(()) } };
+            let protected = match field(form, "muc#roomconfig_passwordprotectedroom") {
+                Some(value) => match bool_value(value) { Some(value) => value, None => { error(c, el, "bad-request", ""); return Ok(()) } },
+                None => config.password_hash.is_some(),
+            };
+            if !protected { config.password_hash = None; }
+            else if let Some(secret) = field(form, "muc#roomconfig_roomsecret") {
+                if secret.is_empty() || secret.chars().count() > authority::PASSWORD_LIMIT { error(c, el, "bad-request", ""); return Ok(()) }
+                config.password_hash = match crate::services::password::hash(secret.to_owned()).await { Ok(encoded) => Some(encoded), Err(e) => { domain_error(c, el, e); return Ok(()) } };
+            } else if config.password_hash.is_none() { error(c, el, "bad-request", ""); return Ok(()) }
             if let Some(v) = field(form, "muc#roomconfig_roomname") { config.display_name = v.to_owned(); }
             for (key, dest, invert) in [("muc#roomconfig_membersonly", &mut config.public, true), ("muc#roomconfig_moderatedroom", &mut config.moderated, false), ("members_by_default", &mut config.members_by_default, false)] {
                 if let Some(v) = field(form, key) { let Some(value) = bool_value(v) else { error(c, el, "bad-request", ""); return Ok(()) }; *dest = value ^ invert; }
@@ -205,18 +214,32 @@ async fn iq(c: &mut Conn, el: &Element) -> Result<()> {
                     Err(e) => domain_error(c, el, e),
                 }
             } else if let Some(affiliation) = item.attr("affiliation").filter(|v| ["owner", "admin", "member", "outcast", "none"].contains(v)) {
-                match authority::affiliations(&c.hub.db, &s, name).await {
-                    Ok(list) => { let mut out = format!("<query xmlns='{ADMIN}'>"); for a in list.into_iter().filter(|a| a.affiliation == affiliation) { out.push_str(&format!("<item jid='{}@{}' affiliation='{}'/>", a.character_id, esc(&c.hub.host), esc(&a.affiliation))); } out.push_str("</query>"); reply(c, el, &out); }
+                match authority::all_affiliations(&c.hub.db, &s, name).await {
+                    Ok((characters, organizations)) => {
+                        let mut out = format!("<query xmlns='{ADMIN}'>");
+                        for a in characters.into_iter().filter(|a| a.affiliation == affiliation) {
+                            out.push_str(&format!("<item jid='{}@{}' affiliation='{}'/>", a.character_id, esc(&c.hub.host), esc(&a.affiliation)));
+                        }
+                        for a in organizations.into_iter().filter(|a| a.affiliation.as_str() == affiliation) {
+                            out.push_str(&format!("<item jid='{}@{}' affiliation='{}'><reason>{}</reason></item>", a.subject_id, esc(&c.hub.host), a.affiliation.as_str(), esc(&a.subject_kind)));
+                        }
+                        out.push_str("</query>"); reply(c, el, &out);
+                    }
                     Err(e) => domain_error(c, el, e),
                 }
             } else { error(c, el, "feature-not-implemented", ""); }
             return Ok(());
         }
         if kind == "set" {
-            if item.child("reason").is_some_and(|r| r.text == "corporation" || r.text == "alliance") { error(c, el, "feature-not-implemented", text::UNSUPPORTED_AFFILIATION); return Ok(()); }
             let target_id = item.attr("jid").and_then(|jid| target(&c.hub, jid)).or_else(|| item.attr("nick").and_then(|v| v.parse::<i64>().ok()).filter(|id| *id > 0));
             let Some(id) = target_id else { error(c, el, "bad-request", ""); return Ok(()) };
-            let result = if let Some(aff) = item.attr("affiliation") { authority::set_affiliation(&c.hub.db, &c.hub, &s, name, id, aff).await } else if let Some(role) = item.attr("role") { authority::set_role(&c.hub.db, &c.hub, &s, name, id, role).await } else { error(c, el, "feature-not-implemented", ""); return Ok(()) };
+            let subject_kind = item.child("reason").map_or("character", |reason| reason.text.as_str());
+            let result = if let Some(aff) = item.attr("affiliation") {
+                match subject_kind {
+                    "corporation" | "alliance" => authority::set_organization_affiliation(&c.hub.db, &c.hub, &s, name, subject_kind, id, aff).await,
+                    _ => authority::set_affiliation(&c.hub.db, &c.hub, &s, name, id, aff).await,
+                }
+            } else if let Some(role) = item.attr("role") { authority::set_role(&c.hub.db, &c.hub, &s, name, id, role).await } else { error(c, el, "feature-not-implemented", ""); return Ok(()) };
             match result { Ok(()) => reply(c, el, ""), Err(e) => domain_error(c, el, e) }
             return Ok(());
         }
@@ -242,10 +265,11 @@ async fn presence(c: &mut Conn, el: &Element) -> Result<()> {
         return Ok(());
     }
     if el.attr("type").is_some() { error(c, el, "feature-not-implemented", ""); return Ok(()) }
-    if el.child("x").and_then(|x| x.child("password")).is_some_and(|p| !p.text.is_empty()) { error(c, el, "feature-not-implemented", text::UNSUPPORTED_PASSWORD); return Ok(()) }
-    match c.hub.join_room(&s, name, &full, Some((&c.tx, el.attr("id").unwrap_or("")))).await {
+    let password = el.children.iter().find(|x| x.local() == "x" && x.attr("xmlns") == Some("http://jabber.org/protocol/muc")).and_then(|x| x.child("password")).map(|p| p.text.as_str());
+    match c.hub.join_room(&s, name, &full, Some((&c.tx, el.attr("id").unwrap_or(""))), password).await {
         Ok(_) => (),
         Err(rooms::JoinError::Forbidden) => error(c, el, "forbidden", text::FORBIDDEN),
+        Err(rooms::JoinError::NotAuthorized) => error(c, el, "not-authorized", ""),
         Err(rooms::JoinError::Conflict) => error(c, el, "conflict", ""),
         Err(rooms::JoinError::Domain(e)) => domain_error(c, el, e),
     }

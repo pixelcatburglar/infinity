@@ -185,6 +185,30 @@ fn daily_goals_policy_defaults_overrides_and_validation() {
 }
 
 #[test]
+fn daily_release_switches_drive_client_config_and_runtime_snapshot() {
+    let fixture = Fixture::new();
+    let defaults = Config::load_with(PROGRESS_LOG_SIZE, &fixture.path(), |_| None).unwrap();
+    assert!(defaults.game.daily_goals.enabled && defaults.game.daily_goals.payments_enabled);
+    fixture.write("[game.daily_goals]\nenabled = false\npayments_enabled = false");
+    let stopped = Config::load_with(PROGRESS_LOG_SIZE, &fixture.path(), |_| None).unwrap();
+    let enabled = Config::load_with(PROGRESS_LOG_SIZE, &fixture.path(), |key| match key {
+        "DAILY_GOALS_ENABLED" | "DAILY_GOALS_PAYMENTS_ENABLED" => Some("true".into()),
+        _ => None,
+    }).unwrap();
+    let mut payments_only = enabled.clone();
+    payments_only.game.daily_goals.payments_enabled = false;
+    for (config, daily, payment) in [(&defaults, "1", "1"), (&stopped, "0", "0"), (&enabled, "1", "1"), (&payments_only, "1", "0")] {
+        assert!(config.game.daily_goals == config.game_config().daily_goals);
+        let wire = config.global_config();
+        assert_eq!(wire.get("ld-daily-goals-enabled-feature-flag").unwrap().as_text().unwrap(), daily);
+        assert_eq!(wire.get("ld-daily-goal-payment-enabled-feature-flag").unwrap().as_text().unwrap(), payment);
+    }
+    for key in ["DAILY_GOALS_ENABLED", "DAILY_GOALS_PAYMENTS_ENABLED"] {
+        assert!(Config::load_with(PROGRESS_LOG_SIZE, &fixture.path(), |name| (name == key).then(|| "not-a-bool".into())).is_err());
+    }
+}
+
+#[test]
 fn clone_service_fee_policy_and_legacy_keys() {
     assert_eq!(Config::default().clones.service_fee_isk, 900_000.0);
     let fixture = Fixture::new();

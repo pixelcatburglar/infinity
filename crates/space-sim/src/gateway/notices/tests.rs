@@ -5,7 +5,7 @@ use prost::Message;
 use prost_reflect::DynamicMessage;
 
 fn session() -> OnlineSession {
-    OnlineSession { character_id: 7, user_id: Some(-8), session_id: 1, ship_id: None, station_id: None, system_id: Some(9), corporation_id: Some(10), alliance_id: Some(-11), faction_id: None, fleet_id: None, role: 0, corporation_role: 0 }
+    OnlineSession { corp_account_key: None, character_id: 7, user_id: Some(-8), session_id: 1, ship_id: None, station_id: None, system_id: Some(9), corporation_id: Some(10), alliance_id: Some(-11), faction_id: None, fleet_id: None, role: 0, corporation_role: 0 }
 }
 fn payload() -> DynamicMessage { DynamicMessage::new(message("eve_public.Event").unwrap()) }
 fn notice(target: Target) -> GatewayNotice { GatewayNotice::new(target, &payload()).unwrap() }
@@ -325,4 +325,62 @@ async fn corporation_filters_follow_retarget_and_ordinary_notices_do_not_gain_th
     let delivered = decode(&departed_stream.rx.try_recv().unwrap());
     assert!(matches!(delivered.target_group.unwrap().target, Some(Target::Corporation(99))));
     assert!(origin_stream.rx.try_recv().is_err());
+}
+
+#[tokio::test]
+async fn corporation_retained_union_uses_dispatch_membership_once_without_duplicate_streams() {
+    use std::{cell::Cell, sync::Arc};
+    let hub = NoticeHub::new();
+    // Bind before COMMIT; the resolver below observes a departure and an arrival
+    // before dispatch. The third character satisfies both public and earned rights.
+    let before: Vec<_> = (0..6).map(|i| OnlineSession {
+        character_id: 7 + i, user_id: Some(20 + i), session_id: 30 + i,
+        corporation_id: Some(if i == 1 || i == 3 { 99 } else { 10 }),
+        ..session()
+    }).collect();
+    let mut current = before.clone();
+    current[0].corporation_id = Some(99);
+    current[1].corporation_id = Some(10);
+    let applications: Vec<_> = (1u8..=6).map(|id| [id; 16]).collect();
+    let mut leases = Vec::new();
+    let mut streams = Vec::new();
+    for (application, session) in applications.iter().zip(&before) {
+        let lease = hub.lease(*application);
+        lease.bind(session, |id| before.iter().find(|s| s.character_id == id).cloned());
+        streams.push(hub.register(*application, 4));
+        leases.push(lease);
+    }
+    let publication = notice(Target::Corporation(10))
+        .with_retained_characters(Arc::from([7, 9, 11, 12]))
+        .restrict_corporation(Some(applications[4]), Arc::from([7, 8, 9, 10, 11]));
+    let original = decode(&publication.frame());
+    let private = publication.retarget(Target::Character(8)).unwrap();
+    let calls = Cell::new(0);
+    hub.dispatch(publication, |id| {
+        calls.set(calls.get() + 1);
+        current.iter().find(|s| s.character_id == id).cloned()
+    });
+    assert_eq!(calls.get(), streams.len());
+    for (index, stream) in streams.iter_mut().enumerate() {
+        if index < 3 {
+            let delivered = decode(&stream.rx.try_recv().unwrap());
+            assert_eq!(delivered.uuid, original.uuid);
+            assert_eq!(delivered.payload, original.payload);
+            let expected = if index == 0 { Target::ApplicationInstanceUuid(applications[index].to_vec()) } else { Target::Corporation(10) };
+            assert_eq!(delivered.target_group.unwrap().target, Some(expected));
+        }
+        // Foreign, excluded and disallowed streams receive none; matching both
+        // corporation and retained rights never sends a second copy.
+        assert!(stream.rx.try_recv().is_err());
+    }
+    hub.dispatch(private, |id| current.iter().find(|s| s.character_id == id).cloned());
+    for (index, stream) in streams.iter_mut().enumerate() {
+        if index == 1 {
+            let delivered = decode(&stream.rx.try_recv().unwrap());
+            assert_eq!(delivered.uuid, original.uuid);
+            assert_eq!(delivered.target_group.unwrap().target, Some(Target::Character(8)));
+        }
+        // Retargeting a private notice cannot activate the retained public union.
+        assert!(stream.rx.try_recv().is_err());
+    }
 }

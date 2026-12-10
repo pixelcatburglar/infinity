@@ -83,32 +83,32 @@ async fn station_dispatch_rejects_remote_moves_and_merges() {
     for (method, bind, args) in cases {
         let before = (item_state(&db, &[local_a, local_b, remote_a, remote_b, local_ship, remote_ship, local_cargo, local_cargo2, remote_cargo]).await.unwrap(), hangar_stacks(&db, actor.character, &[station, remote], type_id).await);
         clear_notifications(&mut client, &mut notifications);
-        let call = Call { service: INVENTORY, method, args: &args, kwargs: &kwargs, bound: true, bind_params: Some(bind) };
+        let call = Call { request: None, service: INVENTORY, method, args: &args, kwargs: &kwargs, bound: true, bind_params: Some(bind) };
         assert!(inventory(&mut client, &call).await.is_err(), "{method} unexpectedly succeeded");
         assert_eq!((item_state(&db, &[local_a, local_b, remote_a, remote_b, local_ship, remote_ship, local_cargo, local_cargo2, remote_cargo]).await.unwrap(), hangar_stacks(&db, actor.character, &[station, remote], type_id).await), before, "{method} changed rows");
         assert_no_notifications(&mut client, &mut notifications);
     }
     let args = [Value::Int(local_cargo), Value::Int(local_ship)];
-    let call = Call { service: INVENTORY, method: "Add", args: &args, kwargs: &kwargs, bound: true, bind_params: Some(&local_bind) };
+    let call = Call { request: None, service: INVENTORY, method: "Add", args: &args, kwargs: &kwargs, bound: true, bind_params: Some(&local_bind) };
     assert!(inventory(&mut client, &call).await.is_ok());
     let row = load_items(&db, &client.sde, ItemQuery::Id(local_cargo)).await.unwrap().pop().unwrap();
     assert_eq!(row.location_id, station);
     assert!(has_item_change(&mut client, &mut notifications));
     clear_notifications(&mut client, &mut notifications);
     let args = [Value::list([Value::Int(local_cargo2)]), Value::Int(local_ship)];
-    let call = Call { service: INVENTORY, method: "MultiAdd", args: &args, kwargs: &kwargs, bound: true, bind_params: Some(&local_bind) };
+    let call = Call { request: None, service: INVENTORY, method: "MultiAdd", args: &args, kwargs: &kwargs, bound: true, bind_params: Some(&local_bind) };
     assert!(inventory(&mut client, &call).await.is_ok());
     let row = load_items(&db, &client.sde, ItemQuery::Id(local_cargo2)).await.unwrap().pop().unwrap();
     assert_eq!(row.location_id, station);
     assert!(has_item_change(&mut client, &mut notifications));
     let merge = [Value::list([Value::tuple([Value::Int(local_a), Value::Int(local_b), Value::Int(1)])])];
-    let call = Call { service: INVENTORY, method: "MultiMerge", args: &merge, kwargs: &kwargs, bound: true, bind_params: Some(&local_bind) };
+    let call = Call { request: None, service: INVENTORY, method: "MultiMerge", args: &merge, kwargs: &kwargs, bound: true, bind_params: Some(&local_bind) };
     assert!(inventory(&mut client, &call).await.is_ok());
     assert!(has_item_change(&mut client, &mut notifications));
     let row = load_items(&db, &client.sde, ItemQuery::Id(local_b)).await.unwrap().pop().unwrap();
     assert_eq!(row.quantity, 11);
     clear_notifications(&mut client, &mut notifications);
-    let call = Call { service: INVENTORY, method: "StackAll", args: &[], kwargs: &kwargs, bound: true, bind_params: Some(&local_bind) };
+    let call = Call { request: None, service: INVENTORY, method: "StackAll", args: &[], kwargs: &kwargs, bound: true, bind_params: Some(&local_bind) };
     assert!(inventory(&mut client, &call).await.is_ok());
     let stacks = load_items(&db, &client.sde, ItemQuery::Ids(&[local_a, local_b, local_cargo, local_cargo2])).await.unwrap();
     assert_eq!(stacks.len(), 1);
@@ -140,24 +140,24 @@ async fn fighter_history_guards_ordinary_stacks() {
     let kwargs = Value::Dict(vec![]);
     let before = item_state(&db, &[known, a, b]).await.unwrap();
     let args = [Value::Int(station), Value::Int(known), Value::Int(1), Value::Int(actor.character)];
-    let call = Call { service: "invbroker", method: "SplitStack", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+    let call = Call { request: None, service: "invbroker", method: "SplitStack", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
     clear_notifications(&mut client, &mut notifications);
     assert!(super::super::inv_broker::broker(&mut client, &call).await.unwrap().is_err());
     assert_eq!(item_state(&db, &[known, a, b]).await.unwrap(), before);
     assert_no_notifications(&mut client, &mut notifications);
     for (source, target) in [(known, a), (a, known)] {
         let args = [Value::list([Value::tuple([Value::Int(source), Value::Int(target), Value::Int(1)])])];
-        let call = Call { service: INVENTORY, method: "MultiMerge", args: &args, kwargs: &kwargs, bound: true, bind_params: Some(&bind) };
+        let call = Call { request: None, service: INVENTORY, method: "MultiMerge", args: &args, kwargs: &kwargs, bound: true, bind_params: Some(&bind) };
         assert!(inventory(&mut client, &call).await.is_err());
         assert_eq!(item_state(&db, &[known, a, b]).await.unwrap(), before);
         assert_no_notifications(&mut client, &mut notifications);
     }
-    let call = Call { service: INVENTORY, method: "StackAll", args: &[], kwargs: &kwargs, bound: true, bind_params: Some(&bind) };
+    let call = Call { request: None, service: INVENTORY, method: "StackAll", args: &[], kwargs: &kwargs, bound: true, bind_params: Some(&bind) };
     assert!(inventory(&mut client, &call).await.is_err());
     assert_eq!(item_state(&db, &[known, a, b]).await.unwrap(), before);
     assert_no_notifications(&mut client, &mut notifications);
     let args = [Value::Int(station), Value::Int(a), Value::Int(1), Value::Int(actor.character)];
-    let call = Call { service: "invbroker", method: "SplitStack", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+    let call = Call { request: None, service: "invbroker", method: "SplitStack", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
     let split = super::super::inv_broker::broker(&mut client, &call).await.unwrap().unwrap().as_int().unwrap();
     assert_ne!(split, a);
     assert_eq!(load_items(&db, &client.sde, ItemQuery::Id(split)).await.unwrap()[0].quantity, 1);
@@ -165,7 +165,7 @@ async fn fighter_history_guards_ordinary_stacks() {
     clear_notifications(&mut client, &mut notifications);
     let known_before = item_state(&db, &[known]).await.unwrap();
     let args = [Value::list([Value::tuple([Value::Int(known), Value::Int(known), Value::Int(1)]), Value::tuple([Value::Int(a), Value::Int(b), Value::Int(1)])])];
-    let call = Call { service: INVENTORY, method: "MultiMerge", args: &args, kwargs: &kwargs, bound: true, bind_params: Some(&bind) };
+    let call = Call { request: None, service: INVENTORY, method: "MultiMerge", args: &args, kwargs: &kwargs, bound: true, bind_params: Some(&bind) };
     assert!(inventory(&mut client, &call).await.is_ok());
     assert!(has_item_change(&mut client, &mut notifications));
     assert_eq!(item_state(&db, &[known]).await.unwrap(), known_before);
@@ -332,14 +332,14 @@ async fn space_surface_range_and_ship_bays_use_the_authoritative_root() {
     let distant_add = [Value::Int(source), Value::Int(nested)];
     let before = item_state(&db, &[ship, other_ship, can, nested, source, source2, bare_source, aboard, inactive_cargo]).await.unwrap();
     clear_notifications(&mut client, &mut notifications);
-    let call = Call { service: INVENTORY, method: "Add", args: &distant_add, kwargs: &kwargs, bound: true, bind_params: Some(&ship_bind) };
+    let call = Call { request: None, service: INVENTORY, method: "Add", args: &distant_add, kwargs: &kwargs, bound: true, bind_params: Some(&ship_bind) };
     assert!(inventory(&mut client, &call).await.is_err());
     assert_eq!(item_state(&db, &[ship, other_ship, can, nested, source, source2, bare_source, aboard, inactive_cargo]).await.unwrap(), before);
     assert_no_notifications(&mut client, &mut notifications);
     let distant_multi = [Value::list([Value::Int(bare_source)]), Value::Int(can)];
     let before = item_state(&db, &[ship, other_ship, can, nested, source, source2, bare_source, aboard, inactive_cargo]).await.unwrap();
     clear_notifications(&mut client, &mut notifications);
-    let call = Call { service: INVENTORY, method: "MultiAdd", args: &distant_multi, kwargs: &kwargs, bound: true, bind_params: Some(&ship_bind) };
+    let call = Call { request: None, service: INVENTORY, method: "MultiAdd", args: &distant_multi, kwargs: &kwargs, bound: true, bind_params: Some(&ship_bind) };
     assert!(inventory(&mut client, &call).await.is_err());
     assert_eq!(item_state(&db, &[ship, other_ship, can, nested, source, source2, bare_source, aboard, inactive_cargo]).await.unwrap(), before);
     assert_no_notifications(&mut client, &mut notifications);
@@ -347,21 +347,21 @@ async fn space_surface_range_and_ship_bays_use_the_authoritative_root() {
     for (method, args) in [("MultiMerge", &merge[..]), ("StackAll", &[][..])] {
         let before = item_state(&db, &[ship, other_ship, can, nested, source, source2, bare_source, aboard, inactive_cargo]).await.unwrap();
         clear_notifications(&mut client, &mut notifications);
-        let call = Call { service: INVENTORY, method, args, kwargs: &kwargs, bound: true, bind_params: Some(&bind) };
+        let call = Call { request: None, service: INVENTORY, method, args, kwargs: &kwargs, bound: true, bind_params: Some(&bind) };
         assert!(inventory(&mut client, &call).await.is_err());
         assert_eq!(item_state(&db, &[ship, other_ship, can, nested, source, source2, bare_source, aboard, inactive_cargo]).await.unwrap(), before);
         assert_no_notifications(&mut client, &mut notifications);
     }
     let near = ball(can, 2600.0);
     client.world.with(system, move |s| { s.insert(near); }).await.unwrap();
-    let call = Call { service: INVENTORY, method: "MultiMerge", args: &merge, kwargs: &kwargs, bound: true, bind_params: Some(&bind) };
+    let call = Call { request: None, service: INVENTORY, method: "MultiMerge", args: &merge, kwargs: &kwargs, bound: true, bind_params: Some(&bind) };
     assert!(inventory(&mut client, &call).await.is_ok());
     assert!(has_item_change(&mut client, &mut notifications));
-    let call = Call { service: INVENTORY, method: "Add", args: &distant_add, kwargs: &kwargs, bound: true, bind_params: Some(&ship_bind) };
+    let call = Call { request: None, service: INVENTORY, method: "Add", args: &distant_add, kwargs: &kwargs, bound: true, bind_params: Some(&ship_bind) };
     assert!(inventory(&mut client, &call).await.is_ok());
     assert!(has_item_change(&mut client, &mut notifications));
     let multi = [Value::list([Value::Int(source2)]), Value::Int(nested)];
-    let call = Call { service: INVENTORY, method: "MultiAdd", args: &multi, kwargs: &kwargs, bound: true, bind_params: Some(&ship_bind) };
+    let call = Call { request: None, service: INVENTORY, method: "MultiAdd", args: &multi, kwargs: &kwargs, bound: true, bind_params: Some(&ship_bind) };
     assert!(inventory(&mut client, &call).await.is_ok());
     assert!(has_item_change(&mut client, &mut notifications));
     for id in [maintenance_cargo, fleet_cargo] {
@@ -410,7 +410,7 @@ async fn space_surface_range_and_ship_bays_use_the_authoritative_root() {
         None, &Container::Item(ship), Some(FLAG_CARGO)).await.unwrap().is_none());
     for id in [guest_stack, root] {
         let args = [Value::Int(id), Value::Int(fleet_ship)];
-        let call = Call { service: INVENTORY, method: "Add", args: &args, kwargs: &kwargs, bound: true, bind_params: Some(&ship_bind) };
+        let call = Call { request: None, service: INVENTORY, method: "Add", args: &args, kwargs: &kwargs, bound: true, bind_params: Some(&ship_bind) };
         assert!(inventory(&mut client, &call).await.is_ok());
     }
     let mut guest_removal = false;
@@ -426,7 +426,7 @@ async fn space_surface_range_and_ship_bays_use_the_authoritative_root() {
     let fleet_bind = Value::tuple([Value::Int(fleet_ship)]);
     let fleet_kwargs = Value::Dict(vec![(Value::str("flag"), Value::Int(i64::from(infinity_core::consts::FLAG_FLEET_HANGAR)))]);
     let deposit_args = [Value::Int(deposit), Value::Int(ship)];
-    let deposit_call = Call { service: INVENTORY, method: "Add", args: &deposit_args, kwargs: &fleet_kwargs, bound: true, bind_params: Some(&fleet_bind) };
+    let deposit_call = Call { request: None, service: INVENTORY, method: "Add", args: &deposit_args, kwargs: &fleet_kwargs, bound: true, bind_params: Some(&fleet_bind) };
     inventory(&mut client, &deposit_call).await.unwrap();
     let mut guest_destination = false;
     while let Ok((event, args)) = guest_notices.try_recv() {
@@ -442,7 +442,7 @@ async fn space_surface_range_and_ship_bays_use_the_authoritative_root() {
         &infinity_storage::dao::items::ship_configuration::Patch { fleet_hangar_corp: Some(false), ..Default::default() }).await.unwrap();
     let revoked = infinity_storage::dao::items::transfers::insert(&db, commodity, actor.character, ship, FLAG_CARGO, 1).await.unwrap();
     let revoked_args = [Value::Int(revoked), Value::Int(ship)];
-    let revoked_call = Call { service: INVENTORY, method: "Add", args: &revoked_args, kwargs: &fleet_kwargs, bound: true, bind_params: Some(&fleet_bind) };
+    let revoked_call = Call { request: None, service: INVENTORY, method: "Add", args: &revoked_args, kwargs: &fleet_kwargs, bound: true, bind_params: Some(&fleet_bind) };
     inventory(&mut client, &revoked_call).await.unwrap();
     assert!(guest_notices.try_recv().is_err(), "revoked viewer received a bay change");
     infinity_storage::dao::items::inventory::delete(&db, deposit).await.unwrap();
@@ -456,7 +456,7 @@ async fn space_surface_range_and_ship_bays_use_the_authoritative_root() {
     assert!(infinity_storage::dao::items::dogma::set_override(&db, fleet_ship, infinity_core::consts::dogma::ATTR_FLEET_HANGAR_CAPACITY, 0.0).await.unwrap());
     clear_notifications(&mut client, &mut notifications);
     let rejected_args = [Value::Int(rejected), Value::Int(ship)];
-    let rejected_call = Call { service: INVENTORY, method: "Add", args: &rejected_args, kwargs: &fleet_kwargs, bound: true, bind_params: Some(&fleet_bind) };
+    let rejected_call = Call { request: None, service: INVENTORY, method: "Add", args: &rejected_args, kwargs: &fleet_kwargs, bound: true, bind_params: Some(&fleet_bind) };
     assert!(inventory(&mut client, &rejected_call).await.is_err());
     let unchanged = load_items(&db, &client.sde, ItemQuery::Id(rejected)).await.unwrap().pop().unwrap();
     assert_eq!((unchanged.owner_id, unchanged.location_id, unchanged.quantity), (actor.character, ship, 1));
@@ -466,7 +466,7 @@ async fn space_surface_range_and_ship_bays_use_the_authoritative_root() {
     let split_source = infinity_storage::dao::items::transfers::insert(&db, commodity, guest.character, fleet_ship, infinity_core::consts::FLAG_FLEET_HANGAR, 4).await.unwrap();
     let actor_stack = infinity_storage::dao::items::transfers::insert(&db, commodity, actor.character, fleet_ship, infinity_core::consts::FLAG_FLEET_HANGAR, 2).await.unwrap();
     let split_args = [Value::Int(fleet_ship), Value::Int(split_source), Value::Int(1), Value::Int(guest.character)];
-    let split_call = Call { service: "invbroker", method: "SplitStack", args: &split_args, kwargs: &kwargs, bound: true, bind_params: None };
+    let split_call = Call { request: None, service: "invbroker", method: "SplitStack", args: &split_args, kwargs: &kwargs, bound: true, bind_params: None };
     let split_id = super::super::inv_broker::broker(&mut client, &split_call).await.unwrap().unwrap().as_int().unwrap();
     let split = load_items(&db, &client.sde, ItemQuery::Id(split_id)).await.unwrap().pop().unwrap();
     assert_eq!(split.owner_id, guest.character);
@@ -483,14 +483,14 @@ async fn space_surface_range_and_ship_bays_use_the_authoritative_root() {
     assert!(previous_owner_quantity, "original owner must receive the changed source quantity even after access revocation");
     let fleet_bind = Value::tuple([Value::Int(fleet_ship)]);
     let fleet_flag = [Value::Int(i64::from(infinity_core::consts::FLAG_FLEET_HANGAR))];
-    let stack_call = Call { service: INVENTORY, method: "StackAll", args: &fleet_flag, kwargs: &kwargs, bound: true, bind_params: Some(&fleet_bind) };
+    let stack_call = Call { request: None, service: INVENTORY, method: "StackAll", args: &fleet_flag, kwargs: &kwargs, bound: true, bind_params: Some(&fleet_bind) };
     inventory(&mut client, &stack_call).await.unwrap();
     let stacked = load_items(&db, &client.sde, ItemQuery::LocationFlags(fleet_ship, &[infinity_core::consts::FLAG_FLEET_HANGAR])).await.unwrap();
     assert_eq!(stacked.iter().filter(|item| item.owner_id == guest.character && item.type_id == commodity).map(|item| i128::from(item.quantity)).sum::<i128>(), 4);
     assert_eq!(stacked.iter().filter(|item| item.owner_id == actor.character && item.type_id == commodity).map(|item| i128::from(item.quantity)).sum::<i128>(), 2);
     let guest_id = stacked.iter().find(|item| item.owner_id == guest.character && item.type_id == commodity).unwrap().item_id;
     let trash_args = [Value::list([Value::Int(guest_id)]), Value::Int(system)];
-    let trash_call = Call { service: "invbroker", method: "TrashItems", args: &trash_args, kwargs: &kwargs, bound: true, bind_params: None };
+    let trash_call = Call { request: None, service: "invbroker", method: "TrashItems", args: &trash_args, kwargs: &kwargs, bound: true, bind_params: None };
     assert_eq!(super::super::inv_broker::broker(&mut client, &trash_call).await.unwrap().unwrap(), Value::list([]));
     assert!(load_items(&db, &client.sde, ItemQuery::Id(guest_id)).await.unwrap().is_empty());
     assert_eq!(load_items(&db, &client.sde, ItemQuery::Id(actor_stack)).await.unwrap().pop().unwrap().owner_id, actor.character);
@@ -501,7 +501,7 @@ async fn space_surface_range_and_ship_bays_use_the_authoritative_root() {
     let cross_bay = infinity_storage::dao::items::transfers::insert(&db, commodity, guest.character, fleet_ship, infinity_core::consts::FLAG_FLEET_HANGAR, 1).await.unwrap();
     let second_bind = Value::tuple([Value::Int(second_fleet)]);
     let cross_args = [Value::Int(cross_bay), Value::Int(fleet_ship)];
-    let cross_call = Call { service: INVENTORY, method: "Add", args: &cross_args, kwargs: &fleet_kwargs, bound: true, bind_params: Some(&second_bind) };
+    let cross_call = Call { request: None, service: INVENTORY, method: "Add", args: &cross_args, kwargs: &fleet_kwargs, bound: true, bind_params: Some(&second_bind) };
     inventory(&mut client, &cross_call).await.unwrap();
     let cross = load_items(&db, &client.sde, ItemQuery::Id(cross_bay)).await.unwrap().pop().unwrap();
     assert_eq!((cross.owner_id, cross.location_id), (actor.character, second_fleet));
@@ -510,7 +510,7 @@ async fn space_surface_range_and_ship_bays_use_the_authoritative_root() {
     let guest_leaf = infinity_storage::dao::items::transfers::insert(&db, commodity, guest.character, fleet_ship, infinity_core::consts::FLAG_FLEET_HANGAR, 1).await.unwrap();
     let box_bind = Value::tuple([Value::Int(box_in_bay)]);
     let box_args = [Value::Int(guest_leaf), Value::Int(fleet_ship)];
-    let box_call = Call { service: INVENTORY, method: "Add", args: &box_args, kwargs: &kwargs, bound: true, bind_params: Some(&box_bind) };
+    let box_call = Call { request: None, service: INVENTORY, method: "Add", args: &box_args, kwargs: &kwargs, bound: true, bind_params: Some(&box_bind) };
     inventory(&mut client, &box_call).await.unwrap();
     let leaf = load_items(&db, &client.sde, ItemQuery::Id(guest_leaf)).await.unwrap().pop().unwrap();
     assert_eq!((leaf.owner_id, leaf.location_id, leaf.flag_id), (guest.character, box_in_bay, FLAG_HANGAR));
@@ -522,7 +522,7 @@ async fn space_surface_range_and_ship_bays_use_the_authoritative_root() {
     let guest_child = infinity_storage::dao::items::transfers::insert(&db, commodity, guest.character, guest_root, FLAG_CARGO, 1).await.unwrap();
     let inner_bind = Value::tuple([Value::Int(inner_ship)]);
     let inner_args = [Value::Int(guest_root), Value::Int(fleet_ship)];
-    let inner_call = Call { service: INVENTORY, method: "Add", args: &inner_args, kwargs: &kwargs, bound: true, bind_params: Some(&inner_bind) };
+    let inner_call = Call { request: None, service: INVENTORY, method: "Add", args: &inner_args, kwargs: &kwargs, bound: true, bind_params: Some(&inner_bind) };
     inventory(&mut client, &inner_call).await.unwrap();
     let taken = load_items(&db, &client.sde, ItemQuery::Ids(&[guest_root, guest_child])).await.unwrap();
     assert_eq!(taken.len(), 2);
@@ -532,14 +532,14 @@ async fn space_surface_range_and_ship_bays_use_the_authoritative_root() {
     let stored = infinity_storage::dao::items::creation::rookie_ship(&db, ship_type, guest.character, other_ship, infinity_core::consts::FLAG_SHIP_HANGAR).await.unwrap();
     let hidden = infinity_storage::dao::items::transfers::insert(&db, commodity, actor.character, stored, FLAG_CARGO, 1).await.unwrap();
     let hidden_args = [Value::Int(hidden), Value::Int(stored)];
-    let hidden_call = Call { service: INVENTORY, method: "Add", args: &hidden_args, kwargs: &kwargs, bound: true, bind_params: Some(&ship_bind) };
+    let hidden_call = Call { request: None, service: INVENTORY, method: "Add", args: &hidden_args, kwargs: &kwargs, bound: true, bind_params: Some(&ship_bind) };
     clear_notifications(&mut client, &mut notifications);
     assert!(inventory(&mut client, &hidden_call).await.is_err());
     assert_eq!(load_items(&db, &client.sde, ItemQuery::Id(hidden)).await.unwrap().pop().unwrap().location_id, stored);
     assert_no_notifications(&mut client, &mut notifications);
     let partial = infinity_storage::dao::items::transfers::insert(&db, commodity, guest.character, fleet_ship, infinity_core::consts::FLAG_FLEET_HANGAR, 1).await.unwrap();
     let partial_args = [Value::list([Value::Int(partial), Value::Int(hidden)])];
-    let partial_call = Call { service: INVENTORY, method: "MultiAdd", args: &partial_args, kwargs: &kwargs, bound: true, bind_params: Some(&ship_bind) };
+    let partial_call = Call { request: None, service: INVENTORY, method: "MultiAdd", args: &partial_args, kwargs: &kwargs, bound: true, bind_params: Some(&ship_bind) };
     assert!(inventory(&mut client, &partial_call).await.is_err());
     let moved = load_items(&db, &client.sde, ItemQuery::Id(partial)).await.unwrap().pop().unwrap();
     assert_eq!((moved.owner_id, moved.location_id), (actor.character, ship));

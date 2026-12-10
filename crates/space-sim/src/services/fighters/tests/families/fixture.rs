@@ -40,7 +40,7 @@ impl Pilot {
 
     pub(super) async fn rpc(&mut self, service: &str, method: &str, args: &[Value]) -> CallResult {
         let kwargs = Value::Dict(vec![]);
-        let call = Call { service, method, args, kwargs: &kwargs, bound: service != "fighterMgr", bind_params: None };
+        let call = Call { request: None, service, method, args, kwargs: &kwargs, bound: service != "fighterMgr", bind_params: None };
         if service == "fighterMgr" { crate::lua::dispatch(&mut self.client, &call).await.expect("real fighter Lua claim") }
         else { crate::services::dispatch(&mut self.client, &call).await }
     }

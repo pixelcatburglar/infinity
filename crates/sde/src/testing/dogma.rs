@@ -42,7 +42,7 @@ pub struct FighterEffect {
 
 pub fn fighter_fixture(attributes: &[(i32, Option<f64>)], effects: &[FighterEffect]) -> Dogma {
     let attributes = attributes.iter().map(|&(attribute_id, default_value)| AttributeRow {
-        attribute_id, name: None, default_value, stackable: None,
+        attribute_id, name: None, default_value, stackable: None, high_is_good: None,
     }).collect();
     let rows = effects.iter().map(|input| {
         let mut row = effect(input.effect_id);

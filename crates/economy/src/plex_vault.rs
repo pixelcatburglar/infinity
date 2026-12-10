@@ -22,12 +22,13 @@ const MAX_BALANCE: i128 = 999_999_999_999_999_999_999_999_999_999_999_999;
 pub enum VaultChange { Add(i128), Set(i128) }
 
 #[derive(Clone, Copy)]
-pub enum VaultKind { StorePurchase, GmSet, GmAdd, InventoryDeposit, MarketWithdrawal, DailyReward, MarketFill { order_id: i64, trade_id: i64 }, MarketRefund { order_id: i64 } }
+pub enum VaultKind { StorePurchase, GmSet, GmAdd, InventoryDeposit, MarketWithdrawal, InventoryWithdrawal, DirectTradeWithdrawal { trade_id: i64 }, DailyReward, MarketFill { order_id: i64, trade_id: i64 }, MarketRefund { order_id: i64 } }
 impl VaultKind {
     fn as_str(self) -> &'static str {
         match self {
             Self::StorePurchase => "store_purchase", Self::GmSet => "gm_set", Self::GmAdd => "gm_add",
             Self::InventoryDeposit => "inventory_deposit", Self::MarketWithdrawal => "market_withdrawal",
+            Self::InventoryWithdrawal => "inventory_withdrawal", Self::DirectTradeWithdrawal { .. } => "direct_trade_withdrawal",
             Self::DailyReward => "daily_reward",
             Self::MarketFill { .. } => "market_fill", Self::MarketRefund { .. } => "market_refund",
         }
@@ -36,6 +37,7 @@ impl VaultKind {
         match self {
             Self::MarketFill { order_id, trade_id } => (Some(order_id), Some(trade_id)),
             Self::MarketRefund { order_id } => (Some(order_id), None),
+            Self::DirectTradeWithdrawal { trade_id } => (None, Some(trade_id)),
             _ => (None, None),
         }
     }

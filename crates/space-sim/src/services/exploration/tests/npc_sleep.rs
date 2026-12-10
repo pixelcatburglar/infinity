@@ -83,10 +83,9 @@ async fn site_cohort(npcs: usize, save: bool) -> (Db, Arc<World>, i64, Site, Vec
     crate::services::tests::fixture::start_content_host(&config, &db, &sde, &world).await;
     ensure_loaded(&db, &world, system).await.unwrap();
     let info = system_info(world.sde(), system).unwrap();
-    let mut site = combat_site(world.sde(), system, &info, Kind::Anomaly, &mut HashSet::new()).unwrap().expect("real combat definition");
+    let mut site = combat_site(infinity_storage::dao::exploration::next_site_id(&db).await.unwrap(), world.sde(), system, &info, Kind::Anomaly, &mut HashSet::new()).unwrap().expect("real combat definition");
     site.pos = [0.0; 3];
     if save {
-        site.id = infinity_storage::dao::exploration::next_site_id(&db).await.unwrap();
         save_site(&db, &site).await.unwrap();
     }
     let mut ids = Vec::new();
@@ -143,10 +142,9 @@ async fn site_clearance_waits_for_last_survivor_and_original_linger() {
     // The real last removal clears the group and queues the original linger; an
     // already-empty registration also clears once at spawn and never marks.
     world.remove_ball(system, ids[0]).await.unwrap();
-    let mut empty = new_site(system, [1.0, 0.0, 0.0], Kind::Anomaly, STRENGTH_ALL, 1.0, &mut HashSet::new());
+    let mut empty = new_site(infinity_storage::dao::exploration::next_site_id(&db).await.unwrap(), system, [1.0, 0.0, 0.0], Kind::Anomaly, STRENGTH_ALL, 1.0, &mut HashSet::new());
     empty.dungeon_id = site.dungeon_id;
     empty.content_version = site.content_version.clone();
-    empty.id = infinity_storage::dao::exploration::next_site_id(&db).await.unwrap();
     let empty_id = empty.id;
     save_site(&db, &empty).await.unwrap();
     state().sites.insert(empty_id, empty);

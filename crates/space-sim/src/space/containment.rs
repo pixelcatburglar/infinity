@@ -56,6 +56,7 @@ pub(crate) struct PilotBinding {
     sender: NotifyTx,
     target: Option<DisconnectTarget>,
     registry: Weak<Pilots>,
+    pub(super) safe_logoff: Mutex<super::safe_logoff::State>,
 }
 
 impl PilotBinding {
@@ -122,7 +123,7 @@ impl World {
             drop(bindings);
             return Err(CallError::Internal(anyhow::anyhow!("pilot binding occupied")));
         }
-        let binding = Arc::new(PilotBinding { character, sender, target, registry: Arc::downgrade(&self.bindings) });
+        let binding = Arc::new(PilotBinding { character, sender, target, registry: Arc::downgrade(&self.bindings), safe_logoff: Default::default() });
         bindings.insert(character, Arc::downgrade(&binding));
         drop(bindings);
         Ok(binding)

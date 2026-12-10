@@ -52,7 +52,7 @@ async fn affiliation_reaches_running_actor_without_loading_offline_system() {
         }
         let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
         let identity = Identity { char_id: pilot, corp_id: 1, ship_id: Some(hull), station_id: None, system_id: Some(system_id) };
-        let previous = OnlineSession { character_id: pilot, user_id: Some(account), session_id: 1, ship_id: Some(hull), station_id: None, system_id: Some(system_id), corporation_id: Some(1), alliance_id: None, faction_id: None, fleet_id: None, role: 0, corporation_role: 0 };
+        let previous = OnlineSession { corp_account_key: None, character_id: pilot, user_id: Some(account), session_id: 1, ship_id: Some(hull), station_id: None, system_id: Some(system_id), corporation_id: Some(1), alliance_id: None, faction_id: None, fleet_id: None, role: 0, corporation_role: 0 };
         super::super::online(&identity, &test_world, &hub, tx.clone(), None, previous.clone());
         test_db.execute("UPDATE game.characters SET corporation_id=$1 WHERE character_id=$2", &[&corp, &pilot]).await.unwrap();
         let selected = characters::selection::selected(&test_db, pilot, account).await.unwrap().unwrap();
@@ -128,7 +128,7 @@ async fn observed_logoff_only_for_registered_generation() {
     let hub = Hub::new("chat.test", db.clone(), world.clone());
     let identity = Identity { char_id: pilot.character, corp_id: 1, ship_id: None, station_id: None, system_id: None };
     let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
-    let session = OnlineSession { character_id: pilot.character, user_id: Some(pilot.account), session_id: 7, ship_id: None, station_id: None, system_id: None, corporation_id: Some(1), alliance_id: None, faction_id: None, fleet_id: None, role: 0, corporation_role: 0 };
+    let session = OnlineSession { corp_account_key: None, character_id: pilot.character, user_id: Some(pilot.account), session_id: 7, ship_id: None, station_id: None, system_id: None, corporation_id: Some(1), alliance_id: None, faction_id: None, fleet_id: None, role: 0, corporation_role: 0 };
     super::super::online(&identity, &world, &hub, tx, None, session);
     let before = crate::db::outbox::tests::events(&db, "CharacterLoggedOff", pilot.character).await.len();
     super::super::leave(&identity, Some(pilot.account), &db, &world, &hub, &sde, None, Some(8), || {}).await.unwrap();

@@ -1,6 +1,6 @@
-//! Employment history for `corporationSvc`, used by character information.
-//! Reads corporation membership history via the corporation service helper.
-//! Only the current employment record is represented; transfers are empty.
+//! Employment history and persistent medals for `corporationSvc`.
+//! Mirrors medals.py and character information using corporation history and medal tables.
+//! Character transfers remain empty; medal fees, privacy and notifications use shared services.
 use super::*;
 
 /// Employment history: the current corporation since the character was created.
@@ -12,6 +12,9 @@ async fn employment<C: TransactionContext<R::Outbox>, R: CharacterRuntime>(c: &C
 pub(super) async fn dispatch<C: TransactionContext<R::Outbox>, R: CharacterRuntime>(c: &Context<'_, C, R>, call: &Call<'_>) -> Option<CallResult> {
     let me = char_id(c);
     Some(match (call.service, call.method) {
+        ("corporationSvc", "CreateMedal" | "SetMedalStatus" | "GetAllCorpMedals" | "GetRecipientsOfMedal" | "GetMedalDetails" | "GiveMedalToCharacters" | "GetMedalsReceived") => {
+            crate::corps::medals::dispatch(c.db, c.session, call, |value, outbox| c.runtime.dispatch(value, outbox)).await
+        }
         ("corporationSvc", "GetEmployementRecordAndCharacterTransfers") => {
             let id = call.args.first().and_then(|v| v.as_int()).unwrap_or(me);
             employment(c, id).await

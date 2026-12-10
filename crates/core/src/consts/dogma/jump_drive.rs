@@ -1,5 +1,7 @@
 //! Direct-jump and ship-portal attributes from SDE dogma and cynoTravelSvc.py.
 //! No state or calculations live in this constant catalogue.
+/// Client dogma/const.py attributeCanJump.
+pub const ATTR_CAN_JUMP: i32 = 861;
 /// SDE jumpDriveConsumptionType.
 pub const ATTR_JUMP_FUEL_TYPE: i32 = 866;
 /// SDE jumpDriveRange, light years.
@@ -48,5 +50,8 @@ pub const ATTR_CONDUIT_PASSENGER_ATTRIBUTE: i32 = 3321;
 pub const ATTR_BLACK_OPS_CONDUIT_ELIGIBLE: i32 = 3322;
 /// SDE industrial Conduit passenger eligibility, selected by attribute 3321.
 pub const ATTR_INDUSTRIAL_CONDUIT_ELIGIBLE: i32 = 3324;
+/// SDE isCarrierJumpConduitPassenger, selected by attribute 3321; defaults to 1,
+/// with explicit zero values excluding ineligible hulls.
+pub const ATTR_CARRIER_CONDUIT_ELIGIBLE: i32 = 5682;
 /// Client cynoTravelSvc.py Conduit passenger surface-distance limit, metres.
 pub const CONDUIT_RANGE_M: f64 = 10_000.0;

@@ -1,13 +1,14 @@
-//! Atomic ordinary mutaplasmid creation for `eve/client/script/dogma/dynamicItemSvc.py`.
-//! Uses immutable SDE mappings, game inventory and overrides, and provenance with
-//! typed factor rows in `game.dynamic_item_modifiers`. Rolls are supplied by the caller
-//! before transaction retries. Damaged service life is rejected under the item
-//! fence. Deployed entities require World removal and are unsupported; only
-//! reachable local inventory custody is accepted.
+//! Atomic ordinary and fusion creation for `dogma/dynamicItemSvc.py` and
+//! `roguelikeDynamicItem/controllers.py`. Uses startup SDE mappings, inventory,
+//! owned bases and raw factors in `game.dynamic_item_modifiers`. Draws are supplied
+//! before transaction retries. All consumed stacks share custody, reservation,
+//! pristine-life and binding checks. Deployed entities require World removal and
+//! are unsupported; only reachable local inventory custody is accepted.
+//! Ordinary creation explicitly refuses extra-input fusion rules.
 use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
-use infinity_core::{consts::{dogma::ATTR_CAPACITY, dogma::ATTR_HULL_DAMAGE, dogma::ATTR_MASS, dogma::ATTR_RADIUS, dogma::ATTR_VOLUME, CARGO_CONTAINER_GROUPS, CATEGORY_SHIP, CORP_HANGAR_DIVISIONS, FLAG_BOOSTER, FLAG_CARGO, FLAG_CORP_SAG1, FLAG_HANGAR, FLAG_IMPLANT, FLAG_PILOT, FLAG_SHIP_HANGAR, IX_LOCATION_ID, IX_STACK_SIZE, ROLE_HANGAR_CAN_TAKE_1}, messages::dynamic_items as msg};
-use {infinity_storage::{dao::{self, items::{creation, dogma, loading::{Item, ItemQuery}, quantities::{self, QuantityChange}}}, Executor}, crate::{db::outbox::Outbox, services::{inventory}}}; use infinity_service::call::{db_err, notify_error, CallError}; use infinity_service::items::load_items;
+use infinity_core::{consts::{dogma::ATTR_HULL_DAMAGE, CARGO_CONTAINER_GROUPS, CATEGORY_SHIP, CORP_HANGAR_DIVISIONS, FLAG_BOOSTER, FLAG_CARGO, FLAG_CORP_SAG1, FLAG_HANGAR, FLAG_IMPLANT, FLAG_PILOT, FLAG_SHIP_HANGAR, IX_LOCATION_ID, ROLE_HANGAR_CAN_TAKE_1}, messages::dynamic_items as msg};
+use {infinity_storage::{dao::{self, items::{creation, dogma, loading::{Item, ItemQuery}}}, Executor}, crate::{db::outbox::Outbox, services::inventory}}; use infinity_service::call::{db_err, notify_error, CallError}; use infinity_service::items::load_items;
 use infinity_dogma::base_attribute;
 use infinity_sde::Sde;
 use infinity_sde::dynamic_items::Mutation;
@@ -22,27 +23,32 @@ pub(super) struct Context { pub character: i64, pub station: Option<i64>, pub sh
 
 pub(super) fn draws(sde: &Sde, mutator_type: i32, mut sample: impl FnMut() -> f64) -> Result<BTreeMap<i32, f64>, CallError> {
     let mutation = sde.dynamic_items.get(mutator_type).ok_or_else(|| notify_error(msg::INCOMPATIBLE))?;
+    if mutation.is_fusion() { return Err(notify_error(msg::INCOMPATIBLE)); }
     Ok(mutation.attributes.keys().map(|&id| (id, sample())).collect())
 }
 
 pub(super) fn attributes(sde: &Sde, source_type: i32, mutation: &Mutation, draws: &BTreeMap<i32, f64>) -> Result<(BTreeMap<i32, f64>, BTreeMap<i32, f64>), CallError> {
+    sampled_attributes(sde, source_type, mutation, draws, &[])
+}
+
+fn sampled_attributes(sde: &Sde, source_type: i32, mutation: &Mutation, draws: &BTreeMap<i32, f64>, guarantees: &[i32]) -> Result<(BTreeMap<i32, f64>, BTreeMap<i32, f64>), CallError> {
     let data = sde.types.get(source_type).ok_or_else(|| notify_error(msg::INVALID_DATA))?;
-    let mut bases: BTreeMap<_, _> = sde.types.attributes(source_type).collect();
-    for id in [ATTR_MASS, ATTR_CAPACITY, ATTR_VOLUME, ATTR_RADIUS] {
-        if let Some(value) = data.fit_attribute(id) { bases.entry(id).or_insert(value); }
-    }
-    // Damage is condition, not inherited base state.
-    bases.remove(&ATTR_HULL_DAMAGE);
+    let mut bases = super::effective::source_bases(sde, source_type);
     let mut factors = BTreeMap::new();
     if draws.len() != mutation.attributes.len() { return Err(notify_error(msg::CHANGED)); }
     for (&id, range) in &mutation.attributes {
         let draw = *draws.get(&id).ok_or_else(|| notify_error(msg::CHANGED))?;
-        if !draw.is_finite() || !(0.0..1.0).contains(&draw) { return Err(notify_error(msg::INVALID_DATA)); }
-        let factor = range.min + draw * (range.max - range.min);
+        if !draw.is_finite() || !(0.0..=1.0).contains(&draw) { return Err(notify_error(msg::INVALID_DATA)); }
+        let factor = if guarantees.contains(&id) {
+            let lo = range.min.min(range.max);
+            let hi = range.min.max(range.max);
+            let (lo, hi) = if range.high_is_good { (lo.max(1.0), hi) } else { (lo, hi.min(1.0)) };
+            lo + draw * (hi - lo)
+        } else { range.min + draw * (range.max - range.min) };
         let base = base_attribute(Some(data), sde.dogma.attribute(id), id);
         let value = base * factor;
         if !factor.is_finite() || !value.is_finite() { return Err(notify_error(msg::INVALID_DATA)); }
-        bases.insert(id, value);
+        if !super::effective::condition(id) { bases.insert(id, value); }
         factors.insert(id, factor);
     }
     if bases.values().any(|v| !v.is_finite()) { return Err(notify_error(msg::INVALID_DATA)); }
@@ -53,7 +59,7 @@ async fn item(ex: &(impl Executor + ?Sized), sde: &Sde, id: i64) -> Result<Optio
     Ok(load_items(ex, sde, ItemQuery::Id(id)).await.map_err(db_err)?.into_iter().next())
 }
 
-async fn custody(ex: &(impl Executor + ?Sized), sde: &Sde, context: &Context, input: &Item) -> Result<(), CallError> {
+pub(super) async fn custody(ex: &(impl Executor + ?Sized), sde: &Sde, context: &Context, input: &Item) -> Result<(), CallError> {
     let mut current = input.clone();
     let mut seen = HashSet::new();
     for _ in 0..MAX_CUSTODY_DEPTH {
@@ -86,78 +92,61 @@ async fn custody(ex: &(impl Executor + ?Sized), sde: &Sde, context: &Context, in
 }
 
 pub(super) async fn create(ex: &(impl Executor + ?Sized), sde: &Arc<Sde>, outbox: &mut Outbox, context: &Context, expected_mutator: &Item, expected_source: &Item, draws: &BTreeMap<i32, f64>) -> Result<i64, CallError> {
+    let mutation = sde.dynamic_items.get(expected_mutator.type_id).ok_or_else(|| notify_error(msg::INCOMPATIBLE))?;
+    if mutation.is_fusion() { return Err(notify_error(msg::INCOMPATIBLE)); }
+    create_inputs(ex, sde, outbox, context, expected_mutator, expected_source, &[], draws, &[]).await
+}
+
+pub(super) async fn create_inputs(ex: &(impl Executor + ?Sized), sde: &Arc<Sde>, outbox: &mut Outbox, context: &Context, expected_mutator: &Item, expected_source: &Item, slots: &[Item], draws: &BTreeMap<i32, f64>, guarantees: &[i32]) -> Result<i64, CallError> {
     let mutator_id = expected_mutator.item_id;
     let source_id = expected_source.item_id;
-    if mutator_id <= 0 || source_id <= 0 || mutator_id == source_id || context.character <= 0 { return Err(notify_error(msg::INVALID_ARGUMENT)); }
-    let mutator = item(ex, sde, mutator_id).await?.ok_or_else(|| notify_error(msg::INVALID_ITEMS))?;
-    let source = item(ex, sde, source_id).await?.ok_or_else(|| notify_error(msg::INVALID_ITEMS))?;
-    if source.owner_id != context.character || mutator.owner_id != context.character || !source.singleton || source.quantity != 1 || mutator.quantity < 1 || context.ship == Some(source_id) { return Err(notify_error(msg::INVALID_ITEMS)); }
-    if [&mutator, &source].iter().zip([expected_mutator, expected_source]).any(|(current, expected)|
-        (current.type_id, current.owner_id, current.location_id, current.flag_id, current.quantity, current.singleton)
-            != (expected.type_id, expected.owner_id, expected.location_id, expected.flag_id, expected.quantity, expected.singleton)) {
-        return Err(notify_error(msg::CHANGED));
+    if mutator_id == source_id || context.character <= 0 || slots.iter().any(|item| item.item_id == source_id || item.item_id == mutator_id) { return Err(notify_error(msg::INVALID_ARGUMENT)); }
+    let mut expected = BTreeMap::from([(source_id, expected_source.clone()), (mutator_id, expected_mutator.clone())]);
+    let mut required = BTreeMap::from([(source_id, 1), (mutator_id, 1)]);
+    for slot in slots {
+        expected.entry(slot.item_id).or_insert_with(|| slot.clone());
+        *required.entry(slot.item_id).or_insert(0) += 1;
     }
-    use infinity_storage::dao::items::parent_locks::{LockRequest, LockStrength};
-    let source_lineage = dao::items::deliveries::ancestry(ex, source.location_id).await.map_err(db_err)?;
-    let mutator_lineage = dao::items::deliveries::ancestry(ex, mutator.location_id).await.map_err(db_err)?;
-    let mut requests = vec![
-        LockRequest { item_id: source_id, strength: LockStrength::Update },
-        LockRequest { item_id: mutator_id, strength: LockStrength::Update },
-    ];
-    requests.extend(infinity_service::items::custody::parent_requests(sde,
-        source_lineage.iter().chain(mutator_lineage.iter()).map(|row| (row.item_id, row.type_id)),
-        LockStrength::Update, LockStrength::Share)?);
-    let mut parents = BTreeMap::new();
-    for (location, lineage) in [(source.location_id, &source_lineage), (mutator.location_id, &mutator_lineage)] {
-        if let Some(row) = lineage.iter().find(|row| row.item_id == location)
-            .filter(|row| infinity_service::items::custody::is_ordinary_container(sde, row.type_id)) {
-            parents.insert(location, row.owner_id);
-            requests.push(LockRequest { item_id: location, strength: LockStrength::Update });
-        }
-    }
-    let locks = infinity_service::items::custody::lock_items(ex, sde, &requests, &[]).await?;
-    if dao::items::deliveries::ancestry(ex, source.location_id).await.map_err(db_err)? != source_lineage
-        || dao::items::deliveries::ancestry(ex, mutator.location_id).await.map_err(db_err)? != mutator_lineage
-        || [expected_source, expected_mutator].iter().any(|item| !locks.row(item.item_id).is_some_and(|row|
-            row.jump_clone_id.is_none() && row.matches_item_metadata(item))) {
-        return Err(notify_error(msg::CHANGED));
-    }
-    let physical = infinity_storage::dao::repairable_ship::ItemId::new(source_id).ok_or_else(|| notify_error(msg::INVALID_ITEMS))?;
-    crate::services::repairable_ship::service_life::require_pristine(ex, &[physical]).await?;
-    let ids = [source_id, mutator_id];
-    if !dao::trades::reserved(ex, &ids).await.map_err(db_err)?.is_empty() || dao::industry::has_active_blueprint_job(ex, &ids).await.map_err(db_err)? { return Err(notify_error(msg::RESERVED)); }
-    custody(ex, sde, context, &source).await?;
-    custody(ex, sde, context, &mutator).await?;
+    let expected: Vec<_> = expected.into_values().collect();
+    let inputs = super::shared::lock_inputs(ex, sde, context, &expected).await?;
+    let source = inputs.iter().find(|item| item.item_id == source_id).ok_or_else(|| notify_error(msg::INVALID_ITEMS))?;
+    let mutator = inputs.iter().find(|item| item.item_id == mutator_id).ok_or_else(|| notify_error(msg::INVALID_ITEMS))?;
+    if !source.singleton || source.quantity != 1 { return Err(notify_error(msg::INVALID_ITEMS)); }
     if dogma::overrides(ex, source_id).await.map_err(db_err)?.iter().any(|a| a.attribute_id == ATTR_HULL_DAMAGE && a.value > 0.0) { return Err(notify_error(msg::DAMAGED)); }
     let mutation = sde.dynamic_items.get(mutator.type_id).ok_or_else(|| notify_error(msg::INCOMPATIBLE))?;
     let result_type = mutation.result_type(source.type_id).ok_or_else(|| notify_error(msg::INCOMPATIBLE))?;
-    let (bases, factors) = attributes(sde, source.type_id, mutation, draws)?;
+    let (bases, factors) = if mutation.is_fusion() { sampled_attributes(sde, source.type_id, mutation, draws, guarantees)? } else { attributes(sde, source.type_id, mutation, draws)? };
+    let consumed: Vec<_> = required.keys().copied().collect();
+    let binding_owner = infinity_service::soul_bound::inheritance(ex, &consumed, context.character).await?;
+    let mut parents = BTreeMap::new();
+    for input in &inputs {
+        let lineage = dao::items::deliveries::ancestry(ex, input.location_id).await.map_err(db_err)?;
+        if let Some(row) = lineage.iter().find(|row| row.item_id == input.location_id)
+            .filter(|row| infinity_service::items::custody::is_ordinary_container(sde, row.type_id)) {
+            parents.insert(input.location_id, row.owner_id);
+        }
+    }
     for (location, owner) in parents {
         let mut replaced = Vec::new();
         let mut additions = Vec::new();
-        if source.location_id == location { replaced.push(source_id); }
-        if mutator.location_id == location {
-            replaced.push(mutator_id);
-            if mutator.quantity > 1 {
-                additions.push(inventory::hold_storage::Addition { type_id: mutator.type_id, singleton: mutator.singleton, quantity: mutator.quantity - 1 });
-            }
-            additions.push(inventory::hold_storage::Addition { type_id: result_type, singleton: true, quantity: 1 });
+        for input in inputs.iter().filter(|item| item.location_id == location) {
+            replaced.push(input.item_id);
+            let remaining = input.quantity - required[&input.item_id];
+            if remaining < 0 { return Err(notify_error(msg::INVALID_ITEMS)); }
+            if remaining > 0 { additions.push(inventory::hold_storage::Addition { type_id: input.type_id, singleton: input.singleton, quantity: remaining }); }
         }
+        if mutator.location_id == location { additions.push(inventory::hold_storage::Addition { type_id: result_type, singleton: true, quantity: 1 }); }
         inventory::hold_storage::check_destination(ex, sde, owner, location, FLAG_CARGO, &additions,
             inventory::hold_storage::Replaced { items: &replaced, reloads: &[] }, inventory::hold_storage::CapacitySource::Current).await?;
     }
-    let changes = BTreeMap::from([(source_id, QuantityChange::new(&source, None)), (mutator_id, QuantityChange::new(&mutator, (mutator.quantity > 1).then_some(mutator.quantity - 1))) ]);
-    if !quantities::apply(ex, &changes).await.map_err(db_err)? { return Err(notify_error(msg::CHANGED)); }
+    super::shared::consume(ex, sde, outbox, &inputs, &required).await?;
     let result = creation::rookie_ship(ex, result_type, context.character, mutator.location_id, mutator.flag_id).await.map_err(db_err)?;
+    super::shared::bind(ex, outbox, result, binding_owner).await?;
     for (&id, &value) in &bases {
         if !dogma::set_override(ex, result, id, value).await.map_err(db_err)? { return Err(notify_error(msg::CHANGED)); }
     }
-    let metadata = dao::dynamic_items::MutationMetadata { item_id: result, source_item_id: source_id, mutator_item_id: mutator_id, source_type_id: source.type_id, mutator_type_id: mutator.type_id, result_type_id: result_type, creator_id: context.character, created_at: filetime_now(), modifiers: factors };
+    let metadata = dao::dynamic_items::MutationMetadata { item_id: result, source_item_id: source_id, mutator_item_id: mutator_id, source_type_id: source.type_id, mutator_type_id: mutator.type_id, result_type_id: result_type, creator_id: context.character, created_at: filetime_now(), modifiers: factors, mutation_disabled: false };
     dao::dynamic_items::insert(ex, &metadata).await.map_err(db_err)?;
-    infinity_service::items::notify_item_removed(outbox, source);
-    if mutator.quantity == 1 { infinity_service::items::notify_item_removed(outbox, mutator); } else {
-        infinity_service::items::notify_item_change(ex, sde, outbox, mutator_id, vec![(IX_STACK_SIZE, Value::Int(mutator.quantity))]).await?;
-    }
     infinity_service::items::notify_item_change(ex, sde, outbox, result, vec![(IX_LOCATION_ID, Value::Int(0))]).await?;
     Ok(result)
 }

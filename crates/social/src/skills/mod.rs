@@ -2,6 +2,7 @@
 //! Uses canonical service skill projections, storage rows and startup SDE data.
 //! Live fitting evaluation, actor reconciliation and body custody are supplied by
 //! the runtime; no actor state, runner or notification queue is owned here.
+mod alpha;
 pub mod alpha_injections;
 pub mod attributes;
 pub mod books;
@@ -16,6 +17,7 @@ pub mod gm;
 pub mod history;
 pub mod learning;
 pub mod purchase;
+pub mod rapid_licences;
 pub mod requirements;
 pub mod respec;
 pub mod starting;

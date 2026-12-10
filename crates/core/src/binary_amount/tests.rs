@@ -162,3 +162,28 @@ fn canonical_binary_amounts_reject_invalid_encodings() {
     assert_eq!(BinaryAmount::from_f64(0.5).unwrap(), BinaryAmount { coefficient: "1".into(), exponent: -1 });
     assert!(BinaryAmount::from_f64(f64::NAN).is_err());
 }
+
+#[test]
+fn aggregate_addition_and_numeric_comparison_are_exact() {
+    use std::cmp::Ordering;
+
+    let mut sum = ExactBinarySum::default();
+    sum.add_amount(&amount("1", -2)).unwrap();
+    sum.add_amount(&amount("1", -1)).unwrap();
+    assert_eq!(sum.to_amount(), amount("3", -2));
+    let mut equal = ExactBinarySum::default();
+    equal.add_amount(&amount("3", -2)).unwrap();
+    assert_eq!(sum.cmp_amount(&equal), Ordering::Equal);
+    assert_ne!(sum.occurrences(), equal.occurrences());
+
+    let mut high = ExactBinarySum::default();
+    high.add_amount(&amount("1", 64)).unwrap();
+    let mut low = ExactBinarySum::default();
+    low.add_amount(&amount("18446744073709551615", 0)).unwrap();
+    assert_eq!(high.cmp_amount(&low), Ordering::Greater);
+    let mut maximum = ExactBinarySum::default();
+    maximum.add_amount(&amount("1", MAX_EXPONENT)).unwrap();
+    let before = maximum.clone();
+    assert!(maximum.add_amount(&amount("1", MAX_EXPONENT)).is_err());
+    assert_eq!(maximum, before);
+}

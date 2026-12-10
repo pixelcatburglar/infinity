@@ -319,7 +319,10 @@ impl System {
     }
 
     pub(in crate::space) fn runtime_return_sources(&self, parent: i64, child: i64, owner: i64) -> Vec<RuntimeModifierSource> {
-        self.runtime_inputs.return_sources(parent, child, owner, self.now_ms())
+        let mut sources = self.runtime_inputs.return_sources(parent, child, owner, self.now_ms());
+        sources.retain(|source| source.source.producer != infinity_dogma::runtime::ABYSS_ENVIRONMENT_NAMESPACE
+            || matches!(source.receiver, RuntimeReceiverKey::Drone { drone, .. } if drone == child));
+        sources
     }
 
     /// The receiver's per-collection folded value and final expiry for the
@@ -372,6 +375,20 @@ impl System {
         let accepted = changes.len();
         self.publish_runtime_state(&changes, ships);
         accepted
+    }
+
+    /// Remove exactly one producer incarnation without disturbing other buffs.
+    pub(crate) fn remove_runtime_source(&mut self, receiver: RuntimeReceiverKey, source: RuntimeSourceKey) {
+        let mut changes = Vec::new();
+        if let Some(sources) = self.runtime_inputs.receivers.get_mut(&receiver) {
+            sources.retain(|&(collection_id, key), _| {
+                if key != source { return true; }
+                changes.push(RuntimeStateChange { changed: true, receiver, collection_id, source, next_expiry_ms: None });
+                false
+            });
+        }
+        self.arm_runtime_timer(receiver);
+        self.publish_runtime_state(&changes, []);
     }
 
     /// Actor-local read of one source's current winner; no DB or World call.

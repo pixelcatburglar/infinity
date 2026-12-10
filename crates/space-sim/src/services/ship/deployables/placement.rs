@@ -1,10 +1,9 @@
 //! Native Drop of a published mobile deployable from a ship's cargo.
 //! `eveMisc.LaunchFromShip` supplies the source id and quantity. Hub sources
-//! stay on the sovereignty kernel; this path accepts a supported classic decay
-//! type or a published Mobile Homes depot. The classic source anchors by hand
-//! under its empire and hazard refusals; a depot deploys by the owner under
-//! the component's deploy range and scene obstacle distances, then activates
-//! itself on the shared phase deadline without anchor effects or a field.
+//! stay on the sovereignty kernel; classic disruptors anchor manually while
+//! component-driven roots activate on the existing phase deadline. SDE defines
+//! placement, security, count and environmental restrictions; runtime state
+//! remains in the existing actor and `game.space_item_state`.
 use infinity_core::consts::{CATEGORY_SHIP, FILETIME_SECOND, FLAG_CARGO, FLAG_MOBILE_DEPOT_HOLD};
 use {infinity_storage::dao::{characters::ship, items::{inventory, loading::ItemQuery, parent_locks::{LockRequest, LockStrength}, space_items::{self, SpaceItem}}}, crate::{db::outbox::{dispatch_world, Outbox}, services::{inventory::stacks::split_stack}, space}}; use infinity_service::call::{db_err, notify_error, CallError}; use infinity_service::identity::Identity; use infinity_service::items::load_items;
 use infinity_core::time::filetime_now;
@@ -22,10 +21,10 @@ fn placement_gate() -> &'static tokio::sync::Mutex<()> {
     &GATE
 }
 
-/// True when the source type is one of the nine published mobile disruptors
-/// or a published Mobile Homes depot.
+/// Startup-validated ordinary mobile deployables admitted by this cargo path.
 pub(crate) fn supported(sde: &infinity_sde::Sde, type_id: i32) -> bool {
-    sde.space_components.decay(type_id).is_some() || sde.space_components.cargo_capacity(type_id).is_some() || sde.space_components.cyno(type_id).is_some()
+    sde.space_components.decay(type_id).is_some() || sde.space_components.cargo_capacity(type_id).is_some()
+        || sde.space_components.cyno(type_id).is_some() || sde.space_components.remaining(type_id).is_some()
 }
 
 pub(crate) async fn drop_one(db: &crate::db::Db, world: &Arc<space::World>, sde: &Arc<infinity_sde::Sde>, identity: &Identity, source_id: i64, quantity: i32, behalf: Option<i64>) -> Result<Dropped, CallError> {
@@ -46,13 +45,17 @@ pub(crate) async fn drop_one(db: &crate::db::Db, world: &Arc<space::World>, sde:
     let depot = sde.space_components.depot(source_type).cloned().or_else(|| tractor.map(|row| row.deploy.clone()));
     let is_tractor = tractor.is_some();
     let cyno = sde.space_components.cyno(source_type);
-    let _placement = if depot.is_some() || cyno.is_some() { Some(placement_gate().lock().await) } else { None };
+    let remaining = sde.space_components.remaining(source_type);
+    let is_remaining = remaining.is_some();
+    let _placement = if depot.is_some() || cyno.is_some() || remaining.is_some() { Some(placement_gate().lock().await) } else { None };
     let (fleet, cyno_position) = if let Some(definition) = cyno {
         if pin.fields_deployables().is_none_or(|definitions| !definitions.cyno(source_type)) { return Err(refused()); }
         let (fleet, position) = super::cyno::admit(db, world, sde, identity, source_type, definition).await?;
         (fleet, Some(position))
     } else { (None, None) };
-    let position = if let Some(position) = cyno_position { position } else { match &depot {
+    let position = if let Some(definition) = remaining {
+        super::remaining::admit(db, world, sde, identity, source_type, definition).await?
+    } else if let Some(position) = cyno_position { position } else { match &depot {
         Some(definition) => {
             if pin.fields_deployables().is_none_or(|definitions| if is_tractor { definitions.tractor(source_type).is_none() } else { definitions.depot().is_none() }) { return Err(refused()); }
             let group = sde.types.get(source_type).and_then(|ty| ty.group_id).ok_or_else(refused)?;
@@ -93,13 +96,17 @@ pub(crate) async fn drop_one(db: &crate::db::Db, world: &Arc<space::World>, sde:
             let tractor = sde.space_components.tractor(source.type_id);
             let depot = sde.space_components.depot(source.type_id).cloned().or_else(|| tractor.map(|row| row.deploy.clone()));
             let cyno = sde.space_components.cyno(source.type_id);
-            if source.type_id != source_type || (depot.is_none() && cyno.is_none() && sde.space_components.decay(source.type_id).is_none()) { return Err(refused()); }
+            let remaining = sde.space_components.remaining(source.type_id);
+            if source.type_id != source_type || !supported(&sde, source.type_id) { return Err(refused()); }
             let allowed_flag = if depot.is_some() { matches!(source.flag_id, FLAG_CARGO | FLAG_MOBILE_DEPOT_HOLD) } else { source.flag_id == FLAG_CARGO };
             if source.owner_id != character || source.location_id != ship_id || !allowed_flag || source.quantity < 1 { return Err(refused()); }
             let now = filetime_now();
             let (kind, phase, phase_ready_at, field_radius_m, anchor_delay_ms, decay_seconds) = if let Some(definition) = cyno {
                 let ready = now.checked_add(definition.activate_seconds.checked_mul(FILETIME_SECOND).ok_or_else(|| CallError::Internal(anyhow::anyhow!("activate overflow")))?).ok_or_else(|| CallError::Internal(anyhow::anyhow!("activate overflow")))?;
                 (super::KIND_CYNO, super::PHASE_DEPLOYING, ready, 0.0, 0, definition.decay_seconds)
+            } else if let Some(definition) = remaining {
+                let ready = now + definition.deploy.activate_seconds * FILETIME_SECOND;
+                (super::remaining::kind(definition), super::PHASE_DEPLOYING, ready, 0.0, 0, definition.deploy.decay_seconds)
             } else { match &depot {
                 Some(definition) => {
                     let map = sde.map.system(system_id).ok_or_else(refused)?;
@@ -127,7 +134,7 @@ pub(crate) async fn drop_one(db: &crate::db::Db, world: &Arc<space::World>, sde:
                 field_radius_m, anchor_delay_ms, decay_seconds,
             };
             if !space_items::insert(tx, &row).await.map_err(db_err)? { return Err(refused()); }
-            if depot.is_some() || cyno.is_some() {
+            if depot.is_some() || cyno.is_some() || remaining.is_some() {
                 let activation = infinity_storage::jobs::Job {
                     id: super::jobs::lifecycle_id(deployment_id, 0),
                     kind: super::jobs::LIFECYCLE_KIND.into(),
@@ -164,6 +171,10 @@ pub(crate) async fn drop_one(db: &crate::db::Db, world: &Arc<space::World>, sde:
         let world = world.clone();
         async move {
             let _ship_guard = ship_guard;
+            if remaining.is_some_and(|definition| definition.suspect_when_deployed) {
+                let until = crate::services::crimewatch::loot::suspect_deadline(filetime_now());
+                crate::services::crimewatch::flag_suspect(&world, character, until).await;
+            }
             let (published, type_id, radius, deployment_id, epoch, anchor_delay_ms, decay_seconds, namespace, version, lifecycle, condition, fit, fractions, position, depot) = placed;
             let mut ball = space::System::deployable_ball(published, type_id, character, current.corporation, position, &lifecycle, &sde)?;
             ball.health = fractions;
@@ -195,6 +206,9 @@ pub(crate) async fn drop_one(db: &crate::db::Db, world: &Arc<space::World>, sde:
                 if is_tractor { system.install_automatic_tractor(published)?; }
                 if cyno_position.is_some() && !system.install_cyno_beacon(published, fleet) {
                     return Err(CallError::Internal(anyhow::anyhow!("deployable beacon admission missing")));
+                }
+                if is_remaining && !system.install_remaining_deployable(published) {
+                    return Err(CallError::Internal(anyhow::anyhow!("remaining deployable admission missing")));
                 }
                 Ok(())
             }).await;

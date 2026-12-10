@@ -30,7 +30,7 @@ async fn two_roots_refund_into_surviving_overfull_nested_box() {
     for _ in 0..2 {
         let ship = creation::rookie_ship(&db, hull, owner, station, FLAG_HANGAR).await.unwrap();
         let weapon = creation::rookie_ship(&db, module, owner, ship, FLAG_HI_SLOT_FIRST).await.unwrap();
-        pending_reloads::insert(&db, owner, ship, weapon, FLAG_HI_SLOT_FIRST, charge, 1, FLAG_CARGO, source).await.unwrap();
+        pending_reloads::insert(&db, owner, ship, weapon, FLAG_HI_SLOT_FIRST, charge, 1, FLAG_CARGO, source, None).await.unwrap();
         roots.push(ship);
     }
     let before = loading::capacity_snapshot(&db, source).await.unwrap();
@@ -120,7 +120,7 @@ async fn two_roots_refund_into_surviving_overfull_nested_box() {
         .expect("ship with enough cargo for one charge").type_id;
     let fallback = creation::rookie_ship(&db, fallback_hull, owner, station, FLAG_HANGAR).await.unwrap();
     let fallback_weapon = creation::rookie_ship(&db, module, owner, fallback, FLAG_HI_SLOT_FIRST).await.unwrap();
-    pending_reloads::insert(&db, owner, fallback, fallback_weapon, FLAG_HI_SLOT_FIRST, charge, 1, FLAG_CARGO, source).await.unwrap();
+    pending_reloads::insert(&db, owner, fallback, fallback_weapon, FLAG_HI_SLOT_FIRST, charge, 1, FLAG_CARGO, source, None).await.unwrap();
     db.execute("UPDATE game.items SET owner_id=$2 WHERE item_id=$1", &[&source, &(-owner)]).await.unwrap();
     let source_before: String = db.query_one("SELECT string_agg(row_to_json(i)::text, '' ORDER BY item_id) AS value FROM game.items i WHERE item_id=$1 OR location_id=$1", &[&source]).await.unwrap().get("value");
     assert!(matches!(super::scenarios::many(&mut client, station, &[fallback], Some(Value::Bool(true))).await, Ok(Value::None)));
@@ -171,13 +171,13 @@ async fn pending_order_and_unload(overflow: bool) {
             weapons.push(weapon);
         }
         // Reverse creation relative to root processing order.
-        let low = pending_reloads::insert(&worker_db, owner, roots[1], weapons[1], FLAG_HI_SLOT_FIRST, charge, 1, FLAG_CARGO, source).await.unwrap();
-        let high = pending_reloads::insert(&worker_db, owner, roots[0], weapons[0], FLAG_HI_SLOT_FIRST, charge, 1, FLAG_CARGO, source).await.unwrap();
+        let low = pending_reloads::insert(&worker_db, owner, roots[1], weapons[1], FLAG_HI_SLOT_FIRST, charge, 1, FLAG_CARGO, source, None).await.unwrap();
+        let high = pending_reloads::insert(&worker_db, owner, roots[0], weapons[0], FLAG_HI_SLOT_FIRST, charge, 1, FLAG_CARGO, source, None).await.unwrap();
         assert!(roots[0] < roots[1] && low < high);
         if overflow {
             infinity_storage::dao::items::transfers::insert(&worker_db, charge, owner, station, FLAG_HANGAR, i64::MAX - 1).await.unwrap();
             for (&root, &weapon) in roots.iter().zip(&weapons) {
-                infinity_storage::dao::items::combat::apply_loads(&worker_db, root, &[(weapon, FLAG_HI_SLOT_FIRST, charge, 1, 0)]).await.unwrap();
+                assert!(infinity_storage::dao::items::combat::apply_loads(&worker_db, root, &[(weapon, FLAG_HI_SLOT_FIRST, charge, 1, 0, None)]).await.unwrap());
             }
             assert!(matches!(super::scenarios::many(&mut client, station, &roots, Some(Value::Bool(true))).await, Ok(Value::None)));
             let stacks = loading::load_items(&worker_db, loading::ItemQuery::Location(station)).await.unwrap();
@@ -269,8 +269,8 @@ async fn source_that_is_also_refund_candidate_remains_mandatory() {
         let first_weapon = creation::rookie_ship(&worker_db, module, owner, first, FLAG_HI_SLOT_FIRST).await.unwrap();
         let second = creation::rookie_ship(&worker_db, hull, owner, station, FLAG_HANGAR).await.unwrap();
         let second_weapon = creation::rookie_ship(&worker_db, module, owner, second, FLAG_HI_SLOT_FIRST).await.unwrap();
-        pending_reloads::insert(&worker_db, owner, first, first_weapon, FLAG_HI_SLOT_FIRST, box_type, 1, FLAG_CARGO, outer).await.unwrap();
-        pending_reloads::insert(&worker_db, owner, second, second_weapon, FLAG_HI_SLOT_FIRST, charge, 1, FLAG_CARGO, inner).await.unwrap();
+        pending_reloads::insert(&worker_db, owner, first, first_weapon, FLAG_HI_SLOT_FIRST, box_type, 1, FLAG_CARGO, outer, None).await.unwrap();
+        pending_reloads::insert(&worker_db, owner, second, second_weapon, FLAG_HI_SLOT_FIRST, charge, 1, FLAG_CARGO, inner, None).await.unwrap();
         let mut pending = pending_reloads::for_ship(&worker_db, first).await.unwrap();
         pending.extend(pending_reloads::for_ship(&worker_db, second).await.unwrap());
         let preparation = crate::services::combat::reload_recovery::RefundPreparation::capture_pending(&worker_db, &client.sde, &pending).await.unwrap();

@@ -55,14 +55,14 @@ async fn accountant_withdrawal_and_selection_require_selected_take() {
         for role in [ROLE_ACCOUNTANT, ROLE_JUNIOR_ACCOUNTANT, ROLE_ACCOUNTANT | ROLE_ACCOUNT_CAN_TAKE_1] {
             fixture::assign_corporation(&db, member.character, corp, role).await.unwrap();
             let read = [Value::Int(1), Value::Int(selected.into())];
-            let call = Call { service: "account", method: "GetCashBalance", args: &read, kwargs: &kwargs, bound: false, bind_params: None };
+            let call = Call { request: None, service: "account", method: "GetCashBalance", args: &read, kwargs: &kwargs, bound: false, bind_params: None };
             assert_eq!(crate::services::dispatch(&mut client, &call).await.unwrap(), Value::Float(100.0));
             let before = fingerprint(&db, corp, ceo.character, member.character, recipient.character).await;
             let args = [Value::Int(recipient.character), Value::Float(10.0), Value::Int(selected.into())];
-            let call = Call { service: "account", method: "GiveCashFromCorpAccount", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+            let call = Call { request: None, service: "account", method: "GiveCashFromCorpAccount", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
             assert_withdrawal_denied(crate::services::dispatch(&mut client, &call).await.unwrap_err());
             let args = [Value::Int(selected.into())];
-            let call = Call { service: "corpRegistry", method: "SetAccountKey", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+            let call = Call { request: None, service: "corpRegistry", method: "SetAccountKey", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
             assert_withdrawal_denied(crate::services::dispatch(&mut client, &call).await.unwrap_err());
             assert_eq!(client.session.int("corpAccountKey"), Some(i64::from(ACCOUNT_CASH)));
             assert_eq!(fingerprint(&db, corp, ceo.character, member.character, recipient.character).await, before);
@@ -71,17 +71,17 @@ async fn accountant_withdrawal_and_selection_require_selected_take() {
         }
         fixture::assign_corporation(&db, member.character, corp, 0).await.unwrap();
         let args = [Value::Int(1), Value::Int(selected.into())];
-        let call = Call { service: "account", method: "GetCashBalance", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+        let call = Call { request: None, service: "account", method: "GetCashBalance", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
         let CallError::User { msg, dict } = crate::services::dispatch(&mut client, &call).await.unwrap_err() else { panic!("expected read denial") };
         assert_eq!(msg, messages::MSG_CRP_ACCESS_DENIED);
         assert_eq!(dict, vec![("reason".into(), Value::tuple([Value::Int(UE_LOC), Value::str(messages::account::NO_WALLET_DIVISION_ACCESS)]))]);
         fixture::assign_corporation(&db, member.character, corp, ROLE_ACCOUNTANT | (ROLE_ACCOUNT_CAN_TAKE_1 << 1)).await.unwrap();
         let args = [Value::Int(selected.into())];
-        let call = Call { service: "corpRegistry", method: "SetAccountKey", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+        let call = Call { request: None, service: "corpRegistry", method: "SetAccountKey", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
         assert_eq!(crate::services::dispatch(&mut client, &call).await.unwrap(), Value::None);
         assert_eq!(client.session.int("corpAccountKey"), Some(i64::from(selected)));
         let args = [Value::Int(recipient.character), Value::Float(10.0), Value::Int(selected.into())];
-        let call = Call { service: "account", method: "GiveCashFromCorpAccount", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+        let call = Call { request: None, service: "account", method: "GiveCashFromCorpAccount", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
         assert_eq!(crate::services::dispatch(&mut client, &call).await.unwrap(), Value::None);
         assert_eq!(corp_balance(&db, corp, selected).await.unwrap(), IskAmount::from_cents(9000).unwrap());
         assert_eq!(infinity_economy::wallets::balance(&db, recipient.character).await.unwrap(), IskAmount::from_cents(1000).unwrap());
@@ -92,11 +92,11 @@ async fn accountant_withdrawal_and_selection_require_selected_take() {
         let args = [Value::Int(ACCOUNT_CASH.into())];
         client.session.apply(vec![("corpAccountKey", args[0].clone())]);
         let args = [Value::Int(selected.into())];
-        let call = Call { service: "corpRegistry", method: "SetAccountKey", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+        let call = Call { request: None, service: "corpRegistry", method: "SetAccountKey", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
         assert_eq!(crate::services::dispatch(&mut client, &call).await.unwrap(), Value::None);
         assert_eq!(client.session.int("corpAccountKey"), Some(i64::from(selected)));
         let args = [Value::Int(recipient.character), Value::Float(10.0), Value::Int(selected.into())];
-        let call = Call { service: "account", method: "GiveCashFromCorpAccount", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+        let call = Call { request: None, service: "account", method: "GiveCashFromCorpAccount", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
         assert_eq!(crate::services::dispatch(&mut client, &call).await.unwrap(), Value::None);
         assert_eq!(corp_balance(&db, corp, selected).await.unwrap(), IskAmount::from_cents(8000).unwrap());
         assert_eq!(infinity_economy::wallets::balance(&db, recipient.character).await.unwrap(), IskAmount::from_cents(2000).unwrap());
@@ -113,10 +113,10 @@ async fn accountant_withdrawal_and_selection_require_selected_take() {
         client.outbox.clear();
         let before = fingerprint(&db, corp, ceo.character, member.character, recipient.character).await;
         let args = [Value::Int(recipient.character), Value::Float(10.0), Value::Int(ACCOUNT_CASH.into())];
-        let call = Call { service: "account", method: "GiveCashFromCorpAccount", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+        let call = Call { request: None, service: "account", method: "GiveCashFromCorpAccount", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
         assert_withdrawal_denied(crate::services::dispatch(&mut client, &call).await.unwrap_err());
         let args = [Value::Int(ACCOUNT_CASH.into())];
-        let call = Call { service: "corpRegistry", method: "SetAccountKey", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+        let call = Call { request: None, service: "corpRegistry", method: "SetAccountKey", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
         assert_withdrawal_denied(crate::services::dispatch(&mut client, &call).await.unwrap_err());
         assert_eq!(client.session.int("corpAccountKey"), Some(i64::from(selected)));
         assert_eq!(fingerprint(&db, corp, ceo.character, member.character, recipient.character).await, before);
@@ -125,7 +125,7 @@ async fn accountant_withdrawal_and_selection_require_selected_take() {
         fixture::assign_corporation(&db, member.character, corp, ROLE_DIRECTOR).await.unwrap();
         assert_eq!(crate::services::dispatch(&mut client, &call).await.unwrap(), Value::None);
         let args = [Value::Int(recipient.character), Value::Float(10.0), Value::Int(ACCOUNT_CASH.into())];
-        let call = Call { service: "account", method: "GiveCashFromCorpAccount", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+        let call = Call { request: None, service: "account", method: "GiveCashFromCorpAccount", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
         assert_eq!(crate::services::dispatch(&mut client, &call).await.unwrap(), Value::None);
         assert_eq!(corp_balance(&db, corp, ACCOUNT_CASH).await.unwrap(), IskAmount::from_cents(9000).unwrap());
         client.world.unregister_pilot_generation(member.character, None);

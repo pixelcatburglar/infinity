@@ -9,15 +9,13 @@ pub const MAX_PAYMENT_AFFECTED_GOALS: usize = 13;
 pub const MAX_PAYMENT_PENDING_DELIVERIES: usize = 13;
 
 pub async fn load_state<D: Executor + ?Sized, R: Retained + ?Sized>(resources: &Resources<'_, D, R>, user: i64, character: i64, periods: BTreeMap<(String, i64), PeriodRow>, mut pins: HashMap<(String, String), R::Pin>, bounded: bool) -> Result<VirtualState<R::Pin>, Error> {
-    let mut rows = Vec::new();
-    if bounded {
-        let days: Vec<_> = periods.keys().filter(|(kind, _)| kind == "day").map(|(_, start)| *start).collect();
-        let months: Vec<_> = periods.keys().filter(|(kind, _)| kind == "month").map(|(_, start)| *start).collect();
-        rows = instances::bounded_period_union(resources.db, character, &days, &months, (MAX_PAYMENT_AFFECTED_GOALS + 1) as i64).await?;
-        if rows.len() > MAX_PAYMENT_AFFECTED_GOALS { return Err(Error::Forbidden); }
-    } else {
-        for (kind, start) in periods.keys() { rows.extend(instances::period(resources.db, character, kind, *start).await?); }
-    }
+    let days: Vec<_> = periods.keys().filter(|(kind, _)| kind == "day").map(|(_, start)| *start).collect();
+    let months: Vec<_> = periods.keys().filter(|(kind, _)| kind == "month").map(|(_, start)| *start).collect();
+    // Retired ordinary generations keep their earned rights, but cannot contribute
+    // again. The day's original bonus survives regeneration with its progress floor.
+    let limit = if bounded { (MAX_PAYMENT_AFFECTED_GOALS + 1) as i64 } else { i64::MAX };
+    let rows = instances::bounded_period_union(resources.db, character, &days, &months, limit).await?;
+    if bounded && rows.len() > MAX_PAYMENT_AFFECTED_GOALS { return Err(Error::Forbidden); }
     // Assignment persists four ordinary slots and one bonus, or eight monthly slots.
     for (kind, start) in periods.keys() {
         let members: Vec<_> = rows.iter().filter(|row| &row.kind == kind && row.period_start == *start).collect();

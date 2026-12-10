@@ -7,6 +7,7 @@
 mod evaluator;
 pub mod runtime;
 pub mod reactive_armor;
+pub mod system;
 use runtime::RuntimeModifierSource;
 use infinity_core::consts::{dogma::ATTR_MASS, CATEGORY_MODULE, CATEGORY_SHIP, CATEGORY_SUBSYSTEM};
 use infinity_sde::{dogma::{Attribute, Modifier}, types::TypeData, Sde};
@@ -121,6 +122,9 @@ pub struct Evaluator {
     pub memo: Mutex<HashMap<(Key, i32), f64>>,
     pub ship_id: Option<i64>,
     pub runtime_sources: Vec<RuntimeModifierSource>,
+    system_modifiers: Arc<[system::SystemModifier]>,
+    system_overheat_strength: f64,
+    system_warp_speed_bonus: f64,
     reactive_armor: Option<reactive_armor::ReactiveArmorOverride>,
 }
 
@@ -132,7 +136,8 @@ impl Evaluator {
         let projected_effect_count = nodes.values().filter(|node| node.projected_effect.is_some()).count();
         Self { nodes, non_skill_sources, projected_effect_count, sde, ship_id, selected_effects: HashMap::new(), passive_modifiers: Vec::new(),
             passive_by_attribute: HashMap::new(), memo: Mutex::new(HashMap::new()),
-            runtime_sources: Vec::new(), reactive_armor: None }
+            runtime_sources: Vec::new(), reactive_armor: None,
+            system_modifiers: Arc::from([]), system_overheat_strength: 1.0, system_warp_speed_bonus: 0.0 }
     }
     pub fn sde(&self) -> &Sde { &self.sde }
 

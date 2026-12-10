@@ -6,5 +6,6 @@ use {infinity_storage::dao, crate::db::Db};
 use infinity_sde::factions::Factions;
 
 pub(super) async fn load(db: &Db) -> anyhow::Result<Factions> {
-    Ok(Factions::from_rows(dao::sde::factions::load(db).await?))
+    let (rows, names) = tokio::try_join!(dao::sde::factions::load(db), dao::sde::localization::faction_names(db))?;
+    Ok(Factions::from_rows(rows).with_names(names))
 }

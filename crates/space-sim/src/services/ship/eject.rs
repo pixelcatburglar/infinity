@@ -37,6 +37,7 @@ pub(super) async fn eject(c: &mut Client, call: &Call<'_>) -> infinity_service::
         return Err(unavailable());
     }
     super::check_weapons_timer(character, messages::ship::WEAPONS_TIMER_EJECT)?;
+    c.world.abort_safe_logoff(character, crate::space::safe_logoff::Reason::Session);
     // An eject boundary owns the outgoing hull's loaded slots: refuse new use
     // and wait out admitted finite work before the market guard.
     let held_loaded = crate::space::system::boarding::quiesce_ship_loaded(&c.world, system, &[old])

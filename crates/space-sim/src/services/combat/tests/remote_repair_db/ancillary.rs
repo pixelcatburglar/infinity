@@ -1,5 +1,6 @@
 //! Database-backed ancillary remote repair cycles through the dogma activation path.
-//! Uses published SDE modules and charges, game items and module charges; no UI is involved.
+//! Uses published SDE modules and charges, cold-admitted hulls and confirmed safety;
+//! game items and module charges back the real activation and reload paths, with no UI.
 use crate::services::fit::Fit;
 use infinity_core::time::{filetime_now};
 use super::*;
@@ -65,8 +66,12 @@ async fn ancillary(effect_id: i32, layer: usize, charged: bool, reload: bool) {
         client.session.apply(vec![("charid", Value::Int(f.source)), ("shipid", Value::Int(f.ship)), ("solarsystemid", Value::Int(system))]);
         let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
         client.notify_tx = tx;
-        test_world.add_ship(system, ball(f.ship, ship_type, f.source)).await.unwrap();
-        test_world.add_ship(system, ball(f.victim, ship_type, f.target)).await.unwrap();
+        crate::services::crimewatch::control::set_safety(&test_db, &test_world, f.source,
+            crate::services::crimewatch::control::SafetyLevel::Full).await.unwrap();
+        crate::services::effects::tests::fixture::admit(&test_db, &test_world, system, ball(f.ship, ship_type, f.source)).await;
+        crate::services::effects::tests::fixture::admit(&test_db, &test_world, system, ball(f.victim, ship_type, f.target)).await;
+        crate::services::tests::fixture::bind_cold(&test_world, system, ship_type,
+            &[(f.source, f.ship), (f.target, f.victim)]).await;
         let checkpoint_gate = test_world.lock_condition_snapshot(system).await.unwrap();
         let fit = Fit::load_in_space(&test_db, &test_world, system, f.target, f.victim).await.ok().unwrap();
         let mut stats = ShipStats::from_fit(&fit.dogma, Key::Ship);
@@ -98,7 +103,7 @@ async fn ancillary(effect_id: i32, layer: usize, charged: bool, reload: bool) {
         }
         let args = [Value::Int(f.module), Value::str(name), Value::Int(f.victim), Value::Int(1)];
         let kwargs = Value::Dict(vec![]);
-        let call = Call { service: "dogmaIM", method: "Activate", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+        let call = Call { request: None, service: "dogmaIM", method: "Activate", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
         crate::services::dogma::dispatch(&mut client, &call).await.expect("ancillary remote repair activation");
         assert!(test_world.after(system, 1500).await);
         let consumed = test_world.with(system, move |s| s.loaded_effective(f.ship, f.module)).await.unwrap();

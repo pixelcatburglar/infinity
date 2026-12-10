@@ -141,7 +141,7 @@ async fn take_first_returns_fresh_parent_and_refuses_stale_insert() {
     let closure = inventory::descendants(&take, &[parent]).await.unwrap();
     let requests: Vec<_> = closure.iter().map(|&item_id| LockRequest { item_id, strength: LockStrength::Update }).collect();
     let locks = lock(&take, &[], &requests).await.unwrap();
-    transfers::hand_over(&take, &[transfers::Transfer { item_id: parent, owner: 103, location: 104, flag: 5 }], &closure, &locks, &[]).await.unwrap();
+    assert!(transfers::hand_over(&take, &[transfers::Transfer { item_id: parent, owner: 103, location: 104, flag: 5 }], &closure, &locks, &[]).await.unwrap());
     let insert = b.transaction().await.unwrap();
     insert.batch_execute("SAVEPOINT probe").await.unwrap();
     let conflict = insert.query("SELECT item_id FROM game.items WHERE item_id = $1 FOR SHARE NOWAIT", &[&parent]).await.unwrap_err();
@@ -201,7 +201,7 @@ async fn insert_first_share_compatibility_and_take_includes_child() {
         let closure = inventory::descendants(&take, &[parent]).await.unwrap();
         let requests: Vec<_> = closure.iter().map(|&item_id| LockRequest { item_id, strength: LockStrength::Update }).collect();
         let locks = lock(&take, &[], &requests).await.unwrap();
-        transfers::hand_over(&take, &[transfers::Transfer { item_id: parent, owner: 103, location: 104, flag: 5 }], &closure, &locks, &[]).await.unwrap();
+        assert!(transfers::hand_over(&take, &[transfers::Transfer { item_id: parent, owner: 103, location: 104, flag: 5 }], &closure, &locks, &[]).await.unwrap());
         take.commit().await.unwrap();
     };
     let release = async { ready_rx.await.unwrap(); insert.commit().await.unwrap(); };
@@ -258,7 +258,7 @@ async fn constructed_deadlock_retries_whole_transaction_once() {
             let closure = inventory::descendants(tx, &[parent]).await?;
             let requests: Vec<_> = closure.iter().map(|&item_id| LockRequest { item_id, strength: LockStrength::Update }).collect();
             let locks = lock(tx, &[], &requests).await?;
-            transfers::hand_over(tx, &[transfers::Transfer { item_id: parent, owner: 103, location: 104, flag: 5 }], &closure, &locks, &[]).await?;
+            assert!(transfers::hand_over(tx, &[transfers::Transfer { item_id: parent, owner: 103, location: 104, flag: 5 }], &closure, &locks, &[]).await?);
             Ok::<_, infinity_storage::Error>(())
         })
     }, |(), outbox: crate::db::outbox::Outbox| async move { Ok::<_, infinity_storage::Error>(outbox.into_entries().len()) });
@@ -283,7 +283,7 @@ async fn nested_reservation_and_outbox_survive_rollback() {
     use infinity_storage::dao::items::pending_reloads;
     let db = Db::connect(&crate::tests::database::test_database()).await.unwrap();
     let (parent, child) = fixture(&db).await;
-    let reservation = pending_reloads::insert(&db, 101, child, child, 4, 1, 1, 4, parent).await.unwrap();
+    let reservation = pending_reloads::insert(&db, 101, child, child, 4, 1, 1, 4, parent, None).await.unwrap();
     let dispatched = Arc::new(AtomicUsize::new(0));
     let count = dispatched.clone();
     let result: Result<(), infinity_storage::Error> = db.transaction(|tx, outbox: &mut crate::db::outbox::Outbox| Box::pin(async move {
@@ -362,7 +362,7 @@ fn captured_metadata_preserves_jump_clone_identity() {
     let before = Parent {
         item_id: 1, type_id: 1, owner_id: 2, location_id: 2,
         flag_id: infinity_core::consts::FLAG_IMPLANT,
-        quantity: 1, singleton: true, jump_clone_id: Some(3),
+        quantity: 1, singleton: true, jump_clone_id: Some(3), binding_owner: None,
     };
     let mut after = before.clone();
     assert!(before.same_metadata(&after));

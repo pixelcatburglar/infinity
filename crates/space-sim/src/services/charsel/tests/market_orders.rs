@@ -5,7 +5,7 @@ use crate::services::{tests::{client, fixture}}; use infinity_economy::market::{
 async fn selection_rpc(c: &mut Client, character: i64, method: &str) -> CallResult {
     let args = [Value::Int(character)];
     let kwargs = Value::None;
-    let call = Call { service: "charUnboundMgr", method, args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+    let call = Call { request: None, service: "charUnboundMgr", method, args: &args, kwargs: &kwargs, bound: false, bind_params: None };
     crate::services::dispatch(c, &call).await
 }
 

@@ -4,14 +4,14 @@ use super::*;
 pub(super) async fn corp_rpc(s: &mut Scenario, corp: i64, method: &str, args: &[Value]) -> CallResult {
     let bind = Value::Int(corp);
     let kwargs = Value::None;
-    let call = Call { service: "corpRegistry", method, args, kwargs: &kwargs, bound: true, bind_params: Some(&bind) };
+    let call = Call { request: None, service: "corpRegistry", method, args, kwargs: &kwargs, bound: true, bind_params: Some(&bind) };
     crate::services::corps::dispatch(&mut s.f.client, &call).await.expect("corp RPC routed")
 }
 
 pub(super) async fn alliance_rpc(s: &mut Scenario, alliance: i64, method: &str, args: &[Value]) -> CallResult {
     let bind = Value::tuple([Value::Int(alliance), Value::Bool(true)]);
     let kwargs = Value::None;
-    let call = Call { service: "allianceRegistry", method, args, kwargs: &kwargs, bound: true, bind_params: Some(&bind) };
+    let call = Call { request: None, service: "allianceRegistry", method, args, kwargs: &kwargs, bound: true, bind_params: Some(&bind) };
     dispatch(&mut s.f.client, &call).await.expect("alliance RPC routed")
 }
 
@@ -163,7 +163,7 @@ async fn stale_bound_corporation_cannot_read_applications() -> Result<()> {
             let _peer = peer;
             let bind = Value::Int(corp);
             let kwargs = Value::None;
-            let call = Call { service: "corpRegistry", method: "GetAllianceApplications", args: &[], kwargs: &kwargs, bound: true, bind_params: Some(&bind) };
+            let call = Call { request: None, service: "corpRegistry", method: "GetAllianceApplications", args: &[], kwargs: &kwargs, bound: true, bind_params: Some(&bind) };
             crate::services::corps::dispatch(&mut client, &call).await.expect("RPC routed").is_err()
         });
         let wait = blocked(&s.f.db, pid, "SELECT character_id FROM game.characters%FOR UPDATE", 1).await;

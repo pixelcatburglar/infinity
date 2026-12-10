@@ -16,11 +16,11 @@ pub async fn read(ex:&(impl Executor+?Sized), target:i64)->Result<Option<Capture
     Ok(ex.query_opt(&format!("SELECT {COLS} FROM game.sov_capture_targets WHERE target_item_id=$1"),&[&target]).await?.map(|r|CaptureRow::from_row(&r)))
 }
 pub async fn for_system(ex:&(impl Executor+?Sized), system:i64)->Result<Option<CaptureRow>,crate::Error> {
-    Ok(ex.query_opt(&format!("SELECT {COLS} FROM game.sov_capture_targets WHERE system_id=$1"),&[&system]).await?.map(|r|CaptureRow::from_row(&r)))
+    Ok(ex.query_opt(&format!("SELECT {COLS} FROM game.sov_capture_targets WHERE system_id=$1 AND target_item_id=(SELECT hub_item_id FROM game.sov_systems WHERE system_id=$1)"),&[&system]).await?.map(|r|CaptureRow::from_row(&r)))
 }
 /// Lock the current capture anchor until the transaction ends.
 pub async fn lock_for_system(ex:&(impl Executor+?Sized), system:i64)->Result<Option<CaptureRow>,crate::Error> {
-    Ok(ex.query_opt(&format!("SELECT {COLS} FROM game.sov_capture_targets WHERE system_id=$1 FOR UPDATE"),&[&system]).await?.map(|r|CaptureRow::from_row(&r)))
+    Ok(ex.query_opt(&format!("SELECT {COLS} FROM game.sov_capture_targets WHERE system_id=$1 AND target_item_id=(SELECT hub_item_id FROM game.sov_systems WHERE system_id=$1) FOR UPDATE"),&[&system]).await?.map(|r|CaptureRow::from_row(&r)))
 }
 /// Enumerate all targets in system order for the recovery barrier.
 pub async fn list(ex:&(impl Executor+?Sized))->Result<Vec<CaptureRow>,crate::Error> {
@@ -34,4 +34,7 @@ pub async fn checkpoint(ex:&(impl Executor+?Sized), expected_revision:i64, r:&Ca
 }
 pub async fn remove(ex:&(impl Executor+?Sized), target:i64)->Result<bool,crate::Error> {
     Ok(ex.execute("DELETE FROM game.sov_capture_targets WHERE target_item_id=$1",&[&target]).await?==1)
+}
+pub async fn lock(ex:&(impl Executor+?Sized),target:i64)->Result<Option<CaptureRow>,crate::Error> {
+    Ok(ex.query_opt(&format!("SELECT {COLS} FROM game.sov_capture_targets WHERE target_item_id=$1 FOR UPDATE"),&[&target]).await?.map(|r|CaptureRow::from_row(&r)))
 }

@@ -225,6 +225,10 @@ fn sphere_rows_cover_mass_velocity_and_signature_penalties() {
         ("shipID", POST_PERCENT, ATTR_MASS, ATTR_MASS_BONUS),
         ("shipID", POST_PERCENT, ATTR_MAX_VELOCITY, ATTR_MAX_VELOCITY_MODIFIER),
         ("shipID", POST_PERCENT, ATTR_SIGNATURE_RADIUS, ATTR_SIGNATURE_RADIUS_BONUS),
+        ("shipID", POST_PERCENT, ATTR_SPEED_BOOST_FACTOR, ATTR_SPEED_BOOST_FACTOR_BONUS),
+        ("shipID", POST_PERCENT, ATTR_SPEED_FACTOR, ATTR_SPEED_FACTOR_BONUS),
     ]);
-    assert!(sphere.modifiers.iter().all(|row| row.func == "ItemModifier" && row.group.is_none() && row.skill.is_none() && row.target_category.is_none()));
+    assert!(sphere.modifiers[..3].iter().all(|row| row.func == "ItemModifier" && row.group.is_none() && row.skill.is_none() && row.target_category.is_none()));
+    assert!(sphere.modifiers[3..].iter().all(|row| row.func == "LocationGroupModifier"
+        && row.group == Some(GROUP_PROPULSION_MODULE) && row.skill.is_none() && row.target_category.is_none()));
 }

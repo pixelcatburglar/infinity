@@ -1,6 +1,8 @@
 //! Manual and automatic ammunition reload transaction and scheduling.
 //! Resident ship-cargo reloads hold S through registration; external and generated sources retain E before S.
 //! Reservation sources and their ancestry are captured before locking and checked once under row locks.
+//! Source, reservation and loaded rows retain exact optional binding identity;
+//! same-type charges with different binding owners never share a magazine.
 use infinity_core::time::{filetime_ticks_from_ms, filetime_now};
 use super::*;
 pub(super) async fn reload(db: &Db, world: &Arc<World>, notify: &NotifyTx, sde: Arc<infinity_sde::Sde>, ship: i64,
@@ -105,7 +107,7 @@ pub(super) async fn reload(db: &Db, world: &Arc<World>, notify: &NotifyTx, sde: 
                 let mut planned_candidates = Vec::new();
                 for module in &planned_fitted {
                     let charge = if engaged_ship { charge_view.get(&module.flag_id).copied() } else { loaded(tx, ship, module.flag_id).await? };
-                    if let Some((type_id, quantity)) = charge {
+                    if let Some((type_id, quantity, _)) = charge {
                         if quantity > 0 {
                             if let Some(item) = load_items(tx, &sde, ItemQuery::LocationFlagTypeOwnerStack(ship, FLAG_CARGO, type_id, owner)).await.map_err(db_err)?.into_iter().next() {
                                 planned_candidates.push(item);
@@ -155,7 +157,7 @@ pub(super) async fn reload(db: &Db, world: &Arc<World>, notify: &NotifyTx, sde: 
                 for item in planned_fitted.iter().chain(&planned_stacks).chain(&planned_candidates) {
                     let row = locks.row(item.item_id).ok_or_else(refuse)?;
                     if row.type_id != item.type_id || row.owner_id != item.owner_id || row.location_id != item.location_id
-                        || row.flag_id != item.flag_id || row.quantity != item.quantity || row.singleton != item.singleton { return Err(refuse()); }
+                        || row.flag_id != item.flag_id || row.quantity != item.quantity || row.singleton != item.singleton || row.binding_owner != item.binding_owner { return Err(refuse()); }
                 }
                 refund.revalidate(tx, &sde, &locks).await?;
                 let hull = load_items(tx, &sde, ItemQuery::Id(ship)).await.map_err(db_err)?
@@ -221,7 +223,7 @@ pub(super) async fn reload(db: &Db, world: &Arc<World>, notify: &NotifyTx, sde: 
                 if automatic {
                     if !older.is_empty() { return Ok((Vec::new(), Vec::new(), std::collections::BTreeSet::new(), None)); }
                     let Some(module) = fitted.first() else { return Ok((Vec::new(), Vec::new(), std::collections::BTreeSet::new(), None)) };
-                    if loaded(tx, ship, module.flag_id).await?.is_some_and(|(_, quantity)| quantity > 0) {
+                    if loaded(tx, ship, module.flag_id).await?.is_some_and(|(_, quantity, _)| quantity > 0) {
                         return Ok((Vec::new(), Vec::new(), std::collections::BTreeSet::new(), None));
                     }
                 }
@@ -244,7 +246,7 @@ pub(super) async fn reload(db: &Db, world: &Arc<World>, notify: &NotifyTx, sde: 
                 if selected.is_some() {
                     let mut guarded = charge_ids.clone();
                     guarded.push(source);
-                    if !infinity_storage::dao::trades::reserved(tx, &guarded).await.map_err(db_err)?.is_empty()
+                    if !infinity_storage::dao::items::reservations::reserved(tx, &guarded).await.map_err(db_err)?.is_empty()
                         || infinity_storage::dao::industry::has_active_blueprint_job(tx, &charge_ids).await.map_err(db_err)? {
                         return Err(refuse());
                     }
@@ -261,8 +263,9 @@ pub(super) async fn reload(db: &Db, world: &Arc<World>, notify: &NotifyTx, sde: 
                     Some(audience.resolve(tx, &sde).await?)
                 } else { None };
                 let selected_ids: Vec<i64> = if automatic { stacks.iter().map(|item| item.item_id).collect() } else { charge_ids.clone() };
+                if stacks.iter().any(|item| item.binding_owner.is_some_and(|bound| bound != owner)) { return Err(refuse()); }
                 let mut items: BTreeMap<i64, (Item, i64)> = stacks.into_iter().map(|item| (item.item_id, { let quantity = item.quantity; (item, quantity) })).collect();
-                let mut inserts: BTreeMap<(i64, i32), i64> = BTreeMap::new();
+                let mut inserts: BTreeMap<(i64, i32, Option<i64>), i64> = BTreeMap::new();
                 let mut unloads = BTreeMap::new();
                 let mut loads = Vec::new();
                 let mut flags = HashSet::new();
@@ -272,27 +275,28 @@ pub(super) async fn reload(db: &Db, world: &Arc<World>, notify: &NotifyTx, sde: 
                     let Some(charge) = selected_ids.iter().find_map(|id| items.get(id).filter(|(_, q)| *q > 0).map(|(item, _)| item)) else { break };
                     if !compatible_charge(&sde, module.type_id, charge.type_id) { return Err(refuse()); }
                     let type_id = charge.type_id;
+                    let binding_owner = charge.binding_owner;
                     let module_type = sde.types.get(module.type_id).ok_or_else(|| CallError::Internal(anyhow::anyhow!("unknown type {}", module.type_id)))?;
                     let capacity = module_type.capacity.unwrap_or(0.0).max(module_type.attribute(ATTR_CAPACITY).unwrap_or(0.0));
                     let volume = sde.types.get(type_id).ok_or_else(|| CallError::Internal(anyhow::anyhow!("unknown type {type_id}")))?.volume.unwrap_or(0.01);
                     let max = (capacity / volume.max(1e-6) + 1e-6).floor() as i64;
                     if max <= 0 { continue; }
                     let have = match loaded(tx, ship, module.flag_id).await? {
-                        Some((t, q)) if t == type_id => q,
-                        Some((t, q)) => {
+                        Some((t, q, bound)) if t == type_id && bound == binding_owner => q,
+                        Some((t, q, bound)) => {
                             let unload_owner = session_owner.unwrap_or(module.owner_id);
-                            unloads.insert(module.flag_id, (t, q, unload_owner));
+                            unloads.insert(module.flag_id, (t, q, unload_owner, bound));
                             if q > 0 {
                                 let destination = if automatic {
                                     load_items(tx, &sde, ItemQuery::LocationFlagTypeOwnerStack(ship, FLAG_CARGO, t, unload_owner)).await.map_err(db_err)?.into_iter().next()
-                                } else if let Some(old) = planned_candidates.iter().find(|item| item.type_id == t && item.owner_id == unload_owner) {
+                                } else if let Some(old) = planned_candidates.iter().find(|item| item.type_id == t && item.owner_id == unload_owner && item.binding_owner == bound) {
                                     load_items(tx, &sde, ItemQuery::Id(old.item_id)).await.map_err(db_err)?.into_iter().next()
                                 } else { None };
-                                if let Some(item) = destination {
+                                if let Some(item) = destination.filter(|item| item.binding_owner == bound) {
                                     let entry = items.entry(item.item_id).or_insert_with(|| { let quantity = item.quantity; (item, quantity) });
                                     entry.1 = entry.1.checked_add(q).ok_or_else(|| notify_error(messages::INSUFFICIENT_AMMUNITION))?;
                                 } else {
-                                    let entry = inserts.entry((unload_owner, t)).or_default();
+                                    let entry = inserts.entry((unload_owner, t, bound)).or_default();
                                     *entry = entry.checked_add(q).ok_or_else(|| notify_error(messages::INSUFFICIENT_AMMUNITION))?;
                                 }
                             }
@@ -300,8 +304,8 @@ pub(super) async fn reload(db: &Db, world: &Arc<World>, notify: &NotifyTx, sde: 
                         }
                         None => 0,
                     };
-                    if let Some((now, sources)) = reserve_load(&mut items, &selected_ids, type_id, max, have) {
-                        loads.push(((module_id, module.flag_id, type_id, now, have), sources));
+                    if let Some((now, sources)) = reserve_load(&mut items, &selected_ids, type_id, max, have, binding_owner) {
+                        loads.push(((module_id, module.flag_id, type_id, now, have, binding_owner), sources));
                     }
                 }
                 let mut cargo_additions = Vec::new();
@@ -316,7 +320,7 @@ pub(super) async fn reload(db: &Db, world: &Arc<World>, notify: &NotifyTx, sde: 
                         }
                     }
                 }
-                for (&(_, type_id), &quantity) in &inserts {
+                for (&(_, type_id, _), &quantity) in &inserts {
                     if quantity > 0 {
                         cargo_additions.push(crate::services::inventory::hold_storage::Addition {
                             type_id, singleton: false, quantity: i64::from(quantity),
@@ -324,7 +328,7 @@ pub(super) async fn reload(db: &Db, world: &Arc<World>, notify: &NotifyTx, sde: 
                     }
                 }
                 if source == ship {
-                    for ((_, _, type_id, _, _), sources) in &loads {
+                    for ((_, _, type_id, _, _, _), sources) in &loads {
                         if let Some(&quantity) = sources.get(&(ship, FLAG_CARGO)) {
                             cargo_additions.push(crate::services::inventory::hold_storage::Addition {
                                 type_id: *type_id, singleton: false, quantity: i64::from(quantity),
@@ -350,7 +354,7 @@ pub(super) async fn reload(db: &Db, world: &Arc<World>, notify: &NotifyTx, sde: 
                     Some(online::fitting::capture(tx, &sde, &fences, owner, ship).await?)
                 };
                 if !infinity_storage::dao::items::combat::delete_reserved(tx, ship, &unloads).await.map_err(db_err)? { return Err(notify_error(messages::INSUFFICIENT_AMMUNITION)); }
-                for (&flag, &(type_id, quantity, unload_owner)) in &unloads {
+                for (&flag, &(type_id, quantity, unload_owner, _)) in &unloads {
                     outbox.notify_client("OnModuleAttributeChanges", vec![quantity_change(unload_owner, ship, flag, type_id, 0, quantity as i64)]);
                 }
                 for (id, (item, quantity)) in items {
@@ -381,16 +385,16 @@ pub(super) async fn reload(db: &Db, world: &Arc<World>, notify: &NotifyTx, sde: 
                     .unwrap_or_default();
                 let mut pending = Vec::with_capacity(loads.len());
                 for (load, sources) in loads {
-                    let (module, flag, type_id, _, _) = load;
+                    let (module, flag, type_id, _, _, binding_owner) = load;
                     let mut reload_ids = Vec::with_capacity(sources.len());
                     let mut external_sources = Vec::new();
                     let mut external_facts = Vec::new();
                     for ((source_location, source_flag), quantity) in sources {
                         let external = source_location != ship && !is_static_location(&sde, source_location);
                         if external && !external_sources.contains(&source_location) { external_sources.push(source_location); }
-                        let reload_id = infinity_storage::dao::items::pending_reloads::insert(tx, owner, ship, module, flag, type_id, quantity, source_flag, source_location).await.map_err(db_err)?;
+                        let reload_id = infinity_storage::dao::items::pending_reloads::insert(tx, owner, ship, module, flag, type_id, quantity, source_flag, source_location, binding_owner).await.map_err(db_err)?;
                         if external {
-                            external_facts.push(infinity_storage::dao::items::pending_reloads::PendingReload { reload_id, owner_id: owner, ship_id: ship, module_id: module, flag_id: flag, type_id, quantity, source_flag, source_location_id: source_location });
+                            external_facts.push(infinity_storage::dao::items::pending_reloads::PendingReload { reload_id, owner_id: owner, ship_id: ship, module_id: module, flag_id: flag, type_id, quantity, source_flag, source_location_id: source_location, binding_owner });
                         }
                         reload_ids.push(reload_id);
                     }

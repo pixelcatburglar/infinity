@@ -18,14 +18,16 @@ pub async fn existing<P>(ex: &(impl Executor + ?Sized), user: i64, character: i6
     Ok(EnsureOutcome { bounds, day, month, created: false, current: None, pins: HashMap::new() })
 }
 
-pub fn prepare<P: Policy>(sde: &Sde, pin: &P, kind: &str, start: i64, end: i64, character: i64, at: i64) -> Result<Prepared<P>, Error> {
+pub fn prepare<P: Policy>(sde: &Sde, pin: &P, kind: &str, start: i64, end: i64, character: i64, at: i64, generation: i64) -> Result<Prepared<P>, Error> {
     let definitions = pin.definitions().ok_or(Error::Unavailable)?;
-    let period = PeriodRow { character_id: character, kind: kind.into(), period_start: start, period_end: end, assigned_at: at, generation: 0, namespace: pin.namespace().into(), version: pin.version().into(), revision: 0 };
+    if generation < 0 { return Err(Error::Invalid); }
+    let period = PeriodRow { character_id: character, kind: kind.into(), period_start: start, period_end: end, assigned_at: at, generation, namespace: pin.namespace().into(), version: pin.version().into(), revision: 0 };
     let mut templates: Vec<(String, &Template)> = Vec::new();
     if kind == "day" {
-        let plan = pin.assign(&AssignInput { entropy: ids::entropy(character, start, pin.version(), 0) })?;
+        let plan = pin.assign(&AssignInput { entropy: ids::entropy(character, start, pin.version(), generation) })?;
         for (i, key) in plan.keys.iter().enumerate() { templates.push((format!("ordinary:{i}"), definitions.template(key).ok_or(Error::Unavailable)?)); }
-        templates.push(("bonus".into(), definitions.bonus()));
+        // A QA generation replaces ordinary goals, never the day's single bonus.
+        if generation == 0 { templates.push(("bonus".into(), definitions.bonus())); }
     } else {
         for (i, template) in definitions.monthly_base().iter().enumerate() { templates.push((format!("base:{i}"), template)); }
         for (i, template) in definitions.monthly_omega().iter().enumerate() { templates.push((format!("omega:{i}"), template)); }
@@ -34,7 +36,7 @@ pub fn prepare<P: Policy>(sde: &Sde, pin: &P, kind: &str, start: i64, end: i64, 
     for (slot, template) in templates {
         let category = match template.category { Category::Ordinary => "ordinary", Category::Bonus => "bonus", Category::Month => "month" };
         let snapshot = frozen::snapshot(sde, template)?;
-        let goal = GoalRow { goal_id: ids::goal(character, start, pin.version(), &slot, 0), character_id: character, kind: kind.into(), period_start: start, period_end: end, slot_key: slot, generation: 0, namespace: pin.namespace().into(), version: pin.version().into(), category: category.into(), definition: serde_json::to_string(&snapshot).map_err(anyhow::Error::from)?, target: template.target, progress: 0, remainder: BinaryAmount { coefficient: "0".into(), exponent: 0 }, completed_at: None, earned_omega: false, paid: false, voided_at: None, has_unclaimed: false, revision: 0 };
+        let goal = GoalRow { goal_id: ids::goal(character, start, pin.version(), &slot, generation), character_id: character, kind: kind.into(), period_start: start, period_end: end, slot_key: slot, generation, namespace: pin.namespace().into(), version: pin.version().into(), category: category.into(), definition: serde_json::to_string(&snapshot).map_err(anyhow::Error::from)?, target: template.target, progress: 0, remainder: BinaryAmount { coefficient: "0".into(), exponent: 0 }, completed_at: None, earned_omega: false, paid: false, voided_at: None, has_unclaimed: false, revision: 0 };
         let assets = frozen::rewards(&goal, template)?;
         goals.push((goal, assets));
     }
@@ -69,6 +71,18 @@ pub fn winning_pins<P: Clone>(outcome: &mut EnsureOutcome<P>, prepared: &[Prepar
             outcome.pins.insert((p.period.namespace.clone(), p.period.version.clone()), p.policy.clone());
         }
     }
+}
+
+/// Insert a replacement day only after the caller guarded the period generation.
+/// Existing earned rewards, payment receipts and the monthly period are untouched.
+pub async fn persist_regenerated<P>(tx: &(impl Executor + ?Sized), prepared: &Prepared<P>) -> Result<(), Error> {
+    for (goal, assets) in &prepared.goals {
+        if !instances::insert(tx, goal).await? { return Err(Error::Unavailable); }
+        for asset in assets {
+            if !rewards::insert(tx, goal.character_id, asset).await? { return Err(Error::Unavailable); }
+        }
+    }
+    Ok(())
 }
 
 /// Real upper assignment admission and runner, borrowed for one operation.

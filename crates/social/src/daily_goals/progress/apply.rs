@@ -33,7 +33,9 @@ pub(super) async fn prelock<P>(tx: &(impl Executor + ?Sized), read: &ReadSet<P>)
         let expected = &goal.meta.period;
         if !seen.insert((expected.kind.as_str(), expected.period_start)) { continue; }
         if periods::get(tx, read.owner, &expected.kind, expected.period_start).await?.as_ref() != Some(expected) { return Err(ApplyError::Reprepare); }
-        let actual = instances::period(tx, read.owner, &expected.kind, expected.period_start).await?;
+        let start = std::slice::from_ref(&expected.period_start);
+        let (days, months) = if expected.kind == "day" { (start, &[][..]) } else { (&[][..], start) };
+        let actual = instances::bounded_period_union(tx, read.owner, days, months, i64::MAX).await?;
         let expected_ids: Vec<_> = read.goals.iter().filter(|g| g.meta.baseline.kind == expected.kind && g.meta.baseline.period_start == expected.period_start).map(|g| &g.meta.baseline.goal_id).collect();
         if actual.len() != expected_ids.len() || actual.iter().zip(expected_ids).any(|(g, id)| &g.goal_id != id) { return Err(ApplyError::Reprepare); }
     }

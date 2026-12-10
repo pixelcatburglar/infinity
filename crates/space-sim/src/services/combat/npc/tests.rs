@@ -26,7 +26,7 @@ async fn behavior_shield_repair_uses_real_sde_rate() {
     let duration = data.attribute(ATTR_BEHAVIOR_SHIELD_BOOSTER_DURATION).expect("behavior duration");
     assert_eq!((amount, duration), (220.0, 6000.0));
     let expected = amount * 5000.0 / duration;
-    let stats = npc_stats(&db, &sde, NPC_TYPE).await.unwrap();
+    let stats = npc_stats_from_sde(&sde, NPC_TYPE);
     assert_eq!(stats.repairs.2, 5000.0, "shared cycle keeps the existing 5s floor");
     assert!((stats.repairs.0 - expected).abs() < 1e-9 * expected, "shield per shared cycle, got {}", stats.repairs.0);
     assert_eq!(stats.repairs.1, 0.0, "no armor repair source on this type");
@@ -68,7 +68,7 @@ async fn behavior_shield_repair_uses_real_sde_rate() {
 #[tokio::test]
 #[ignore = "requires dedicated INFINITY_TEST_DATABASE_URL with SDE; run serially"]
 async fn local_repairs_use_real_sde_rates() {
-    let (db, sde) = real_sde().await;
+    let (_, sde) = real_sde().await;
     // shield amount/duration, armor amount/duration, then (shield, armor, cycle).
     let samples = [
         (3825, (Some(600.0), Some(10_000.0), Some(1270.0), Some(15_000.0), (900.0, 1270.0, 15_000.0))),
@@ -83,7 +83,7 @@ async fn local_repairs_use_real_sde_rates() {
         assert_eq!((data.attribute(ATTR_ENTITY_SHIELD_BOOST_AMOUNT), data.attribute(ATTR_ENTITY_SHIELD_BOOST_DURATION),
             data.attribute(ATTR_ENTITY_ARMOR_REPAIR_AMOUNT), data.attribute(ATTR_ENTITY_ARMOR_REPAIR_DURATION)),
             (shield, shield_ms, armor, armor_ms));
-        let repairs = npc_stats(&db, &sde, type_id).await.unwrap().repairs;
+        let repairs = npc_stats_from_sde(&sde, type_id).repairs;
         assert!((repairs.0 - expected.0).abs() <= 1e-9 * expected.0.abs().max(1.0), "{type_id} shield");
         assert!((repairs.1 - expected.1).abs() <= 1e-9 * expected.1.abs().max(1.0), "{type_id} armor");
         assert_eq!(repairs.2, expected.2, "{type_id} cycle");

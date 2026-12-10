@@ -12,6 +12,8 @@
 //! retained in space keeps its sampled momentum. Launch is not a ship change.
 //! Owned unpiloted hull recovery into the current ship's maintenance bay lives
 //! in `scoop`; unlike Store it does not change the selected ship or session.
+//! A committed Board selection journals ShipBoarded; launching, storing and
+//! initial session hydration do not report a player boarding action.
 pub(super) mod scoop;
 use super::{Client}; use infinity_service::call::{Call, CallError};
 use infinity_core::consts::{CATEGORY_SHIP, FLAG_SHIP_HANGAR, GROUP_CAPSULE, TYPE_CAPSULE};
@@ -55,6 +57,9 @@ async fn current(c: &Client, call: &Call<'_>, host: i64, target: Option<i64>, re
         let host = space.sampled_ball(host).ok_or_else(unavailable)?;
         if host.mode == MODE_WARP || host.cloak != 0 || !space.visible_to(character, host.id)
             || !old.pos.iter().chain(host.pos.iter()).all(|value| value.is_finite()) { return Err(unavailable()); }
+        space.abort_safe_logoff(old.id, if reserve {
+            crate::space::safe_logoff::Reason::Session
+        } else { crate::space::safe_logoff::Reason::Launch });
         let transition = if reserve {
             // Only a store or stored board is a ship change; launch is not and
             // is never gated by the shared deadline.
@@ -281,6 +286,11 @@ async fn run(c: &mut Client, call: &Call<'_>, host_id: i64, target_id: Option<i6
                 };
                 if prepared.ball.id != target || prepared.ball.char_id != (operation != Operation::Launch).then_some(character)
                     || prepared.ball.interactive != (operation != Operation::Launch) { return Err(unavailable()); }
+                if operation == Operation::Board {
+                    outbox.event(crate::lua::events::GameEvent::ShipBoarded {
+                        char_id: character, ship_id: target, type_id: target_type,
+                    });
+                }
                 Ok((PreparedTransition { old: old_transition, target: PreparedTarget {
                     id: target, sampled_position: destination_pos, prepared, existing: false,
                     pilot: (operation != Operation::Launch).then_some((client, character)),

@@ -153,6 +153,8 @@ fn publication_preserves_intervening_active_projection_and_damage() {
     system.add_persistent_ship(hull());
     let generation = system.persistent_generation(1).unwrap();
     let stats = ShipStats::from_fit(&current.dogma, Key::Ship);
+    // Admission stamps the fit with the actor's authoritative projection revision.
+    system.projection_revisions.insert(1, 9);
     system.install_condition(1, Condition { now: [50.0, 60.0, 70.0], stats,
         shield_at: infinity_core::time::filetime_now() + infinity_core::consts::FILETIME_SECOND }, current);
     assert!(system.publish_fitting(1, 2, generation, patch, vec![]));
@@ -277,6 +279,7 @@ fn install_drone(system: &mut System, type_id: i32, owner: i64, fit: Fit) {
     use crate::space::drone::{DroneEffects, DroneSpec};
     system.insert(Ball { id: 5, type_id, char_id: None, owner_id: owner, ..hull() });
     let spec = DroneSpec { type_id, bandwidth: 5.0, scan_resolution: 100.0, control_range: 1000.0,
+        cruise_speed: 0.0, chase_distance: 0.0,
         max_target_range: 1000.0, optimal_range: 100.0, orbit_range: 50.0, duration_ms: 1000.0, effect_id: Some(1) };
     let effects: DroneEffects = Arc::new(|_, _| None);
     system.register_drone(5, spec, effects, Some(1), Some(2), false);
@@ -291,6 +294,7 @@ fn character(at: i64, expiry: Option<i64>) -> crate::services::fit::character::C
     let booster = expiry.map(|expires_at| BrainInput { overrides: vec![], item: BrainItem { item_id: 5,
         type_id: 3, flag_id: FLAG_BOOSTER, slot: None, activated_at: Some(at), expires_at: Some(expires_at), effect_ids: Some(vec![3]) } });
     crate::services::fit::character::CharacterInputs {
+        clone_state: Default::default(),
         at, attributes: Some(vec![(1, 1.0)]), trained: vec![Skill { type_id: 7, level: 5, skill_points: 8000 }],
         installations: vec![],
         brain: booster.into_iter().chain([BrainInput { overrides: vec![], item: BrainItem { item_id: 6, type_id: 4,

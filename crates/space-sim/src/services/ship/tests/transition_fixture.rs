@@ -48,6 +48,7 @@ pub(in crate::services) async fn approach_station(world: &std::sync::Arc<space::
         && !overlapped, "sampled surface gap {gap}, overlapped={overlapped}, requested clearance {clearance}");
 }
 
+#[cfg(any(feature = "tests-ships", feature = "tests-combat"))]
 pub(in crate::services) async fn dock_at_station(client: &mut Client, identity: &Identity, system: i64, station: i64, ship: i64) {
     while let Some(until) = crate::services::crimewatch::weapons_timer(identity.char_id) {
         let remaining = until.saturating_sub(infinity_core::time::filetime_now()).max(0);
@@ -61,10 +62,11 @@ pub(in crate::services) async fn dock_at_station(client: &mut Client, identity: 
     client.session.apply(change.updates);
 }
 
+#[cfg(any(feature = "tests-ships", feature = "tests-combat"))]
 pub(in crate::services) async fn board_call(c: &mut Client, target: i64, context: Value) -> infinity_service::call::CallResult {
     let args = [Value::Int(target), context];
     let kwargs = Value::None;
-    let call = infinity_service::call::Call { service: "ship", method: "Board", args: &args, kwargs: &kwargs, bound: true, bind_params: None };
+    let call = infinity_service::call::Call { request: None, service: "ship", method: "Board", args: &args, kwargs: &kwargs, bound: true, bind_params: None };
     crate::services::ship::dispatch(c, &call).await.expect("ship Board routed")
 }
 
@@ -86,6 +88,7 @@ pub(in crate::services) async fn transfer(client: &mut Client, destination: i64,
     transport::relocate(client, transport::Destination::Space { system: destination, position: pos }).await
 }
 
+#[cfg(any(feature = "tests-ships", feature = "tests-combat"))]
 pub(in crate::services) fn maintenance_host_type(sde: &infinity_sde::Sde) -> (i32, f64) {
     use infinity_core::consts::{CATEGORY_SHIP, dogma::ATTR_SHIP_MAINTENANCE_BAY_CAPACITY};
     let host_type = sde.types.iter().find(|t| t.published == Some(true) && t.category_id == Some(CATEGORY_SHIP)
@@ -94,6 +97,7 @@ pub(in crate::services) fn maintenance_host_type(sde: &infinity_sde::Sde) -> (i3
     (host_type.type_id, host_type.attribute(ATTR_SHIP_MAINTENANCE_BAY_CAPACITY).unwrap())
 }
 
+#[cfg(any(feature = "tests-ships", feature = "tests-combat"))]
 pub(in crate::services) async fn install_maintenance_host(f: &crate::services::drones::tests::fixture::Fixture, host_owner: i64, host_corp: i64, host_kind: i32, active_radius: f64) -> i64 {
     use infinity_storage::dao::items::{creation, ship_configuration::{self, Patch}, space_ships::FreeShip};
     let host_pos = [active_radius + f64::from(super::balls::radius(&f.sde, host_kind).unwrap()) + 500.0, 0.0, 0.0];

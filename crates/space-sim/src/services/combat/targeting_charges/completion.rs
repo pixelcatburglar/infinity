@@ -1,4 +1,5 @@
-//! Put loaded charges in their modules and tell the client.
+//! Put loaded charges in their modules and tell the client. Positive committed
+//! loads emit one authoritative fact per module; consumed reservations make replay a no-op.
 use super::*;
 
 pub(super) async fn apply_loads(db: &Db, world: &World, notify: &NotifyTx, ship: i64, mut loads: Vec<PendingLoad>) -> Result<(), CallError> {
@@ -81,7 +82,7 @@ pub(super) async fn apply_loads(db: &Db, world: &World, notify: &NotifyTx, ship:
                         match infinity_storage::dao::items::pending_reloads::take(tx, id).await.map_err(db_err)? {
                             Some(row) => {
                                 if row.owner_id != pending.owner || row.ship_id != ship
-                                    || row.module_id != pending.load.0 || row.flag_id != pending.load.1 || row.type_id != pending.load.2
+                                    || row.module_id != pending.load.0 || row.flag_id != pending.load.1 || row.type_id != pending.load.2 || row.binding_owner != pending.load.5
                                     || (external && ((row.source_location_id != ship && !is_static_location(&sde, row.source_location_id)
                                         && !pending.external_facts.iter().any(|fact| fact == &row))
                                     || pending.external_facts.iter().find(|fact| fact.reload_id == id).is_some_and(|fact| *fact != row))) {
@@ -102,19 +103,19 @@ pub(super) async fn apply_loads(db: &Db, world: &World, notify: &NotifyTx, ship:
                         }
                     }
                     if !exists || quantity == 0 { continue; }
-                    let (module, flag, type_id, _, _) = pending.load;
+                    let (module, flag, type_id, _, _, binding_owner) = pending.load;
                     let current = infinity_storage::dao::items::loading::load_items(tx, infinity_storage::dao::items::loading::ItemQuery::IdAt(module, ship)).await.map_err(db_err)?.into_iter().next();
                     if !current.is_some_and(|item| item.item_id == module && item.owner_id == pending.owner && item.location_id == ship && item.flag_id == flag && infinity_service::inventory::is_fitting_flag(item.flag_id)) {
                         return Err(notify_error(messages::ITEM_NOT_AT_ORIGINAL_LOCATION));
                     }
                     let have = match loaded(tx, ship, flag).await? {
                         None => 0,
-                        Some((kind, quantity)) if kind == type_id => quantity,
+                        Some((kind, quantity, bound)) if kind == type_id && bound == binding_owner => quantity,
                         Some(_) => return Err(notify_error(messages::ITEM_NOT_AT_ORIGINAL_LOCATION)),
                     };
                     let total = i128::from(have).checked_add(quantity).ok_or_else(|| CallError::Internal(anyhow::anyhow!("reload quantity overflow")))?;
                     let now = i64::try_from(total).map_err(|_| CallError::Internal(anyhow::anyhow!("reload quantity overflow")))?;
-                    entries.push((owner.unwrap(), (module, flag, type_id, now, have)));
+                    entries.push((owner.unwrap(), (module, flag, type_id, now, have, binding_owner)));
                 }
                 if !entries.is_empty() {
                     entries.sort_by_key(|(_, load)| load.1);
@@ -123,15 +124,20 @@ pub(super) async fn apply_loads(db: &Db, world: &World, notify: &NotifyTx, ship:
                         Some(online::fitting::capture(tx, &sde, fences.as_ref().expect("cold candidate fences"), actual_owner, ship).await?)
                     } else { None };
                     let loads: Vec<ReservedLoad> = entries.iter().map(|(_, load)| *load).collect();
-                    infinity_storage::dao::items::combat::apply_loads(tx, ship, &loads).await.map_err(db_err)?;
+                    if !infinity_storage::dao::items::combat::apply_loads(tx, ship, &loads).await.map_err(db_err)? {
+                        return Err(notify_error(messages::ITEM_NOT_AT_ORIGINAL_LOCATION));
+                    }
                     let touched: Vec<_> = entries.iter().map(|(_, load)| (load.0, load.1)).collect();
-                    for (owner, (module, flag, type_id, now, have)) in entries {
+                    for (owner, (module, flag, type_id, now, have, _)) in entries {
                         if have == 0 {
                             outbox.notify_sender(notify.clone(), "OnGodmaPrimeItem", vec![Value::Int(ship), crate::services::dogma::info::charge_info(&sde, ship, flag, type_id, now)]);
                         } else {
                             outbox.notify_sender(notify.clone(), "OnModuleAttributeChanges", vec![quantity_change(owner, ship, flag, type_id, now as i64, have as i64)]);
                         }
                         debug!(target: "infinity_server::services::combat::targeting_charges::completion", "loaded {now} x {type_id} into module {module}");
+                        outbox.event(crate::lua::events::GameEvent::ChargesLoaded {
+                            char_id: owner, ship_id: ship, module_id: module, type_id, quantity: now - have,
+                        });
                     }
                     let seeds = crate::services::combat::loaded::seed_entries(tx, ship, &touched).await?;
                     if let Some(before) = before {

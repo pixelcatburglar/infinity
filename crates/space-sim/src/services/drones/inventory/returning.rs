@@ -8,13 +8,18 @@
 //! transient carried marker, and the pilot hears the refusal once.
 //! Existing drone roots and their destination hull share ordered physical gates,
 //! retained by the owned worker and released before recovery reacquires economy.
+//! Each mining contact commits stock, ore stack, ledger and depletion/deadline
+//! together, then publishes to the originally captured asteroid actor. Repeating
+//! mining remains transactional; it does not use actor-resident ore quantities.
+//! Contact-time actor sampling selects automatic compression before the existing
+//! delivery transaction; the raw resource remains the depletion and ledger type.
 use std::future::Future;
 use std::sync::Arc;
 use marshal::Value;
 use crate::client::Client;
 use infinity_core::consts::{CATEGORY_DRONE, DRONE_SCOOP_RANGE, FLAG_CARGO, FLAG_DRONE_BAY, IX_FLAG, IX_LOCATION_ID, IX_OWNER_ID, OWNER_UNOWNED};
 use infinity_storage::dao::items::{drones, loading::ItemQuery, parent_locks::LockStrength, ship as ship_dao};
-use {crate::db::{Db, outbox::{dispatch_world, Outbox}}, infinity_storage::Executor};
+use {crate::db::{Db, outbox::Outbox}, infinity_storage::Executor};
 use infinity_core::messages::drones as text;
 use infinity_sde::Sde;
 use crate::services::fit::Fit; use infinity_service::items::custody as destination; use infinity_service::call::{db_err, notify_error, Call, CallError, CallResult}; use infinity_service::items::load_items;
@@ -227,7 +232,7 @@ pub(crate) async fn scoop(c: &mut Client, call: &Call<'_>) -> CallResult {
                             }).await.unwrap_or(false);
                             // Committed durable facts dispatch even when the scene removal
                             // failed or the actor is gone; `removed` only gates the error.
-                            if let Err(error) = dispatch_world((), outbox, world_for_job) { tracing::warn!(target: "infinity_server::services::drones::inventory::returning", system, ?error, "committed drone scoop notification failed"); }
+                            if let Err(error) = crate::services::inventory::notifications::dispatch_pilot((), outbox, world_for_job, owner) { tracing::warn!(target: "infinity_server::services::drones::inventory::returning", system, ?error, "committed drone scoop notification failed"); }
                             if removed { Ok(Ok(())) }
                             else { Ok(Err(CallError::Internal(anyhow::anyhow!("system actor stopped during committed drone scoop")))) }
                         }
@@ -400,7 +405,22 @@ async fn contact_return_claimed(
     let capacity = crate::services::inventory::hold_storage::HoldCapacity::capture(&fit, FLAG_DRONE_BAY)?;
     let pending = drone.pending().cloned();
     let destination = pending.as_ref().map(|pending| crate::services::mining::destination(&fit, pending.type_id)).transpose()?;
-    let persistent_generation = world.with(system, move |s| s.persistent_generation(id)).await.ok_or_else(|| CallError::Internal(anyhow::anyhow!("system actor stopped")))?.ok_or_else(|| CallError::Internal(anyhow::anyhow!("drone generation unavailable")))?;
+    let mining_target = if let Some(pending) = &pending {
+        crate::services::mining::depletion_target(world, system, pending.rock).await
+    } else { None };
+    let field = mining_target.as_ref().map(|(_, field)| *field);
+    let cycle_fact = if pending.is_some() && field.is_some() {
+        Some(crate::services::mining::MiningCycleFact::reserve(world, system, owner, ship, id).await?)
+    } else { None };
+    let resource_type = pending.as_ref().map(|pending| pending.type_id);
+    let actor_sde = world.sde().clone();
+    let (persistent_generation, output_type) = world.with(system, move |s| {
+        let output_type = resource_type.map(|ty| if s.auto_compresses(ship, ty, &actor_sde) {
+            actor_sde.compression.get(ty).unwrap_or(ty)
+        } else { ty });
+        (s.persistent_generation(id), output_type)
+    }).await.ok_or_else(|| CallError::Internal(anyhow::anyhow!("system actor stopped")))?;
+    let persistent_generation = persistent_generation.ok_or_else(|| CallError::Internal(anyhow::anyhow!("drone generation unavailable")))?;
     let source = Source { id, owner, type_id: drone.record.spec.type_id, generation: persistent_generation };
     let snapshots = transition_snapshots(&transition);
     let token = transition.entries[0].0;
@@ -435,8 +455,10 @@ async fn contact_return_claimed(
                             if snapshots.iter().any(|snapshot| snapshot.revision != snapshot.saved_revision && !written.saved(snapshot.item_id)) {
                                 return Err(CallError::Internal(anyhow::anyhow!("drone condition was not checkpointed")));
                             }
-                            let delivery = if let Some(pending) = pending.as_ref() {
-                                let outcome = crate::services::mining::deliver(tx, outbox, &sde, owner, system, id, pending, destination.expect("pending mining has a destination")).await?;
+                            let delivery = if let (Some(pending), Some(field)) = (pending.as_ref(), field) {
+                                let capacity = destination.expect("pending mining has a destination");
+                                let room = crate::services::inventory::hold_storage::room(tx, &sde, owner, &capacity).await?;
+                                let outcome = crate::services::mining::deliver(tx, outbox, &sde, owner, system, id, pending, capacity, field, room, output_type.expect("pending mining has an output")).await?;
                                 if let crate::services::mining::DeliveryOutcome::Full { flag } = outcome {
                                     return Err(notify_error(if flag == infinity_core::consts::FLAG_CARGO { infinity_core::messages::CARGO_HOLD_FULL } else { infinity_core::messages::MINING_HOLD_FULL }));
                                 }
@@ -459,9 +481,12 @@ async fn contact_return_claimed(
                             Ok((delivery, written))
                         })
                     }, |(delivery, written), outbox| {
+                        if let Some(fact) = cycle_fact {
+                            fact.finish(matches!(&delivery, Some(crate::services::mining::DeliveryOutcome::Delivered(_))));
+                        }
                         let world_for_job = &world_for_tx;
-                        let db_for_job = &db_for_tx;
                         let facts = facts.clone();
+                        let mining_target = mining_target.clone();
                         async move {
                             if let Some(facts) = facts {
                                 let _ = world_for_job.with(system, move |s| facts.acknowledge(s, &written)).await;
@@ -478,10 +503,10 @@ async fn contact_return_claimed(
                             if let Some(delivery) = delivery {
                                 match delivery {
                                     crate::services::mining::DeliveryOutcome::Delivered(receipt) => {
-                                        if let Err(error) = crate::services::mining::delivered(&db_for_job, &world_for_job, system, owner, receipt).await { tracing::warn!(target: "infinity_server::services::drones::inventory::returning", system, ?error, "committed drone delivery completion failed"); }
+                                        if let Err(error) = crate::services::mining::delivered(&world_for_job, system, &mining_target.as_ref().expect("delivery has a target").0, owner, &receipt).await { tracing::warn!(target: "infinity_server::services::drones::inventory::returning", system, ?error, "committed drone delivery completion failed"); }
                                     }
-                                    crate::services::mining::DeliveryOutcome::Depleted { rock } => {
-                                        if let Err(error) = crate::services::mining::reconcile_depleted(&db_for_job, &world_for_job, system, rock).await { tracing::warn!(target: "infinity_server::services::drones::inventory::returning", system, ?error, "depleted rock reconciliation failed"); }
+                                    crate::services::mining::DeliveryOutcome::Depleted(result) => {
+                                        if let Err(error) = crate::services::mining::depleted(&world_for_job, system, &mining_target.as_ref().expect("delivery has a target").0, result).await { tracing::warn!(target: "infinity_server::services::drones::inventory::returning", system, ?error, "depleted rock publication failed"); }
                                     }
                                     crate::services::mining::DeliveryOutcome::Missing => {}
                                     crate::services::mining::DeliveryOutcome::Full { .. } => {}
@@ -590,30 +615,56 @@ async fn contact_claimed(db: &Db, world: &Arc<World>, system: i64, drone: &crate
     let market = infinity_economy::market::lock().await;
     let ship_guards = world.lock_ships(&[ship, id]).await;
     let fit = Fit::load_in_space(db, world, system, owner, ship).await?;
-    let capacity = crate::services::inventory::hold_storage::HoldCapacity::capture(&fit, FLAG_DRONE_BAY)?;
-    let source = Source { id, owner, type_id: drone.record.spec.type_id, generation: world.with(system, move |s| s.persistent_generation(id)).await.flatten().ok_or_else(|| notify_error(text::NOT_AVAILABLE))? };
+    let resource_type = drone.pending().map(|pending| pending.type_id);
+    let actor_sde = world.sde().clone();
+    let (source_generation, output_type) = world.with(system, move |s| {
+        let output_type = resource_type.map(|ty| if s.auto_compresses(ship, ty, &actor_sde) {
+            actor_sde.compression.get(ty).unwrap_or(ty)
+        } else { ty });
+        (s.persistent_generation(id), output_type)
+    }).await.ok_or_else(|| notify_error(text::NOT_AVAILABLE))?;
+    let source = Source { id, owner, type_id: drone.record.spec.type_id, generation: source_generation.ok_or_else(|| notify_error(text::NOT_AVAILABLE))? };
     let pending = drone.pending().cloned();
     let destination = pending.as_ref().map(|pending| crate::services::mining::destination(&fit, pending.type_id)).transpose()?;
+    let mining_target = if let Some(pending) = &pending {
+        crate::services::mining::depletion_target(world, system, pending.rock).await
+    } else { None };
+    let field = mining_target.as_ref().map(|(_, field)| *field);
+    let cycle_fact = if pending.is_some() && field.is_some() {
+        Some(crate::services::mining::MiningCycleFact::reserve(world, system, owner, ship, id).await?)
+    } else { None };
     let sde = world.sde().clone();
     db.transaction(|tx, outbox: &mut Outbox| {
         let source = source.clone(); let pending = pending.clone(); let sde = sde.clone();
         Box::pin(async move {
-            super::prepare_ship(tx, &sde, owner, ship, system).await?;
+            let bound = if let Some(capacity) = destination {
+                let bound = crate::services::inventory::hold_storage::bind_hull(tx, &sde, owner, &capacity).await?
+                    .ok_or_else(|| notify_error(text::NOT_AVAILABLE))?;
+                if bound.item.location_id != system || infinity_storage::dao::characters::selection::ship_id(tx, owner).await.map_err(db_err)? != Some(ship) {
+                    return Err(notify_error(text::NOT_AVAILABLE));
+                }
+                Some(bound)
+            } else {
+                super::prepare_ship(tx, &sde, owner, ship, system).await?;
+                None
+            };
             lock_sources(tx, &sde, system, std::slice::from_ref(&source)).await?;
-            if return_to_bay { check_bay(tx, &sde, owner, capacity, std::slice::from_ref(&source)).await?; }
-            let delivery = if let Some(pending) = pending.as_ref() {
-                let outcome = crate::services::mining::deliver(tx, outbox, &sde, owner, system, id, pending, destination.expect("pending mining has a destination")).await?;
+            let delivery = if let (Some(pending), Some(field)) = (pending.as_ref(), field) {
+                let capacity = destination.expect("pending mining has a destination");
+                let room = crate::services::inventory::hold_storage::bound_room(tx, &sde, &capacity, bound.as_ref().expect("mining hull witness")).await?;
+                let outcome = crate::services::mining::deliver(tx, outbox, &sde, owner, system, id, pending, capacity, field, room, output_type.expect("pending mining has an output")).await?;
                 if let crate::services::mining::DeliveryOutcome::Full { flag } = outcome {
                     return Err(notify_error(if flag == infinity_core::consts::FLAG_CARGO { infinity_core::messages::CARGO_HOLD_FULL } else { infinity_core::messages::MINING_HOLD_FULL }));
                 }
                 Some(outcome)
             } else { None };
-            if return_to_bay { move_sources(tx, outbox, &sde, owner, ship, system, std::slice::from_ref(&source)).await?; }
             Ok(delivery)
         })
     }, |delivery, outbox| {
+        if let Some(fact) = cycle_fact {
+            fact.finish(matches!(&delivery, Some(crate::services::mining::DeliveryOutcome::Delivered(_))));
+        }
         let world = world.clone();
-        let db = db.clone();
         async move {
             let task = tokio::spawn(async move {
                 let _ship_guards = ship_guards;
@@ -623,24 +674,17 @@ async fn contact_claimed(db: &Db, world: &Arc<World>, system: i64, drone: &crate
                     _ => None,
                 };
                 let completed = world.with(system, move |s| {
-                    if return_to_bay {
-                        s.remove_ball(id);
-                    } else {
-                        if let Some(repeat) = repeat { s.drone_delivered(id, generation, repeat); }
-                        else { s.drone_idle(id, generation); }
-                        s.drone_release_contact(id, generation);
-                    }
+                    if let Some(repeat) = repeat { s.drone_delivered(id, generation, repeat); }
+                    else { s.drone_idle(id, generation); }
+                    s.drone_release_contact(id, generation);
                 }).await;
                 if completed.is_none() {
                     match world.system_locked(system, &market).await {
                         Ok(()) => {
                             if world.with(system, move |s| {
-                                if return_to_bay { s.remove_ball(id); }
-                                else {
-                                    if let Some(repeat) = repeat { s.drone_delivered(id, generation, repeat); }
-                                    else { s.drone_idle(id, generation); }
-                                    s.drone_release_contact(id, generation);
-                                }
+                                if let Some(repeat) = repeat { s.drone_delivered(id, generation, repeat); }
+                                else { s.drone_idle(id, generation); }
+                                s.drone_release_contact(id, generation);
                             }).await.is_none() {
                                 tracing::warn!(target: "infinity_server::services::drones::inventory::returning", system, "system actor stopped during committed contact restore");
                             }
@@ -650,13 +694,13 @@ async fn contact_claimed(db: &Db, world: &Arc<World>, system: i64, drone: &crate
                 }
                 match delivery {
                     Some(crate::services::mining::DeliveryOutcome::Delivered(receipt)) => {
-                        if let Err(error) = crate::services::mining::delivered(&db, &world, system, owner, receipt).await {
+                        if let Err(error) = crate::services::mining::delivered(&world, system, &mining_target.as_ref().expect("delivery has a target").0, owner, &receipt).await {
                             tracing::warn!(target: "infinity_server::services::drones::inventory::returning", system, ?error, "committed drone delivery completion failed");
                         }
                     }
-                    Some(crate::services::mining::DeliveryOutcome::Depleted { rock }) => {
-                        if let Err(error) = crate::services::mining::reconcile_depleted(&db, &world, system, rock).await {
-                            tracing::warn!(target: "infinity_server::services::drones::inventory::returning", system, ?error, "depleted rock reconciliation failed");
+                    Some(crate::services::mining::DeliveryOutcome::Depleted(result)) => {
+                        if let Err(error) = crate::services::mining::depleted(&world, system, &mining_target.as_ref().expect("delivery has a target").0, result).await {
+                            tracing::warn!(target: "infinity_server::services::drones::inventory::returning", system, ?error, "depleted rock publication failed");
                         }
                     }
                     _ => {}

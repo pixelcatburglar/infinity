@@ -35,7 +35,7 @@ fn drone_queries_select_only_the_session_owners_drone() {
     let mut item = Item {
         item_id: 42, type_id: 1, owner_id: 7, location_id: 1, flag_id: 1,
         quantity: 1, singleton: true, group_id: 1,
-        category_id: i64::from(CATEGORY_DRONE), custom_info: None,
+        category_id: i64::from(CATEGORY_DRONE), custom_info: None, binding_owner: None,
     };
     assert_eq!(drone_query_key(&item, Action::Query("speed"), Some(7)), Some(Key::Drone(42)));
     assert_eq!(drone_query_key(&item, Action::Query("speed"), Some(8)), None);
@@ -52,7 +52,7 @@ fn live_drone_candidate_uses_item_location_and_rejects_bay_or_non_singletons() {
     let mut item = Item {
         item_id: 42, type_id: 1, owner_id: 7, location_id: 123, flag_id: 0,
         quantity: 1, singleton: true, group_id: 1,
-        category_id: i64::from(CATEGORY_DRONE), custom_info: None,
+        category_id: i64::from(CATEGORY_DRONE), custom_info: None, binding_owner: None,
     };
     assert_eq!(drone_location(&item), Some(123));
     item.location_id = 456;

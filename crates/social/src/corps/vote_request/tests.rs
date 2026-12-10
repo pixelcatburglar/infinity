@@ -18,7 +18,7 @@ fn proposal_options_preserve_numeric_parameters_and_unicode() {
             Value::tuple([descriptor(yes), descriptor(no), Value::Int(parameter), optional(parameter1), optional(parameter2)]),
             Value::Int(1),
         ];
-        let call = Call { service: "voteManager", method: "InsertVoteCase", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+        let call = Call { request: None, service: "voteManager", method: "InsertVoteCase", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
         let request = parse(&call, 91).unwrap();
         assert_eq!(request.title, "\u{63d0}\u{6848}");
         assert_eq!(request.description, "\u{8bf4}\u{660e}");

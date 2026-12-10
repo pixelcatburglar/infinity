@@ -207,7 +207,7 @@ async fn delegated_scenario(case: ReconcileCase) {
             Box::pin(async move {
                 let xid = infinity_storage::dao::transaction_attempt::current_in(tx).await.map_err(db_err)?;
                 *infinity_core::poison::lock_or_exit(input.pending.attempt.lock()) = Some(xid);
-                let prepared = prepare_player_loss(tx, &sde, &identity, &input, None, &Default::default(), outbox).await?.unwrap();
+                let prepared = prepare_player_loss(tx, &sde, &identity, &input, None, &Default::default(), outbox, None).await?.unwrap();
                 let outcome = destroy_ship_in_transaction(tx, outbox, &identity, &sde, &input, prepared, None, &[], &[]).await?.0;
                 if let Some(damage) = &snapshot.pending_damage { damage.append(outbox); }
                 if matches!(case, ReconcileCase::Rollback) {

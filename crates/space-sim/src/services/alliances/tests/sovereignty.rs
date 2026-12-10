@@ -9,7 +9,7 @@ async fn alliance_row_uses_current_capital_policy() {
         let row = tx.query_one("INSERT INTO game.alliances (name, short_name, creator_corp_id, creator_char_id, created) VALUES (gen_random_uuid()::text, gen_random_uuid()::text, 1, 1, 1) RETURNING alliance_id", &[]).await.map_err(db_err)?;
         let alliance: i64 = row.get("alliance_id");
         let args = [Value::Int(alliance)];
-        let call = Call { service: "allianceRegistry", method: "GetAlliancePublicInfo", args: &args, kwargs: &Value::None, bound: false, bind_params: None };
+        let call = Call { request: None, service: "allianceRegistry", method: "GetAlliancePublicInfo", args: &args, kwargs: &Value::None, bound: false, bind_params: None };
         let value = infinity_social::alliances::alliance_registry::public(tx, &call).await.expect("public alliance call")?;
         let Value::DbRow { descriptor, .. } = &value else { panic!("alliance row expected") };
         let header = marshal::DbRowDescriptor::from_value(descriptor).expect("alliance row descriptor");

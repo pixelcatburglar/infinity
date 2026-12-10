@@ -56,16 +56,37 @@ pub async fn effective(
     corp: i64,
     faction: i64,
 ) -> Result<f64, CallError> {
+    Ok(best(triple(db, fit, char_id, agent, corp, faction).await?))
+}
+
+/// Skill-adjusted [faction, corporation, agent] standings, shared by research admission.
+pub async fn triple(
+    db: &(impl Executor + ?Sized),
+    fit: &infinity_dogma::Evaluator,
+    char_id: i64,
+    agent: i64,
+    corp: i64,
+    faction: i64,
+) -> Result<[f64; 3], CallError> {
     let bonuses = [
         fit.value(Key::Char, ATTR_DIPLOMACY_BONUS),
         fit.value(Key::Char, ATTR_CONNECTIONS_BONUS),
         fit.value(Key::Char, ATTR_CRIMINAL_CONNECTIONS_BONUS),
     ];
-    Ok(best([
+    Ok([
         adjusted(standing(db, char_id, faction).await?, faction, bonuses),
         adjusted(standing(db, char_id, corp).await?, faction, bonuses),
         adjusted(standing(db, char_id, agent).await?, faction, bonuses),
-    ]))
+    ])
+}
+
+/// Skill-adjusted faction standing using the caller's resident character fit.
+pub fn effective_faction(fit: &infinity_dogma::Evaluator, raw: f64, faction: i64) -> f64 {
+    adjusted(raw, faction, [
+        fit.value(Key::Char, ATTR_DIPLOMACY_BONUS),
+        fit.value(Key::Char, ATTR_CONNECTIONS_BONUS),
+        fit.value(Key::Char, ATTR_CRIMINAL_CONNECTIONS_BONUS),
+    ])
 }
 
 /// standingUtil.GetStandingBonusSkillTypeID + ApplyBonusToStanding: `bonuses` is
@@ -85,7 +106,7 @@ fn adjusted(raw: f64, faction: i64, bonuses: [f64; 3]) -> f64 {
     raw + (STANDING_LIMIT - raw) * bonus / STANDING_LIMIT
 }
 
-fn best(standings: [f64; 3]) -> f64 {
+pub(crate) fn best(standings: [f64; 3]) -> f64 {
     let min = standings.iter().copied().fold(f64::INFINITY, f64::min);
     if min <= STANDING_REJECTION {
         min

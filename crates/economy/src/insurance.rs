@@ -6,7 +6,7 @@
 //! (fraction - 0.4) / 2 of it up front, as insuranceConst prices its packages from Basic
 //! (0.5) to Platinum (1.0); it runs for 12 weeks. Destroyed ships pay their owner and post an
 //! insurance payout notification.
-//! Payout and policy issuance each commit their wallet, policy and notification writes atomically.
+//! Payout and policy issuance each commit their wallet journal, policy and notification writes atomically.
 
 use infinity_service::call::{db_err, notify_error, value_id_list, Call, CallError, CallResult};
 use infinity_service::{values::keyval, outbox::Notifications};
@@ -39,6 +39,8 @@ const NOTIFICATION_GROUP_INSURANCE: i32 = 11;
 const INSURER: i64 = 1000132;
 /// Server insurance quote policy: permitted absolute difference in ISK.
 const QUOTE_TOLERANCE_ISK: f64 = 1.0;
+/// Client appConst.refInsurance (both premiums and claims).
+const REF_INSURANCE: i32 = 19;
 
 /// What a ship type is insured for (the payout at fraction 1.0); 0 if it can't be insured.
 fn value(sde: &infinity_sde::Sde, type_id: i32) -> f64 {
@@ -95,10 +97,12 @@ where
                 return Err(CallError::User { msg: messages::MSG_INSURE_SHIP_FAILED_SINGLE_CONTRACT.into(), dict: vec![("ownerID".into(), Value::Int(me))] });
             }
             let type_id = current.type_id;
-            super::wallets::debit(tx, outbox, me, infinity_core::isk::IskAmount::from_isk(amount)?).await?;
-            insurance::insure(tx, ship, me, type_id, fraction, now, now + CONTRACT_DAYS * FILETIME_DAY).await.map_err(db_err)?;
-            infinity_service::notifications::post(tx, outbox, me, NOTIFICATION_ISSUED, NOTIFICATION_GROUP_INSURANCE, INSURER, &format!("{{itemID: {ship}, typeID: {type_id}}}")).await?;
-            outbox.notify_pilot(me, "OnShipInsured", vec![]);
+            super::wallets::journal::debit(tx, outbox, super::wallets::ownership::FinancialOwner::cash(me), infinity_core::isk::IskAmount::from_isk(amount)?, &infinity_storage::dao::wallets::journal::Entry {
+                actor_id: me, entry_type_id: REF_INSURANCE, owner_id1: me, owner_id2: INSURER,
+                reference_id: -current.location_id, created_at: now, description: "Insurance premium",
+                market_transaction_id: None, order_id: None, side: 0,
+            }).await?;
+            issue_in(tx, outbox, ship, me, type_id, fraction, now).await?;
             Ok(())
             })
         },
@@ -106,6 +110,21 @@ where
     ).await?;
     info!(target: "infinity_server::services::insurance", "insurance: {me} insured ship {ship} for {amount:.0} ISK");
     Ok(Value::None)
+}
+
+/// Shared issuance for paid policies and free authored crate policies.
+async fn issue_in(ex: &(impl Executor + ?Sized), outbox: &mut (impl Notifications + ?Sized), ship: i64, owner: i64, type_id: i32, fraction: f64, now: i64) -> Result<(), CallError> {
+    insurance::insure(ex, ship, owner, type_id, fraction, now, now + CONTRACT_DAYS * FILETIME_DAY).await.map_err(db_err)?;
+    infinity_service::notifications::post(ex, outbox, owner, NOTIFICATION_ISSUED, NOTIFICATION_GROUP_INSURANCE, INSURER, &format!("{{itemID: {ship}, typeID: {type_id}}}")).await?;
+    outbox.notify_pilot(owner, "OnShipInsured", vec![]);
+    Ok(())
+}
+
+/// Caller creates and owns the new ship in this transaction; no premium is charged.
+pub async fn issue_reward_in(ex: &(impl Executor + ?Sized), outbox: &mut (impl Notifications + ?Sized), ship: i64, owner: i64, type_id: i32, package: &str, now: i64) -> Result<(), CallError> {
+    let index = infinity_sde::crates::rewards::INSURANCE_PACKAGES.iter().position(|name| *name == package)
+        .ok_or_else(|| notify_error(messages::crates::METADATA_UNAVAILABLE))?;
+    issue_in(ex, outbox, ship, owner, type_id, FRACTIONS[index], now).await
 }
 
 /// Consume an insurance contract and queue its payout in the ship loss transaction.
@@ -117,7 +136,11 @@ pub async fn ship_destroyed_in(
     if end < now { return Ok(infinity_core::isk::IskAmount::ZERO); }
     let payout = super::market::round2(value(sde, type_id) * fraction);
     let posted = infinity_core::isk::IskAmount::from_isk(payout)?;
-    super::wallets::credit(ex, outbox, owner, posted).await?;
+    super::wallets::journal::credit(ex, outbox, super::wallets::ownership::FinancialOwner::cash(owner), posted, &infinity_storage::dao::wallets::journal::Entry {
+        actor_id: owner, entry_type_id: REF_INSURANCE, owner_id1: INSURER, owner_id2: owner,
+        reference_id: i64::from(type_id), created_at: now, description: "Insurance claim",
+        market_transaction_id: None, order_id: None, side: 1,
+    }).await?;
     let data = format!("{{amount: {payout}, itemID: {ship}, typeID: {type_id}, payout: 0}}");
     infinity_service::notifications::post(ex, outbox, owner, NOTIFICATION_PAYOUT, NOTIFICATION_GROUP_INSURANCE, INSURER, &data).await?;
     Ok(posted)

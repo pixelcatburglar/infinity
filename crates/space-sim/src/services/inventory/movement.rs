@@ -2,8 +2,10 @@
 //! Sources and destinations use fresh ancestry, owner-bound bay permissions and
 //! sampled physical reachability from game.items and the system actor. Shared-bay
 //! deposits preserve item ownership; whole takes acquire the subtree after pending
-//! reload settlement. Enacted corporation blueprint locks and pending vote-case
-//! reservations freeze originals inside a moving subtree. A hidden
+//! reload settlement. Instance bindings preserve their owner and refuse ownership
+//! changes, including bound descendants in a subtree take. Enacted corporation
+//! blueprint locks and pending vote-case reservations freeze originals inside a
+//! moving subtree. A hidden
 //! internal-modifier item is never a selected move root or destination flag and
 //! travels only inside its hull. A removal from a foreign loot-rights root
 //! re-checks the frozen sharing tuple and the caller's resident law under
@@ -11,6 +13,9 @@
 //! suspect consequence. POS tower control is not modelled.
 //! Resident hulls from the source, destination and reservation ancestry share
 //! ship locks acquired after the economy lock and before loaded-hold gates.
+//! New module installations journal a fitting fact; same-slot no-op moves do not.
+//! Own active-ship hold deposits sample automatic compression in the actor and
+//! convert inside this same move transaction, checking final output capacity.
 
 use super::access::{Container}; use infinity_service::inventory::corporate_custody;
 use super::destination::{Custody, Destination};
@@ -89,6 +94,8 @@ pub(in crate::services) fn dispatch_move<T>(value: T, outbox: Outbox<MoveEffect>
 
 pub(in crate::services) mod authority;
 pub(super) mod batch;
+pub(in crate::services::inventory) mod auto_compression;
+pub(in crate::services) mod validation;
 use authority::{authorized_destination, authorized_source, authorize_move, loss_root, shared_bay, SourceProof};
 /// Move `item_id` (all of it, or `qty` split off a stack) into `container` under `flag`.
 /// Returns the ID of the item now at the destination.
@@ -281,7 +288,9 @@ pub(crate) async fn move_item(
     let settle = holds.settlement();
     let mut effective_item = vec![item];
     holds.project_items(&mut effective_item);
-    let item = effective_item.pop().ok_or_else(|| notify_error(messages::INSUFFICIENT_ITEM_QUANTITY))?;
+    let Some(item) = effective_item.pop() else {
+        return holds.finish(&db, world, Err(notify_error(messages::INSUFFICIENT_ITEM_QUANTITY)), &[]).await;
+    };
     let held = (holds.held(item.location_id), holds.held(location));
     // The organization authority the locked verdict uses is sampled again
     // under the read side of the same law fence, which blocks only rare
@@ -291,8 +300,13 @@ pub(crate) async fn move_item(
     let _law = crate::services::crimewatch::law::LawCold::acquire(world).await;
     let loot_orgs = if loot_orgs.is_some() && system.is_some() {
         let system = system.unwrap();
-        Some(world.with(system, move |s| s.loot_orgs(char_id, loot_parent, infinity_core::time::filetime_now())).await
-            .ok_or_else(|| notify_error(messages::ITEM_NOT_AT_ORIGINAL_LOCATION))??)
+        match world.with(system, move |s| s.loot_orgs(char_id, loot_parent, infinity_core::time::filetime_now())).await {
+            Some(Ok(orgs)) => Some(orgs),
+            outcome => {
+                let error = outcome.and_then(Result::err).unwrap_or_else(|| notify_error(messages::ITEM_NOT_AT_ORIGINAL_LOCATION));
+                return holds.finish(&db, world, Err(error), &[]).await;
+            }
+        }
     } else { None };
     let (world_dispatch, sender_dispatch, pending_dispatch) = (world_task.clone(), sender_dispatch_src.clone(), loot_pending.clone());
     // Every resource the transaction consumes is now held; one fresh actor
@@ -317,7 +331,7 @@ pub(crate) async fn move_item(
         depot_writes.sort_by_key(|&(id, capability)| (id, std::cmp::Reverse(capability as u8)));
         depot_writes.dedup_by_key(|write| write.0);
         let Some(found) = reachability.refresh_depots(world, &depot_writes, refit_shape).await
-            else { return Err(notify_error(messages::ITEM_NOT_AT_ORIGINAL_LOCATION)) };
+            else { return holds.finish(&db, world, Err(notify_error(messages::ITEM_NOT_AT_ORIGINAL_LOCATION)), &[]).await };
         facility = found;
         depot_accessed = depot_writes.iter()
             .filter_map(|&(id, _)| reachability.depot(id)).collect();
@@ -325,9 +339,12 @@ pub(crate) async fn move_item(
     if let Some(observed) = facility { depot_accessed.push(observed); }
     depot_accessed.sort_by_key(|observed| observed.item_id);
     depot_accessed.dedup_by_key(|observed| observed.item_id);
+    let auto_compression = auto_compression::AutoCompression::capture(&identity, world, &sde, system, location,
+        classify_move_flag(item.category_id, destination_flag).0, std::iter::once(item.type_id)).await;
     holds.may_execute();
     let result = db.transaction(
         move |tx, outbox: &mut Outbox<MoveEffect>| {
+            let auto_compression = auto_compression.clone();
             let item = item.clone();
             let container = container.clone();
             let sde = sde.clone();
@@ -416,7 +433,7 @@ pub(crate) async fn move_item(
                     settle.refresh_cargo_on_commit(outbox);
                 }
                 if item.singleton && super::secure::secure_type(&sde, item.type_id) {
-                    super::secure::check(tx, item.item_id, item.owner_id, char_id, secure_session, super::secure::GENERAL).await?;
+                    super::secure::check_open(tx, &sde, item.item_id, item.owner_id, char_id, secure_session).await?;
                 }
                 let mut can_before = Vec::new();
                 for id in [item.location_id, location] {
@@ -532,15 +549,21 @@ pub(crate) async fn move_item(
                     return Err(notify_error(messages::ITEM_NOT_AT_ORIGINAL_LOCATION));
                 }
                 destination.flag = flag;
-                let actor = if audience.is_some() { char_id } else { destination.item_owner };
-                let moved_id = move_core(tx, &sde, outbox, &item, &destination, take, custody, &locks, pending_snapshot.as_mut(), audience.as_ref(), actor).await?
-                    .ok_or_else(|| notify_error(messages::ITEM_NOT_AT_ORIGINAL_LOCATION))?;
+                // Acting character and destination custody are distinct for corporate deposits.
+                let actor = char_id;
+                let compressed = auto_compression.applies(&item);
+                let moved_id = if compressed {
+                    auto_compression::move_compressed(tx, &sde, outbox, &item, &destination, take, custody, &locks, audience.as_ref(), actor).await?
+                } else {
+                    move_core(tx, &sde, outbox, &item, &destination, take, custody, &locks, pending_snapshot.as_mut(), audience.as_ref(), actor).await?
+                        .ok_or_else(|| notify_error(messages::ITEM_NOT_AT_ORIGINAL_LOCATION))?
+                };
                 for (root, system, before) in empty_before {
                     if let Some(row) = infinity_storage::dao::items::loot_rights::root(tx, root).await.map_err(db_err)? {
                         if row.empty != before { outbox.operation(MoveEffect::DebrisEmpty { system, root, empty: row.empty }); }
                     }
                 }
-                if let Some(audience) = &audience {
+                if let Some(audience) = audience.as_ref().filter(|_| !compressed) {
                     if let Some(moved) = load_items(tx, &sde, ItemQuery::Id(moved_id)).await.map_err(db_err)?.into_iter().next() {
                         if take.is_some() {
                             if let Some(left) = load_items(tx, &sde, ItemQuery::Id(item.item_id)).await.map_err(db_err)?.into_iter().next() {
@@ -684,42 +707,7 @@ pub(in crate::services) async fn move_core<X: Send>(
     audience: Option<&super::notifications::ResolvedAudience>, actor: i64,
 ) -> Result<Option<i64>, CallError> {
     let Destination { item_owner: owner, capacity_owner, location, flag } = *destination;
-    // A hidden internal-modifier item is never a selected move root or a
-    // destination flag; descendants still travel with their whole hull.
-    if is_internal_modifier_flag(item.flag_id) || is_internal_modifier_flag(flag) {
-        return Err(notify_error(messages::ITEM_NOT_AT_ORIGINAL_LOCATION));
-    }
-    let mut guarded = if take.is_none() && (item.singleton || custody == Custody::TakeSubtree) {
-        inventory_dao::descendants(tx, &[item.item_id]).await.map_err(db_err)?
-    } else { vec![item.item_id] };
-    // A module with a live tracked activation record cannot leave its fitted
-    // location: running or pending records refuse as activated, an unexpired
-    // cooling record refuses with its remaining delay. Same-location
-    // fitting-flag moves are not refused for ordinary cycles, but a live ship
-    // mode additionally refuses a same-ship slot or owner change because the
-    // admitted record binds the module's fitted identity.
-    if is_fitting_flag(item.flag_id) && (item.location_id != location || !is_fitting_flag(flag)
-        || (super::super::effects::active_cycle::mode_subject(item.item_id)
-            && (item.flag_id != flag || item.owner_id != owner))) {
-        super::super::effects::active_cycle::removal_refusal(item.item_id)?;
-    }
-    if !guarded.contains(&item.item_id) { return Err(notify_error(messages::ITEM_NOT_AT_ORIGINAL_LOCATION)); }
-    guarded.push(location);
-    if !infinity_storage::dao::trades::reserved(tx, &guarded).await.map_err(db_err)?.is_empty() {
-        return Err(notify_error(messages::trade::TRADE_ITEM_RESERVED));
-    }
-    guarded.pop();
-    if infinity_storage::dao::industry::has_active_blueprint_job(tx, &guarded).await.map_err(db_err)? {
-        return Err(notify_error(messages::industry::BLUEPRINT_ACTIVE));
-    }
-    // Enacted corporation locks and pending vote-case reservations freeze blueprint
-    // originals anywhere in the moving set; every moving row must already sit in
-    // the caller's lock token at its requested strength.
-    let blueprints = infinity_social::corps::item_locks::locked_blueprints(sde, locks, &guarded)?;
-    infinity_social::corps::item_locks::ensure_mutable(tx, &blueprints).await?;
-    if item.item_id == location || infinity_storage::dao::items::deliveries::ancestry(tx, location).await.map_err(db_err)?.iter().any(|row| row.item_id == item.item_id) {
-        return Err(notify_error(messages::ITEM_NOT_AT_ORIGINAL_LOCATION));
-    }
+    let _ = validation::validate(tx, sde, item, destination, take, custody, locks).await?;
     let mut transfer_closure = Vec::new();
     let mut created = Vec::new();
     let previous_descendants = if custody == Custody::TakeSubtree && take.is_none() {
@@ -754,7 +742,7 @@ pub(in crate::services) async fn move_core<X: Send>(
         super::hold_storage::Replaced { items: excluded, reloads: &[] }, super::hold_storage::CapacitySource::Current).await?;
     let item_id = item.item_id;
     let corporate = corporate_custody(tx, Some(sde), item.item_id).await?.is_some();
-    if let Some(q) = take {
+    let moved_id = if let Some(q) = take {
         let id = split_stack(tx, sde, Some(locks), item, q, owner, location, flag, fitting).await?;
         if item.owner_id != owner && corporate {
             let left = Item { quantity: item.quantity - q, ..item.clone() };
@@ -765,7 +753,7 @@ pub(in crate::services) async fn move_core<X: Send>(
         let mut change = vec![(IX_LOCATION_ID, Value::Int(item.location_id)), (IX_FLAG, Value::Int(item.flag_id as i64))];
         if item.owner_id != owner { change.push((IX_OWNER_ID, Value::Int(item.owner_id))); }
         notify_item_change(tx, sde, outbox, id, change).await?;
-        Ok(Some(id))
+        id
     } else {
         if item.owner_id != owner && corporate {
             let gone = Item { location_id: LOCATION_JUNKYARD, ..item.clone() };
@@ -776,7 +764,9 @@ pub(in crate::services) async fn move_core<X: Send>(
             return Err(notify_error(messages::INSUFFICIENT_ITEM_QUANTITY));
         }
         if custody == Custody::TakeSubtree {
-            infinity_storage::dao::items::transfers::hand_over(tx, &[infinity_storage::dao::items::transfers::Transfer { item_id, owner, location, flag }], &transfer_closure, locks, &created).await.map_err(db_err)?;
+            if !infinity_storage::dao::items::transfers::hand_over(tx, &[infinity_storage::dao::items::transfers::Transfer { item_id, owner, location, flag }], &transfer_closure, locks, &created).await.map_err(db_err)? {
+                return Err(notify_error(messages::ITEM_NOT_AT_ORIGINAL_LOCATION));
+            }
             for previous in previous_descendants.iter().filter(|row| row.item_id != item_id && row.owner_id != owner) {
                 let gone = Item { location_id: LOCATION_JUNKYARD, ..previous.clone() };
                 outbox.notify_pilot(previous.owner_id, "OnItemChange", vec![infinity_service::items::item_row(&gone),
@@ -789,6 +779,11 @@ pub(in crate::services) async fn move_core<X: Send>(
             change.push((IX_SINGLETON, Value::Bool(item.singleton)));
         }
         notify_item_change(tx, sde, outbox, item_id, change).await?;
-        Ok(Some(item_id))
+        item_id
+    };
+    if fitting && !same_flag && item.category_id == i64::from(infinity_core::consts::CATEGORY_MODULE) {
+        outbox.event(crate::lua::events::GameEvent::ModuleFitted { char_id: actor,
+            ship_id: location, item_id: moved_id, type_id: item.type_id, slot_flag: flag });
     }
+    super::audit::movement(tx, sde, item, location, actor, take.unwrap_or(item.quantity)).await?; Ok(Some(moved_id))
 }

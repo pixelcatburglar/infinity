@@ -1,5 +1,5 @@
-//! In-space consumer scenarios: the assault damage control, signature radius
-//! suppressor and emergency hull energizer through real Activate calls.
+//! In-space bounded modifier consumers through real Activate calls.
+//! The WCS also exercises the fitting-window removal and cooldown refusals.
 use infinity_core::time::{now_ms};
 use super::*;
 use infinity_service::call::CallError;
@@ -152,5 +152,46 @@ async fn nullifier_uses_single_cycle_and_sde_cooldown() {
         let Err(CallError::User { msg, dict }) = effects_fixture::dogma_call(&mut space.client, "Activate", &activate).await else { panic!("cooling activation must refuse") };
         assert_eq!(msg, messages::MSG_MODULE_REACTIVATION_DELAYED);
         assert!(dict.iter().find(|(k, _)| k == "delay").and_then(|(_, v)| v.as_float()).is_some_and(|d| d > 0.0));
+    }).await;
+}
+
+#[tokio::test]
+#[ignore = "requires dedicated INFINITY_TEST_DATABASE_URL with SDE; run serially"]
+async fn warp_core_stabilizer_expires_once_and_locks_reactivation_and_removal() {
+    use infinity_core::consts::dogma::ATTR_WARP_SCRAMBLE_STATUS;
+    scenario_spec(EFFECT_WARP_CORE_STABILIZER, &[(infinity_core::consts::dogma::ATTR_DURATION, 5_000.0)], &[], async |space, sde, db| {
+        let (system, module, ship) = (space.system, space.module, space.fixture.ship);
+        let types = published_links(sde, EFFECT_WARP_CORE_STABILIZER);
+        assert_eq!(types.len(), 8, "published WCS family");
+        for type_id in types {
+            let ty = sde.types.get(type_id).expect("WCS type");
+            assert_eq!(ty.attribute(ATTR_REACTIVATION_DELAY), Some(150_000.0));
+            assert_eq!(ty.attribute(ATTR_DISALLOW_REPEATING_ACTIVATION), Some(1.0));
+        }
+        effects_fixture::refit_depot(space, sde, db).await;
+        let value = move |s: &mut crate::space::System| s.with_combat_fit(ship, |fit, key, _|
+            fit.dogma.value(key, ATTR_WARP_SCRAMBLE_STATUS));
+        let base = space.client.world.with(system, value).await.flatten().expect("resident fit");
+        let args = activate_args(space, &effect_name(sde, EFFECT_WARP_CORE_STABILIZER));
+        let _ = drain(&mut space.rx);
+        effects_fixture::dogma_call(&mut space.client, "Activate", &args).await.expect("activate WCS");
+        until(&space.client.world, system, 5_000, || matches!(record(module), Record::Running)).await;
+        assert_eq!(space.client.world.with(system, value).await.flatten(), Some(base - 2.0), "one stabilization modifier");
+        assert!(active_effects(&mut space.client, module).await.contains(&i64::from(EFFECT_WARP_CORE_STABILIZER)));
+        let Err(CallError::User { msg, .. }) = unfit(&mut space.client, module, ship).await else { panic!("running removal accepted") };
+        assert_eq!(msg, messages::MSG_CANNOT_REMOVE_ACTIVATED_MODULE);
+        until(&space.client.world, system, 8_000, || matches!(record(module), Record::Cooling { .. })).await;
+        assert_eq!(space.client.world.with(system, value).await.flatten(), Some(base), "expiry removes stabilization");
+        let Some(&combat::ActiveCycle::Cooling { stopped, deadline }) = combat::state().active_cycles.get(&module) else { panic!("cooling") };
+        assert_eq!(deadline - stopped, 150_000, "SDE cooldown, not cycle duration");
+        let events = drain(&mut space.rx);
+        assert_eq!(godma(&events, module, i64::from(EFFECT_WARP_CORE_STABILIZER), 1), 1);
+        assert_eq!(godma(&events, module, i64::from(EFFECT_WARP_CORE_STABILIZER), 0), 1);
+        assert!(!active_effects(&mut space.client, module).await.contains(&i64::from(EFFECT_WARP_CORE_STABILIZER)));
+        let Err(CallError::User { msg, .. }) = effects_fixture::dogma_call(&mut space.client, "Activate", &args).await else { panic!("cooling activation accepted") };
+        assert_eq!(msg, messages::MSG_MODULE_REACTIVATION_DELAYED);
+        let Err(CallError::User { msg, .. }) = unfit(&mut space.client, module, ship).await else { panic!("cooling removal accepted") };
+        assert_eq!(msg, messages::MSG_CANNOT_REMOVE_MODULE_REACTIVATION_DELAYED);
+        assert_eq!(record(module), Record::Cooling { deadline });
     }).await;
 }

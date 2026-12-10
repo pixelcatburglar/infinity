@@ -26,7 +26,7 @@
 //! Combined order charges mutate cash once and journal numeric escrow and broker components;
 //! their journal captions identify the authorizing actor, while trade entries identify financial owners.
 //! Escrow consumption itself does not move cash or produce a wallet journal entry.
-//! Committed fills and newly resting orders queue Lua events.
+//! Committed fills retain exact gross/tax, issuers, financial accounts and book scope in Lua events.
 //! Process-wide economy serialization is unchanged; its gate also keeps windowed
 //! wait/hold/caller diagnostics, summarized in the server log (see
 //! economy_lock).
@@ -126,7 +126,7 @@ pub enum MarketEffect {
 
 pub trait MarketEvents: Send {
     fn market_order_placed(&mut self, char_id: i64, order_id: i64, type_id: i32, quantity: i64, price: IskAmount, is_buy: bool);
-    fn market_order_filled(&mut self, fill_id: i64, order_id: i64, buyer_id: i64, seller_id: i64, type_id: i32, quantity: i64, price: IskAmount);
+    fn market_order_filled(&mut self, order_id: i64, buyer_id: i64, seller_id: i64, type_id: i32, quantity: i64, price: IskAmount, details: infinity_service::facts::MarketFillDetails);
 }
 
 pub trait DepositReceipt: Sync {
@@ -136,7 +136,7 @@ pub trait DepositReceipt: Sync {
 pub trait MarketInventory: Send {
     type Receipt: DepositReceipt + Send;
     fn take_items(&mut self, ex: &(impl Executor + ?Sized), item: infinity_storage::dao::items::loading::Item, quantity: i64) -> impl Future<Output = Result<(), CallError>> + Send;
-    fn deposit(&mut self, ex: &(impl Executor + ?Sized), sde: &Arc<infinity_sde::Sde>, personal: bool, owner: i64, location: i64, flag: i32, type_id: i32, quantity: i64) -> impl Future<Output = Result<Self::Receipt, CallError>> + Send;
+    fn deposit(&mut self, ex: &(impl Executor + ?Sized), sde: &Arc<infinity_sde::Sde>, personal: bool, owner: i64, location: i64, flag: i32, type_id: i32, quantity: i64, binding_owner: Option<i64>) -> impl Future<Output = Result<Self::Receipt, CallError>> + Send;
 }
 
 pub trait Runtime: Sync {

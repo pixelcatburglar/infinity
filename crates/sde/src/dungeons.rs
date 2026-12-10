@@ -1,6 +1,8 @@
 //! Immutable dungeon projections and map-derived exploration system classes.
-//! The client consumes generated sites via `eve/client/script/parklife/scanSvc.py:253-260`.
-//! Sources are `sde_native.dungeons` rows and the loaded map; live layouts are excluded.
+//! Clients consume generated sites via `eve/client/script/parklife/scanSvc.py:253-260`
+//! and browse metadata via `eve/client/script/ui/inflight/dungeoneditor.py`.
+//! Sources are narrow `sde_native.dungeons` and `archetypes` projections and the
+//! loaded map; live layouts and editor mutations are excluded.
 
 use std::collections::HashMap;
 use infinity_core::{consts::{GROUP_PLANET, WORMHOLE_SYSTEM_START}};
@@ -22,7 +24,7 @@ pub struct Dungeon {
     pub has_name: bool,
     pub difficulty: Option<i64>,
     pub faction_id: Option<i64>,
-    pub archetype: Option<String>,
+    pub archetype: Option<i64>,
     pub gated: bool,
 }
 pub struct SystemInfo {
@@ -53,11 +55,18 @@ pub fn system_info(map: &Map, system: i64) -> Option<SystemInfo> {
 pub struct Dungeons {
     rows: Vec<Dungeon>,
     classes: HashMap<i64, Vec<i64>>,
+    archetype_titles: HashMap<i64, i64>,
 }
 impl Dungeons {
     pub fn from_rows(rows: Vec<Dungeon>) -> Self {
-        Self { rows, classes: HashMap::new() }
+        Self { rows, classes: HashMap::new(), archetype_titles: HashMap::new() }
     }
+    /// Attach the startup title projection without changing generation candidates.
+    pub fn with_archetype_titles(mut self, titles: impl IntoIterator<Item = (i64, Option<i64>)>) -> Self {
+        self.archetype_titles = titles.into_iter().filter_map(|(id, title)| title.map(|title| (id, title))).collect();
+        self
+    }
+    pub fn archetype_title(&self, id: i64) -> Option<i64> { self.archetype_titles.get(&id).copied() }
     pub fn index_map(&mut self, map: &Map) {
         self.classes.clear();
         for system in map.systems() {
@@ -73,3 +82,5 @@ impl Dungeons {
     pub fn iter(&self) -> impl Iterator<Item = &Dungeon> { self.rows.iter() }
     pub fn systems_of_class(&self, class: i64) -> &[i64] { self.classes.get(&class).map_or(&[], Vec::as_slice) }
 }
+
+#[cfg(test)] mod tests;

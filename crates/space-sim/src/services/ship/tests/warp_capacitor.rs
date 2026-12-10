@@ -144,13 +144,14 @@ fn zero_need_never_touches_capacitor_authority_or_notifies() {
         }
     }
     crate::tests::init_config();
-    let id = -932_101;
+    // Warp-completion fact admission requires positive ship and system identities.
+    let id = 932_101;
     let old = crate::services::combat::groups_health::tests::replace_capacitor_test_entry(id, None);
     let _restore = Restore(id, old);
     let registry = Arc::new(space::Pilots::default());
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
     registry.register_pilot(789, tx);
-    let mut system = space::System::new(0, registry, 0);
+    let mut system = space::System::new(1, registry, 0);
     let mut ball = ship();
     ball.id = id;
     ball.char_id = Some(789);

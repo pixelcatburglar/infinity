@@ -8,6 +8,13 @@ impl infinity_social::character::runtime::CharacterRuntime for crate::space::Wor
     fn is_agent(&self, id: i64) -> bool { crate::services::missions::agent(id).is_some() }
 }
 
+impl<E: Send> infinity_social::character::runtime::ContactEvents for crate::db::outbox::Outbox<E> {
+    fn contact_added(&mut self, char_id: i64, contact_id: i64, occurred_at: i64) {
+        let source = crate::db::outbox::SourceKey::canonical("ContactAdded", format_args!("{char_id}:{contact_id}:{occurred_at}"), occurred_at);
+        self.event_from(source, crate::lua::events::GameEvent::ContactAdded { char_id, contact_id, occurred_at });
+    }
+}
+
 impl infinity_social::character::repair_runtime::RepairFit for crate::services::fit::Fit {
     fn value(&self, key: infinity_dogma::Key, attribute: i32) -> f64 { self.dogma.value(key, attribute) }
 }

@@ -94,7 +94,7 @@ async fn store_preserves_guest_cargo_and_later_board_takes_it() {
         condition.stats.max[1] - condition.now[1]
     }).await.unwrap();
     assert!(expected_damage > 1.0);
-    infinity_storage::dao::items::pending_reloads::insert(&b.f.db, b.f.owner, old, module, infinity_core::consts::FLAG_FITTING_FIRST, charge_type, 1, FLAG_CARGO, old).await.unwrap();
+    infinity_storage::dao::items::pending_reloads::insert(&b.f.db, b.f.owner, old, module, infinity_core::consts::FLAG_FITTING_FIRST, charge_type, 1, FLAG_CARGO, old, None).await.unwrap();
     let pending = infinity_storage::dao::items::pending_reloads::for_ship(&b.f.db, old).await.unwrap();
     let leaf = transfers::insert(&b.f.db, kind, b.host_owner, old, FLAG_CARGO, 2).await.unwrap();
     let private_row = infinity_service::items::item_row(&infinity_service::items::load_items(&b.f.db, &b.f.sde, ItemQuery::Id(leaf)).await.unwrap().pop().unwrap());
@@ -195,7 +195,7 @@ async fn pending_take(method: &str, outside_weapon: bool, refuse: bool, late_ski
     let descendant = transfers::insert(&b.f.db, charge_type, third, root, FLAG_CARGO, 2).await.unwrap();
     b.f.set(source, ATTR_CAPACITY, if refuse { 0.0 } else { 1_000_000.0 }).await;
     let stack = transfers::insert(&b.f.db, charge_type, b.host_owner, source, FLAG_CARGO, 2).await.unwrap();
-    pending_reloads::insert(&b.f.db, b.host_owner, weapon_ship, module, FLAG_FITTING_FIRST, charge_type, 1, FLAG_CARGO, source).await.unwrap();
+    pending_reloads::insert(&b.f.db, b.host_owner, weapon_ship, module, FLAG_FITTING_FIRST, charge_type, 1, FLAG_CARGO, source, None).await.unwrap();
     if late_skill { remove_required_skill(&b).await; }
     let before_pending = pending_reloads::for_ship(&b.f.db, weapon_ship).await.unwrap();
     let before_root = row(&b, root).await;

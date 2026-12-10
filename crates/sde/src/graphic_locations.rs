@@ -1,12 +1,14 @@
-//! Immutable native NPC station graphic directional locators indexed by type.
+//! Immutable native station and skyhook directional locators indexed by type.
 //! `fsdBuiltData/common/graphicLocations.py:GetDirectionalLocators` supplies
-//! `ballparkCommon/docking.py:GetUndockDirections`. Missing locators use client fallback;
-//! malformed locators fail startup. Model rotations and non-directional locators are not represented.
+//! docking directions and named skyhook silo placement. Docking retains its
+//! client fallback; skyhook placement requires its named locator. Malformed
+//! locators fail startup; graphic spawn points may have no direction.
 use std::collections::HashMap;
 use crate::rows::graphic_locations as dao;
 use infinity_core::vector::V3;
 
 pub struct DirectionalLocator {
+    pub name: Option<String>,
     pub category: String,
     pub position: V3,
     pub direction: V3,
@@ -26,6 +28,7 @@ impl GraphicLocations {
             };
             let mut locators = Vec::with_capacity(entries.len());
             for entry in entries {
+                let name = entry.get("name").and_then(|v| v.as_str()).map(str::to_owned);
                 let category = entry.get("category").and_then(|v| v.as_str())
                     .ok_or_else(|| anyhow::anyhow!("invalid locator category for type {}", row.type_id))?;
                 let vector = |name: &str| -> anyhow::Result<V3> {
@@ -37,8 +40,8 @@ impl GraphicLocations {
                 };
                 let position = vector("position")?;
                 let direction = vector("direction")?;
-                anyhow::ensure!(direction != [0.0; 3], "zero locator direction for type {}", row.type_id);
-                locators.push(DirectionalLocator { category: category.to_owned(), position, direction });
+                anyhow::ensure!(category == "graphicSpawnPoint" || direction != [0.0; 3], "zero locator direction for type {}", row.type_id);
+                locators.push(DirectionalLocator { name, category: category.to_owned(), position, direction });
             }
             by_type.insert(row.type_id, locators);
         }

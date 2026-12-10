@@ -28,6 +28,10 @@ pub struct MissionsConfig {
     pub spawn_range_m: [i64; 2],
     /// Mission ISK and LP rewards by agent level.
     pub rewards: [MissionReward; 5],
+    /// Server research exchange policy: RP spent per datacore.
+    pub research_rp_per_datacore: f64,
+    /// Server research exchange policy: whole ISK charged per datacore.
+    pub research_fee_isk_per_datacore: i64,
 }
 
 impl Default for MissionsConfig {
@@ -36,6 +40,8 @@ impl Default for MissionsConfig {
             site_distance_m: 15000000.0,
             spawn_range_m: [12000, 32000],
             rewards: [MissionReward { isk: 90000, lp: 150 }, MissionReward { isk: 350000, lp: 450 }, MissionReward { isk: 1000000, lp: 1300 }, MissionReward { isk: 2800000, lp: 3500 }, MissionReward { isk: 7000000, lp: 8000 }],
+            research_rp_per_datacore: 50.0,
+            research_fee_isk_per_datacore: 10_000,
         }
     }
 }
@@ -44,6 +50,8 @@ impl MissionsConfig {
     pub fn validate(&self) -> Result<()> {
         anyhow::ensure!(self.site_distance_m.is_finite() && self.site_distance_m > 0.0, "missions.site_distance_m={} is outside its valid domain", self.site_distance_m);
         anyhow::ensure!(self.spawn_range_m.iter().all(|v| *v > 0) && self.spawn_range_m[0] <= self.spawn_range_m[1], "missions.spawn_range_m={:?} must be a positive ordered range", self.spawn_range_m);
+        anyhow::ensure!(self.research_rp_per_datacore.is_finite() && self.research_rp_per_datacore > 0.0, "missions.research_rp_per_datacore must be finite and positive");
+        anyhow::ensure!(self.research_fee_isk_per_datacore > 0, "missions.research_fee_isk_per_datacore must be positive");
         for (i, reward) in self.rewards.iter().enumerate() {
             anyhow::ensure!(reward.isk >= 0, "missions.rewards[{i}].isk={} must be nonnegative", reward.isk);
             anyhow::ensure!(reward.lp >= 0, "missions.rewards[{i}].lp={} must be nonnegative", reward.lp);
@@ -216,6 +224,12 @@ impl NpcConfig {
 pub struct CrimewatchConfig {
     /// Server design default CONCORD response toggle in services/crimewatch/mod.rs.
     pub concord_enabled: bool,
+    /// Server policy: warning before a real faction-police NPC deployment.
+    pub police_delay_secs: i64,
+    /// Server policy: maximum officers in one independent pursuit.
+    pub police_fleet_size: i64,
+    /// Server policy: officer arrival offset in metres from the pursued ship.
+    pub police_spawn_range: f64,
     /// Existing server weapons timer policy.
     pub weapons_timer_secs: i64,
     /// Existing server PvP timer policy.
@@ -250,6 +264,9 @@ impl Default for CrimewatchConfig {
     fn default() -> Self {
         Self {
             concord_enabled: true,
+            police_delay_secs: 5,
+            police_fleet_size: 3,
+            police_spawn_range: 10_000.0,
             weapons_timer_secs: 60,
             pvp_timer_secs: 900,
             criminal_timer_secs: 900,
@@ -271,6 +288,10 @@ impl Default for CrimewatchConfig {
 impl CrimewatchConfig {
     pub fn validate(&self) -> Result<()> {
 
+        super::milliseconds("crimewatch.police_delay_secs", self.police_delay_secs)?;
+        anyhow::ensure!(self.police_delay_secs > 0, "crimewatch.police_delay_secs must be positive");
+        anyhow::ensure!((1..=5).contains(&self.police_fleet_size), "crimewatch.police_fleet_size must be in 1..=5");
+        anyhow::ensure!(self.police_spawn_range.is_finite() && self.police_spawn_range > 0.0, "crimewatch.police_spawn_range must be positive and finite");
         anyhow::ensure!(self.weapons_timer_secs > 0, "crimewatch.weapons_timer_secs={} is outside its valid domain", self.weapons_timer_secs);
         anyhow::ensure!(self.pvp_timer_secs > 0, "crimewatch.pvp_timer_secs={} is outside its valid domain", self.pvp_timer_secs);
         anyhow::ensure!(self.criminal_timer_secs > 0, "crimewatch.criminal_timer_secs={} is outside its valid domain", self.criminal_timer_secs);

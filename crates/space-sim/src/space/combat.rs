@@ -277,13 +277,14 @@ pub(crate) fn valid_condition(condition: &Condition) -> bool {
         && condition.stats.max.iter().all(|value| value.is_finite() && *value >= 0.0)
         && condition.stats.resonance.iter().flatten().all(|value| value.is_finite() && *value >= 0.0)
         && condition.stats.shield_tau_ms.is_finite() && condition.stats.shield_tau_ms >= 0.0
+        && condition.stats.shield_uniformity.is_finite() && (0.0..=1.0).contains(&condition.stats.shield_uniformity)
         && condition.now.iter().all(|value| value.is_finite())
         && condition.now[0] >= 0.0
         && condition.now.iter().zip(condition.stats.max).all(|(now, max)| *now <= max)
 }
 
 fn stats_equal(a: &ShipStats, b: &ShipStats) -> bool {
-    a.max == b.max && a.resonance == b.resonance && a.shield_tau_ms == b.shield_tau_ms
+    a.max == b.max && a.resonance == b.resonance && a.shield_tau_ms == b.shield_tau_ms && a.shield_uniformity == b.shield_uniformity
 }
 
 /// Preserve absolute armor and hull damage while rebasing the shield anchor.
@@ -305,13 +306,13 @@ fn rebase_condition_at(condition: &mut Condition, stats: ShipStats, at: i64) -> 
 }
 
 /// Whether incoming remote assistance is refused for `ship`: an active
-/// Entosis link on a capital-fitted hull, or any active fitted module with a
+/// Entosis link on a capital-fitted hull, a protected mercenary-den body, or a fitted module with a
 /// positive effective `disallowAssistance` value (SDE dgmAttributeTypes 854,
-/// carried by warp disruption field generators). The second condition reads
-/// the resident combat record only; a ship without one answers by the
-/// Entosis condition alone.
+/// carried by warp disruption field generators). Fitted-module checks read
+/// only the resident combat record; structure protection and Entosis retain
+/// their own actor-local authority.
 pub(crate) fn assistance_blocked(system: &System, ship: i64) -> bool {
-    super::sovereignty::links::assistance_blocked(system, ship)
+    super::sovereignty::links::assistance_blocked(system, ship) || system.mercenary_den_immune(ship)
         || system.actor_combat.get(&ship).is_some_and(|record| record.fit.dogma.fitted_modules().any(|(module, _)|
             record.fit.dogma.module_state(module).is_some_and(|(_, active)| active)
                 && record.fit.dogma.value(Key::Module(module), ATTR_DISALLOW_ASSISTANCE) > 0.0))
@@ -357,7 +358,7 @@ impl System {
         self.install_condition_with_key(ship, condition, fit, Key::Ship);
     }
 
-    pub(crate) fn install_condition_with_key(&mut self, ship: i64, condition: Condition, mut fit: Fit, fit_key: Key) {
+    pub(crate) fn install_condition_with_key(&mut self, ship: i64, mut condition: Condition, mut fit: Fit, fit_key: Key) {
         let generation = self.persistent_generation(ship)
             .or_else(|| self.actor_combat.get(&ship).map(|record| record.membership_generation))
             .unwrap_or_else(crate::space::targeting::next_generation);
@@ -381,6 +382,10 @@ impl System {
         }
         for source in self.runtime_sources_anchored(ship, self.ball(ship).and_then(|ball| ball.char_id)) {
             fit.dogma.replace_runtime_modifier_source(source);
+        }
+        if fit.replace_system_modifiers(self.upgrade_modifiers(), self.projection_revision(ship)) {
+            let stats = ShipStats::from_fit(&fit.dogma, fit_key);
+            if !rebase_condition_at(&mut condition, stats, self.combat_fact_time()) { return; }
         }
         let record = ActorCombatRecord {
             _ship_pin: self.ship_locks.as_ref().map(|registry| registry.pin(ship)),
@@ -423,17 +428,20 @@ impl System {
         let condition = record.health.single()?;
         let now = filetime_now();
         let dt = now.saturating_sub(condition.shield_at).max(0) as f64 / FILETIME_SECOND as f64;
-        let shield = recharge(condition.now[0], condition.stats.max[0], condition.stats.shield_tau_ms, dt);
+        let shield = if self.skyhook_shield_frozen(ship) {0.0}else{recharge(condition.now[0], condition.stats.max[0], condition.stats.shield_tau_ms, dt)};
         Some((shield, (condition.stats.max[1] - condition.now[1]).max(0.0),
             (condition.stats.max[2] - condition.now[2]).max(0.0)))
     }
 
+    /// Maximum HP and the shared item-condition readout: shield HP remaining,
+    /// armor damage, hull damage. `Condition::now` instead holds HP remaining
+    /// in all three layers; consumers needing that must convert the last two.
     pub(crate) fn combat_health_scalars(&self, ship: i64) -> Option<([f64; 3], [f64; 3])> {
         let record = self.actor_combat.get(&ship)?;
         let condition = record.health.single()?;
         let at = filetime_now();
         let dt = at.saturating_sub(condition.shield_at).max(0) as f64 / FILETIME_SECOND as f64;
-        let shield = recharge(condition.now[0], condition.stats.max[0], condition.stats.shield_tau_ms, dt);
+        let shield = if self.skyhook_shield_frozen(ship) {0.0}else{recharge(condition.now[0], condition.stats.max[0], condition.stats.shield_tau_ms, dt)};
         Some((condition.stats.max, [shield, condition.stats.max[1] - condition.now[1],
             condition.stats.max[2] - condition.now[2]].map(|value| value.max(0.0))))
     }
@@ -460,7 +468,7 @@ impl System {
     }
     pub(crate) fn is_damage_immune(&self, target: i64) -> bool {
         self.sovereignty.hub == Some(target) || self.recloning_protected(target, infinity_core::time::filetime_now())
-            || self.depot_reinforced(target)
+            || self.depot_reinforced(target) || self.skyhook_damage_immune(target) || self.mercenary_den_immune(target)
     }
 
     pub(crate) fn apply_damage(&mut self, target: i64, raw: [f64; 4], source: DamageSource, force_loss: bool)
@@ -558,70 +566,6 @@ impl System {
         result
     }
 
-    pub(crate) fn plan_damage(&self, target: i64, raw: [f64; 4], source: DamageSource,
-        force_loss: bool, at: i64, absorption: Absorption) -> Option<DamagePlan> {
-        if at != self.nativefact_clock || !valid_raw(raw) { return None; }
-        if self.is_damage_immune(target) && !(force_loss && self.depot_reinforced(target)) { return None; }
-        let position = self.sample_position(target)?;
-        if !position.iter().all(|value| value.is_finite()) { return None; }
-        let ball = self.ball(target)?;
-        let identity = ball.char_id;
-        let kind = Some(ball.type_id);
-        let owner_id = ball.owner_id;
-        let corp_id = ball.corp_id;
-        let is_drone = self.drone(target).is_some();
-        let is_npc = self.is_npc(target) && !is_drone;
-        let victim = self.combat_entity(target)?;
-        if (!force_loss && source.facts.is_none()) || (force_loss && source.force_origin.is_none()) { return None; }
-        if source.facts.is_some_and(|facts| facts.actual_actor_character.is_some() && facts.controller_entity().is_none()) { return None; }
-        let record = self.actor_combat.get(&target)?;
-        let generation = record.membership_generation;
-        if !matches!(record.phase, CombatPhase::Live) { return None; }
-        let revision = record.revision;
-        revision.checked_add(1)?;
-        let (condition, member, old, layers, armor, dealt, lethal, reinforce) = if let Some(squadron) = record.health.squadron() {
-            if force_loss { return None; }
-            let hit = squadron.plan_hit(raw, matches!(absorption, Absorption::Flat))?;
-            if !squadron::stack_covers(record, &hit) { return None; }
-            (None, Some(hit), [hit.old_shield, 0.0, 0.0], [hit.dealt, 0.0, 0.0], [0.0; 4], hit.dealt, false, false)
-        } else {
-            if !valid_condition(record.health.single()?) { return None; }
-            let mut condition = record.health.single()?.clone();
-            let dt = at.saturating_sub(condition.shield_at).max(0) as f64 / FILETIME_SECOND as f64;
-            condition.now[0] = recharge(condition.now[0], condition.stats.max[0],
-                condition.stats.shield_tau_ms, dt);
-            condition.shield_at = at;
-            let old = condition.now;
-            let (mut layers, mut armor) = if force_loss {
-                condition.now[2] = 0.0;
-                ([0.0; 3], [0.0; 4])
-            } else {
-                match absorption {
-                    Absorption::Fitted => {
-                        let absorbed = crate::space::combat::absorption::absorb_preserving_overdamage(&mut condition, raw);
-                        (absorbed.layers, absorbed.armor)
-                    }
-                    Absorption::Flat => (crate::space::combat::absorption::absorb_flat_preserving_overdamage(&mut condition, raw[0]), [0.0; 4]),
-                }
-            };
-            // An oversized hit cannot bypass the clamp an active depot arms.
-            let reinforce = !force_loss && self.depot_clamp_plan(target, old, &mut condition, &mut layers, &mut armor, at);
-            let dealt = layers.iter().sum::<f64>();
-            if !dealt.is_finite() || !valid_condition(&condition) { return None; }
-            let lethal = force_loss || (dealt > 0.0 && condition.now[2] <= 0.0);
-            (Some(condition), None, old, layers, armor, dealt, lethal, reinforce)
-        };
-        let mut exact_damage = source.facts.and_then(|facts| facts.actual_actor_character).map(|attacker| {
-            let window = infinity_config::game().crimewatch.killmail_attacker_window_secs.saturating_mul(FILETIME_SECOND);
-            record.contributions.get(&attacker).filter(|entry| entry.last_damage_at >= at.saturating_sub(window))
-                .map(|entry| entry.exact_damage.clone()).unwrap_or_default()
-        });
-        if let Some(sum) = exact_damage.as_mut() {
-            for amount in layers { if amount > 0.0 && !sum.try_add(amount) { return None; } }
-        }
-        Some(DamagePlan { target, victim, source, condition, member, stack: if member.is_some() { record.stack } else { 0 }, old, layers, armor, dealt, lethal, force_loss, at,
-            generation, revision, reinforce, position, identity, kind, owner_id, corp_id, is_drone, is_npc, exact_damage })
-    }
 
     fn commit_damage_plan(&mut self, plan: DamagePlan,
         pending_damage: Option<crate::space::combat_facts::PendingDamage>) -> Option<ActorDamageOutcome> {

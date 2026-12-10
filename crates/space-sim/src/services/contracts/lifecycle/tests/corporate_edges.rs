@@ -92,7 +92,7 @@ async fn nested_active_blueprints_refuse_escrow_until_delivered() {
                 cost: 0.0, probability: 1.0, time: 1, start: 0, end: 1, completed: None,
                 completed_by: None, status: INDUSTRY_JOB_STATUS_INSTALLED, input_location: station_id,
                 input_flag: flag, output_location: station_id, output_flag: flag, wallet_owner: owner,
-                wallet_account_key: ACCOUNT_CASH, blueprint_location: root, blueprint_flag: FLAG_HANGAR,
+                wallet_account_key: ACCOUNT_CASH, blueprint_location: root, blueprint_flag: FLAG_HANGAR, soul_bound_owner: None,
             };
             let job_id = infinity_storage::dao::industry::insert_job(&db, &job).await.unwrap();
             let input = request(station_id, flag, root, corporate, 0);

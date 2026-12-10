@@ -15,6 +15,8 @@ mod actor_fit;
 mod activation_blocked;
 mod civilian_weapon;
 mod active_attributes;
+mod shield_boosting;
+mod active_resistance;
 mod reactive_armor;
 mod ship_admission;
 #[tokio::test]
@@ -218,8 +220,8 @@ fn cycle_deadlines_and_deactivation() {
 fn subject_requires_owned_fitted_module_on_permitted_ship() {
     use infinity_core::consts::{FLAG_CARGO, FLAG_FITTING_FIRST};
     use infinity_sde::types::TypeEffect;
-    let mut hull = Item { item_id: 3, type_id: 1, owner_id: 2, location_id: 4, flag_id: FLAG_HANGAR, quantity: 1, singleton: true, group_id: 0, category_id: i64::from(CATEGORY_SHIP), custom_info: None };
-    let mut module = Item { item_id: 5, type_id: 1, owner_id: 2, location_id: 3, flag_id: FLAG_FITTING_FIRST, quantity: 1, singleton: true, group_id: 0, category_id: i64::from(CATEGORY_MODULE), custom_info: None };
+    let mut hull = Item { item_id: 3, type_id: 1, owner_id: 2, location_id: 4, flag_id: FLAG_HANGAR, quantity: 1, singleton: true, group_id: 0, category_id: i64::from(CATEGORY_SHIP), custom_info: None, binding_owner: None };
+    let mut module = Item { item_id: 5, type_id: 1, owner_id: 2, location_id: 3, flag_id: FLAG_FITTING_FIRST, quantity: 1, singleton: true, group_id: 0, category_id: i64::from(CATEGORY_MODULE), custom_info: None, binding_owner: None };
     let effects = [TypeEffect { effect_id: EFFECT_ONLINE as i32, is_default: false }];
     let valid = |h: &Item, m: &Item, active, station, entries: &[TypeEffect], require_online, online| valid_subject(h, m, 2, 3, active, station, entries, EFFECT_ONLINE as i32, require_online, online);
     assert!(valid(&hull, &module, Some(3), None, &effects, true, true));

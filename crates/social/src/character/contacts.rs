@@ -1,7 +1,8 @@
 //! Personal address-book mechanics for `charMgr`, matching
 //! `eve/client/script/ui/shared/neocom/addressBook/addressbookService.py`.
 //! Uses `game.char_contacts`, `game.char_blocked`, owner data and typed
-//! `game.notifications`. The client may send a None contact message. Contact label management is not supported.
+//! `game.notifications`. New player-character contacts journal a fact with the contact write.
+//! The client may send a None contact message; sibling contact_labels manages persistent labels.
 
 use super::{char_id, Context, CharacterRuntime, TransactionContext, Value}; use infinity_service::call::{db_err, CallError, CallResult}; use infinity_service::values::{keyval, rowset};
 use infinity_core::messages;
@@ -80,7 +81,12 @@ pub(super) async fn add_edit<C: TransactionContext<R::Outbox>, R: CharacterRunti
         Box::pin(async move {
             let owners = social::owners(tx, &[input.id], CHARACTER, CORPORATION, ALLIANCE).await.map_err(db_err)?;
             if owners.is_empty() && !static_owner { return Err(notify_error(messages::contacts::UNKNOWN)); }
+            infinity_storage::dao::characters::selection::lock_character(tx, me).await.map_err(db_err)?;
+            let existed = dao::contains(tx, me, input.id).await.map_err(db_err)?;
             dao::upsert(tx, me, input.id, input.relationship, input.watchlist).await.map_err(db_err)?;
+            if !edit && !existed && !npc && !agent && owners.iter().any(|owner| owner.type_id == CHARACTER) {
+                super::runtime::ContactEvents::contact_added(outbox, me, input.id, infinity_core::time::filetime_now());
+            }
             updated(outbox, me, vec![input.id], Some(input.relationship), Some(input.watchlist));
             if input.notify && !npc && owners.iter().any(|owner| owner.type_id == CHARACTER) {
                 infinity_service::notifications::post(tx, outbox, input.id, if edit { CONTACT_EDIT } else { CONTACT_ADD }, CONTACT_GROUP, me, &payload(input.relationship, &input.message)).await?;

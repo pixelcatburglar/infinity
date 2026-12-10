@@ -73,7 +73,7 @@ async fn dao_isolation_order_bounds_and_strict_retention() {
     assert_eq!(tx.query_one("SELECT corporation_id FROM game.character_mining_ledger WHERE character_id = $1 ORDER BY log_id LIMIT 1", &[&a]).await.unwrap().get::<_, Option<i64>>("corporation_id"), Some(1));
     tx.execute("UPDATE game.characters SET corporation_id = 1 WHERE character_id = $1", &[&a]).await.unwrap();
     let malformed: i64 = tx.query_one("INSERT INTO game.character_mining_ledger (character_id, event_time, solar_system_id, type_id, quantity, quantity_wasted, progress_aggregated) VALUES ($1, $2, 77, 88, 1, 0, false) RETURNING log_id", &[&a, &cutoff]).await.unwrap().get("log_id");
-    assert!(mining_ledger::progress::lock_pending(&tx, 10000).await.is_err());
+    assert!(mining_ledger::progress::pending(&tx, 10000).await.is_err());
     assert!(!tx.query_one("SELECT progress_aggregated FROM game.character_mining_ledger WHERE log_id = $1", &[&malformed]).await.unwrap().get::<_, bool>("progress_aggregated"));
     tx.execute("DELETE FROM game.character_mining_ledger WHERE log_id = $1", &[&malformed]).await.unwrap();
     let missing = mining_ledger::DeliveryFact { character_id: a, ship_id: -1, solar_system_id: 77, type_id: 88, quantity: 1, quantity_wasted: 0, event_time: cutoff, unit_volume_m3: 1.0, resource_kind: crate::lua::events::resources::MiningResourceKind::Ore };
@@ -100,7 +100,7 @@ async fn dao_isolation_order_bounds_and_strict_retention() {
 
 #[tokio::test]
 #[ignore = "requires dedicated INFINITY_TEST_DATABASE_URL with real SDE"]
-async fn pending_locks_skip_and_late_lower_id_is_not_lost() {
+async fn pending_locks_block_and_late_lower_id_is_not_lost() {
     let fixture = crate::services::drones::tests::fixture::Fixture::new().await;
     let cfg = crate::tests::database::test_database().to_pg_config().unwrap();
     let (mut first, connection) = cfg.connect(tokio_postgres::NoTls).await.unwrap();
@@ -119,17 +119,25 @@ async fn pending_locks_skip_and_late_lower_id_is_not_lost() {
     assert!(low_id < high_id);
     high.commit().await.unwrap();
     let locked = second.transaction().await.unwrap();
-    let rows = mining_ledger::progress::lock_pending(&locked, 10000).await.unwrap();
+    let selected = mining_ledger::progress::pending(&locked, 10000).await.unwrap();
+    let selected_ids: Vec<_> = selected.iter().map(|row| row.log_id).collect();
+    let rows = mining_ledger::progress::lock_selected(&locked, &selected_ids).await.unwrap();
     assert!(rows.iter().any(|row| row.log_id == high_id));
-    let skipped = third.transaction().await.unwrap();
-    let rows = mining_ledger::progress::lock_pending(&skipped, 10000).await.unwrap();
+    let waiting = third.transaction().await.unwrap();
+    let rows = {
+        let ids = [high_id];
+        let claim = mining_ledger::progress::lock_selected(&waiting, &ids);
+        tokio::pin!(claim);
+        assert!(tokio::time::timeout(std::time::Duration::from_millis(50), &mut claim).await.is_err());
+        assert_eq!(mining_ledger::progress::mark_aggregated(&locked, &[high_id]).await.unwrap(), 1);
+        locked.commit().await.unwrap();
+        claim.await.unwrap()
+    };
     assert!(!rows.iter().any(|row| row.log_id == high_id));
-    skipped.rollback().await.unwrap();
-    assert_eq!(mining_ledger::progress::mark_aggregated(&locked, &[high_id]).await.unwrap(), 1);
-    locked.commit().await.unwrap();
+    waiting.rollback().await.unwrap();
     low.commit().await.unwrap();
     let later = second.transaction().await.unwrap();
-    let rows = mining_ledger::progress::lock_pending(&later, 10000).await.unwrap();
+    let rows = mining_ledger::progress::pending(&later, 10000).await.unwrap();
     assert!(rows.iter().any(|row| row.log_id == low_id));
     assert!(!rows.iter().any(|row| row.log_id == high_id));
     later.rollback().await.unwrap();
@@ -145,7 +153,7 @@ async fn unbound_rpc_returns_only_retained_owner_logs() -> anyhow::Result<()> {
     let mut f = Fixture::new().await;
     let result: anyhow::Result<()> = async {
         let kwargs = Value::None;
-        let call = Call { service: "characterMiningLedger", method: "GetCharacterLogs", args: &[], kwargs: &kwargs, bound: false, bind_params: None };
+        let call = Call { request: None, service: "characterMiningLedger", method: "GetCharacterLogs", args: &[], kwargs: &kwargs, bound: false, bind_params: None };
         let empty = crate::services::dispatch(&mut f.client, &call).await
             .map_err(|e| anyhow!("empty ledger RPC: {e:?}"))?;
         ensure!(empty == Value::list([]), "new owner ledger was not empty: {empty:?}");
@@ -176,7 +184,7 @@ async fn unbound_rpc_returns_only_retained_owner_logs() -> anyhow::Result<()> {
             ensure!(actual == expected, "unexpected ledger response: {actual:?}");
         }
         ensure!(mining_ledger::list(&f.db, f.owner, i64::MIN, i64::MAX).await? == stored, "ledger reads changed stored facts");
-        let observers = Call { service: "corpMiningLedger", method: "GetObserversWithMiningEvents", args: &[], kwargs: &kwargs, bound: false, bind_params: None };
+        let observers = Call { request: None, service: "corpMiningLedger", method: "GetObserversWithMiningEvents", args: &[], kwargs: &kwargs, bound: false, bind_params: None };
         ensure!(crate::services::mining::dispatch(&mut f.client, &observers).await.is_none(), "corporate observer service was claimed");
         Ok(())
     }.await;

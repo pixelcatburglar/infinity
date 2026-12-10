@@ -2,12 +2,14 @@
 //! Metadata, members and entity ACLs live in `game.mailing_lists`,
 //! `game.mailing_list_members` and `game.mailing_list_access`. Character ACLs take
 //! precedence over corporation, alliance and default; operators may manage peers,
-//! and kicking adds a character block. Lists are free and deletion leaves a name
-//! tombstone for historic mail. PostgreSQL name folding can differ from Python 2's
-//! Unicode implementation; normalization is performed only by the DAO.
+//! and kicking adds a character block. Ordinary members pay the configured charge
+//! to the owner; owners/operators are exempt. Deletion leaves a name tombstone
+//! for historic mail. PostgreSQL name folding can differ from Python 2's Unicode
+//! implementation; normalization is performed only by the DAO.
 
 use super::{delivery::{self, Delivery}, ACCESS_ALLOWED, ACCESS_BLOCKED, MAX_LIST_NAME, MAX_MEMBER_BATCH, MAX_MEMBERS, ROLE_MEMBER, ROLE_MUTED, ROLE_OPERATOR};
 use infinity_core::{consts::FILETIME_MINUTE, messages::mail as msg};
+use infinity_core::isk::{IskAmount, personal_client_cap};
 use infinity_storage::{dao::{self, mailing_lists as lists}, Executor, transaction::TransactionContext}; use infinity_service::{call::{db_err, notify_error, CallError}, outbox::Notifications};
 use super::runtime::{Context, CommunicationRuntime};
 use infinity_core::time::filetime_now;
@@ -37,19 +39,20 @@ async fn manager(ex: &(impl Executor + ?Sized), list: &lists::List, me: i64) -> 
     if list.owner_id == me || lists::membership(ex, list.list_id, me).await.map_err(db_err)? == Some(ROLE_OPERATOR) { Ok(()) }
     else { Err(notify_error(msg::PERMISSION_DENIED)) }
 }
-pub(super) async fn authorize_sender(ex: &(impl Executor + ?Sized), list: &lists::List, me: i64) -> Result<(), CallError> {
+/// Authorize once and return the exact charge; owners and operators are exempt.
+pub(super) async fn authorize_sender(ex: &(impl Executor + ?Sized), list: &lists::List, me: i64) -> Result<IskAmount, CallError> {
     if list.deleted_at.is_some() { return Err(notify_error(msg::LIST_NOT_FOUND)); }
     active_character(ex, me).await?;
-    if list.owner_id == me { return Ok(()); }
+    if list.owner_id == me { return Ok(IskAmount::ZERO); }
     match lists::membership(ex, list.list_id, me).await.map_err(db_err)? {
         Some(ROLE_MUTED) => Err(notify_error(msg::MUTED)),
-        Some(_) => Ok(()),
+        Some(ROLE_OPERATOR) => Ok(IskAmount::ZERO),
+        Some(_) => Ok(IskAmount::parse_decimal(&list.cost)?),
         None => Err(notify_error(msg::PERMISSION_DENIED)),
     }
 }
-fn defaults(access: i16, role: i16, cost: i64) -> Result<(), CallError> {
-    if cost != 0 { return Err(notify_error(msg::FEES_UNSUPPORTED)); }
-    if ![ACCESS_BLOCKED, ACCESS_ALLOWED].contains(&access) || ![ROLE_MUTED, ROLE_MEMBER].contains(&role) { return Err(notify_error(msg::INVALID_ARGUMENT)); }
+fn defaults(access: i16, role: i16, cost: IskAmount) -> Result<(), CallError> {
+    if cost.is_negative() || cost > personal_client_cap() || ![ACCESS_BLOCKED, ACCESS_ALLOWED].contains(&access) || ![ROLE_MUTED, ROLE_MEMBER].contains(&role) { return Err(notify_error(msg::INVALID_ARGUMENT)); }
     Ok(())
 }
 fn name_error(error: infinity_storage::Error) -> CallError {
@@ -68,7 +71,7 @@ async fn welcome(ex: &(impl Executor + ?Sized), outbox: &mut (impl Notifications
     Ok(())
 }
 
-pub(super) async fn create<C: TransactionContext<R::Outbox>, R: CommunicationRuntime>(c: &Context<'_, C, R>, name: String, access: i16, role: i16, cost: i64) -> Result<i64, CallError> {
+pub(super) async fn create<C: TransactionContext<R::Outbox>, R: CommunicationRuntime>(c: &Context<'_, C, R>, name: String, access: i16, role: i16, cost: IskAmount) -> Result<i64, CallError> {
     let me = selected(c)?; defaults(access, role, cost)?;
     if name.chars().count() > MAX_LIST_NAME { return Err(notify_error(msg::INVALID_NAME)); }
     c.db.transaction(|tx, _: &mut R::Outbox| {
@@ -78,7 +81,7 @@ pub(super) async fn create<C: TransactionContext<R::Outbox>, R: CommunicationRun
             let (key, display) = lists::normalize_name(tx, &name).await.map_err(db_err)?;
             if key.is_empty() || key.chars().count() > MAX_LIST_NAME || display.is_empty() || display.chars().count() > MAX_LIST_NAME { return Err(notify_error(msg::INVALID_NAME)); }
             let now = filetime_now();
-            let list = lists::create(tx, &key, &display, me, access, role, now).await.map_err(name_error)?;
+            let list = lists::create(tx, &key, &display, me, access, role, cost, now).await.map_err(name_error)?;
             lists::insert_member_if_absent(tx, list.list_id, me, ROLE_MEMBER, now).await.map_err(db_err)?;
             Ok(list.list_id)
         })
@@ -207,11 +210,12 @@ pub(super) async fn clear_access<C: TransactionContext<R::Outbox>, R: Communicat
         entity_kind(&sde, tx, entity).await?; lists::clear_access(tx, id, entity).await.map_err(db_err)?; Ok(())
     }) }, |v, o| std::future::ready(c.runtime.dispatch(v, o))).await
 }
-pub(super) async fn set_defaults<C: TransactionContext<R::Outbox>, R: CommunicationRuntime>(c: &Context<'_, C, R>, id: i64, access: i16, role: i16, cost: i64) -> Result<(), CallError> {
+pub(super) async fn set_defaults<C: TransactionContext<R::Outbox>, R: CommunicationRuntime>(c: &Context<'_, C, R>, id: i64, access: i16, role: i16, cost: IskAmount) -> Result<(), CallError> {
     let me = selected(c)?; defaults(access, role, cost)?;
     c.db.transaction(|tx, _: &mut R::Outbox| Box::pin(async move {
-        active_character(tx, me).await?; let list = locked(tx, id).await?; manager(tx, &list, me).await?;
-        lists::update_defaults(tx, id, access, role).await.map_err(db_err)?; Ok(())
+        active_character(tx, me).await?; let list = locked(tx, id).await?;
+        if list.owner_id != me { return Err(notify_error(msg::PERMISSION_DENIED)); }
+        lists::update_defaults(tx, id, access, role, cost).await.map_err(db_err)?; Ok(())
     }), |v, o| std::future::ready(c.runtime.dispatch(v, o))).await
 }
 pub(super) async fn save_welcome<C: TransactionContext<R::Outbox>, R: CommunicationRuntime>(c: &Context<'_, C, R>, id: i64, title: String, body: String, send: bool) -> Result<(), CallError> {

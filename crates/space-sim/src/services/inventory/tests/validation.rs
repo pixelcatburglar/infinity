@@ -28,10 +28,10 @@ async fn validation_dispatch_checks_snapshots_and_current_custody() {
     let bind = Value::tuple([Value::Int(station), Value::Int(GROUP_STATION)]);
     let kwargs = Value::None;
     let args = [Value::list([infinity_service::items::item_row(&item), infinity_service::items::item_row(&stale), infinity_service::items::item_row(&missing), infinity_service::items::item_row(&wrong_item), infinity_service::items::item_row(&stacked_item), infinity_service::items::item_row(&stale)])];
-    let call = Call { service: "invbroker", method: "ValidateItemListCanBeOpened", args: &args, kwargs: &kwargs, bound: true, bind_params: Some(&bind) };
+    let call = Call { request: None, service: "invbroker", method: "ValidateItemListCanBeOpened", args: &args, kwargs: &kwargs, bound: true, bind_params: Some(&bind) };
     assert_eq!(services::dispatch(&mut client, &call).await.unwrap(), Value::list([Value::Int(good), Value::Int(missing.item_id), Value::Int(wrong), Value::Int(stacked)]));
     let args = [Value::list([infinity_service::items::item_row(&item)])];
-    let call = Call { service: "invbroker", method: "ValidateItemListCanBeOpened", args: &args, kwargs: &kwargs, bound: true, bind_params: Some(&bind) };
+    let call = Call { request: None, service: "invbroker", method: "ValidateItemListCanBeOpened", args: &args, kwargs: &kwargs, bound: true, bind_params: Some(&bind) };
     assert_eq!(services::dispatch(&mut client, &call).await.unwrap(), Value::list([]));
     db.execute("UPDATE game.items SET owner_id=$2 WHERE item_id=$1", &[&good, &(fixture.character + 1)]).await.unwrap();
     assert_eq!(services::dispatch(&mut client, &call).await.unwrap(), Value::list([Value::Int(good)]));
@@ -44,7 +44,7 @@ async fn validation_dispatch_checks_snapshots_and_current_custody() {
         [by_type, by_location, by_flag]
     } {
         let args = [Value::list([infinity_service::items::item_row(&forged)])];
-        let call = Call { service: "invbroker", method: "ValidateItemListCanBeOpened", args: &args, kwargs: &kwargs, bound: true, bind_params: Some(&bind) };
+        let call = Call { request: None, service: "invbroker", method: "ValidateItemListCanBeOpened", args: &args, kwargs: &kwargs, bound: true, bind_params: Some(&bind) };
         assert_eq!(services::dispatch(&mut client, &call).await.unwrap(), Value::list([Value::Int(good)]));
     }
     let malformed = bad_descriptor.row(&[Value::Int(good), Value::Int(i64::from(container_type)), Value::Int(fixture.character), Value::Int(station), Value::Int(i64::from(FLAG_HANGAR)), Value::Int(1), Value::Int(1), Value::Int(1), Value::None]);
@@ -53,16 +53,16 @@ async fn validation_dispatch_checks_snapshots_and_current_custody() {
     let mut negative = item.clone(); negative.item_id = -1;
     for row in [Value::Int(good), malformed, null_owner, infinity_service::items::item_row(&zero), infinity_service::items::item_row(&negative)] {
         let args = [Value::list([row])];
-        let call = Call { service: "invbroker", method: "ValidateItemListCanBeOpened", args: &args, kwargs: &kwargs, bound: true, bind_params: Some(&bind) };
+        let call = Call { request: None, service: "invbroker", method: "ValidateItemListCanBeOpened", args: &args, kwargs: &kwargs, bound: true, bind_params: Some(&bind) };
         assert!(matches!(services::dispatch(&mut client, &call).await, Err(CallError::User { .. })));
     }
     for (bound, params, keywords) in [(false, bind.clone(), Value::None), (true, Value::list([Value::Int(station), Value::Int(GROUP_STATION)]), Value::None), (true, bind.clone(), Value::Dict(vec![(Value::str("bad"), Value::Int(1))]))] {
         let args = [Value::list([])];
-        let call = Call { service: "invbroker", method: "ValidateItemListCanBeOpened", args: &args, kwargs: &keywords, bound, bind_params: Some(&params) };
+        let call = Call { request: None, service: "invbroker", method: "ValidateItemListCanBeOpened", args: &args, kwargs: &keywords, bound, bind_params: Some(&params) };
         assert!(matches!(services::dispatch(&mut client, &call).await, Err(CallError::User { .. })));
     }
     let args = [Value::tuple([])];
-    let call = Call { service: "invbroker", method: "ValidateItemListCanBeOpened", args: &args, kwargs: &kwargs, bound: true, bind_params: Some(&bind) };
+    let call = Call { request: None, service: "invbroker", method: "ValidateItemListCanBeOpened", args: &args, kwargs: &kwargs, bound: true, bind_params: Some(&bind) };
     assert_eq!(services::dispatch(&mut client, &call).await.unwrap(), Value::list([]));
     services::tests::fixture::cleanup(&db, fixture).await.unwrap();
 }
@@ -95,7 +95,7 @@ async fn validation_accepts_only_singleton_cargo_container_groups() {
     let args = [Value::list(snapshots)];
     let bind = Value::tuple([Value::Int(station), Value::Int(GROUP_STATION)]);
     let kwargs = Value::None;
-    let call = Call { service: "invbroker", method: "ValidateItemListCanBeOpened", args: &args, kwargs: &kwargs, bound: true, bind_params: Some(&bind) };
+    let call = Call { request: None, service: "invbroker", method: "ValidateItemListCanBeOpened", args: &args, kwargs: &kwargs, bound: true, bind_params: Some(&bind) };
     assert_eq!(services::dispatch(&mut client, &call).await.unwrap(), Value::list([Value::Int(ship), Value::Int(wreck), Value::Int(stacked)]));
     services::tests::fixture::cleanup(&db, fixture).await.unwrap();
 }

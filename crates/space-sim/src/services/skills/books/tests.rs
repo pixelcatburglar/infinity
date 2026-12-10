@@ -116,6 +116,7 @@ async fn start_training_injects_and_schedules_one_level() {
         let sde = sde.clone(); let fences = fences.clone(); Box::pin(async move { inject_tx(tx, outbox, &sde, &fences, f.character, None, &[item], now, Some(station + 1)).await.map(|_| ()) })
     }, |(), _| async move { Ok(()) }).await;
     assert!(wrong.is_err());
+    assert_eq!(db.query_one("SELECT count(*) AS n FROM game.progress_events WHERE subject_character_id=$1 AND kind IN ('SkillInjected','SkillTrainingStarted')", &[&f.character]).await.unwrap().get::<_, i64>("n"), 0);
     let result: Result<(), CallError> = db.transaction(|tx, outbox: &mut Outbox<crate::services::effects::online::OnlineChanged>| {
         let sde = sde.clone(); let fences = fences.clone(); Box::pin(async move { inject_tx(tx, outbox, &sde, &fences, f.character, None, &[item], now, Some(station)).await.map(|_| ()) })
     }, |(), outbox| async move { let owners: Vec<i64> = outbox.into_entries().iter().filter_map(|effect| match effect { crate::db::outbox::Effect::Operation(crate::services::effects::online::OnlineChanged::Character { owner, .. }) => Some(*owner), crate::db::outbox::Effect::Operation(_) => panic!("unexpected online reconciliation operation"), _ => None }).collect(); assert_eq!(owners, [f.character]); Ok(()) }).await;
@@ -125,6 +126,17 @@ async fn start_training_injects_and_schedules_one_level() {
     assert_eq!((queued[0].type_id, queued[0].to_level), (type_id, 1));
     assert!(queued[0].end_time.is_some());
     assert_eq!(history::list(&db, f.character, 50).await.unwrap().len(), 1);
+    for kind in ["SkillInjected", "SkillTrainingStarted"] {
+        assert_eq!(db.query_one("SELECT count(*) AS n FROM game.progress_events WHERE subject_character_id=$1 AND kind=$2", &[&f.character, &kind]).await.unwrap().get::<_, i64>("n"), 1);
+    }
+    let saved = db.transaction(|tx, outbox: &mut Outbox<crate::services::effects::online::OnlineChanged>| {
+        let sde = sde.clone();
+        Box::pin(async move {
+            infinity_social::skills::training::try_save_queue_tx(tx, outbox, &sde, f.character, vec![(0, i64::from(type_id), 1)], true, true, now).await
+        })
+    }, |saved, _| async move { Ok::<_, CallError>(saved) }).await.unwrap();
+    assert!(saved);
+    assert_eq!(db.query_one("SELECT count(*) AS n FROM game.progress_events WHERE subject_character_id=$1 AND kind='SkillTrainingStarted'", &[&f.character]).await.unwrap().get::<_, i64>("n"), 1);
     let job = format!("{}:{}", completion::KIND, f.character);
     crate::scheduler::cancel(&db, &job).await.unwrap();
     db.execute("DELETE FROM game.skill_history WHERE character_id=$1", &[&f.character]).await.unwrap();

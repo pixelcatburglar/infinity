@@ -23,6 +23,7 @@ pub(crate) struct BoardSnapshot {
 fn settled_loaded_seeds(s: &System, ship: i64, loaded: &[infinity_storage::dao::items::charges::LoadedWrite]) -> Vec<crate::space::combat::loaded::LoadedSeed> {
     loaded.iter().map(|write| crate::space::combat::loaded::LoadedSeed {
         module: write.module, flag: write.flag, type_id: Some(write.type_id), quantity: write.quantity,
+        binding_owner: write.binding_owner,
         pending: s.actor_combat.get(&ship).and_then(|record| record.loaded.get(&write.module))
             .is_some_and(|slot| slot.pending),
     }).collect()
@@ -501,6 +502,7 @@ struct TransferSettlement {
     expected: Option<infinity_core::session::OnlineSession>,
     cloak_until: Option<i64>,
     direct_jump: bool,
+    abyssal: Option<crate::services::abyssal::transfer::Intent>,
     admission: (crate::space::containment::ActorAdmission, Option<crate::space::containment::ActorAdmission>),
     receipt: Mutex<Option<tokio::sync::oneshot::Sender<Result<(), CallError>>>>,
 }
@@ -518,22 +520,29 @@ impl TransferSettlement {
         if let Some(sender) = infinity_core::poison::lock_or_exit(self.receipt.lock()).take() { let _ = sender.send(result); }
     }
 
-    async fn publish(&self, world: &World, prepared: PreparedShip, snapshot: crate::space::combat::ActorConditionSnapshot,
+    async fn publish(&self, world: &World, mut prepared: PreparedShip, snapshot: crate::space::combat::ActorConditionSnapshot,
         settled: Vec<infinity_storage::dao::items::charges::LoadedWrite>) -> bool {
         if !prepared.valid_transfer(&snapshot) { return false; }
+        let cold = crate::services::crimewatch::law::LawCold::acquire(world).await;
+        if crate::services::ship::balls::bind_law(&mut prepared, world, &cold).await.is_err() { return false; }
         let (ship, token, generation) = (self.ship, self.token, self.generation);
         let expected = self.expected.clone();
         let character = self.character;
+        let abyssal = self.abyssal.clone();
         if self.source == self.dest {
             let installed = world.with(self.source, move |s| {
-                s.combat_session_current(character, expected.as_ref())
+                let installed = s.combat_session_current(character, expected.as_ref())
                     && s.combat_membership_generation(ship) == Some(generation)
                     && s.persistent_generation(ship) == Some(generation)
                     && s.commit_combat_transition(ship, token)
                     && s.remove_ball(ship).is_some()
                     && prepared.install_transfer(s, |s, ball| s.add_ship(ball), snapshot, crate::space::combat::cargo::TransferSource::Captured)
                     && s.combat_membership_generation(ship).is_some_and(|membership|
-                        s.publish_loaded_absolute(ship, membership, settled_loaded_seeds(s, ship, &settled)))
+                        s.publish_loaded_absolute(ship, membership, settled_loaded_seeds(s, ship, &settled)));
+                if installed {
+                    if let Some(intent) = &abyssal { crate::services::abyssal::death::arriving(s, intent); }
+                }
+                installed
             }).await.unwrap_or(false);
             if !installed { return false; }
         } else {
@@ -552,9 +561,13 @@ impl TransferSettlement {
                         return false;
                     }
                 }
-                prepared.install_transfer(s, |s, ball| s.add_ship(ball), snapshot, crate::space::combat::cargo::TransferSource::Captured)
+                let installed = prepared.install_transfer(s, |s, ball| s.add_ship(ball), snapshot, crate::space::combat::cargo::TransferSource::Captured)
                     && s.combat_membership_generation(ship).is_some_and(|membership|
-                        s.publish_loaded_absolute(ship, membership, settled_loaded_seeds(s, ship, &settled)))
+                        s.publish_loaded_absolute(ship, membership, settled_loaded_seeds(s, ship, &settled)));
+                if installed {
+                    if let Some(intent) = &abyssal { crate::services::abyssal::death::arriving(s, intent); }
+                }
+                installed
             }).await.unwrap_or(false);
             if !installed { return false; }
             world.with(self.source, move |s| s.commit_combat_transition(ship, token)).await;
@@ -563,6 +576,7 @@ impl TransferSettlement {
         let mut next = self.expected.clone();
         if let Some(session) = &mut next { session.system_id = Some(self.dest); }
         world.replace_online_session(self.character, self.expected.as_ref(), next);
+        drop(cold);
         true
     }
 

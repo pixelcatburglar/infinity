@@ -1,4 +1,5 @@
-//! Collision trajectory and wire-byte replay from frozen native numeric output.
+//! Native collision trajectory/wire replay, except the documented server-policy
+//! overlap ceiling. Original native fixtures remain unchanged as historical evidence.
 //! Fixtures exercise existing System APIs without a native runtime or database.
 
 use super::*;
@@ -351,13 +352,130 @@ fn commands(system: &mut System, name: &str) {
     }
 }
 
+// Server policy: 85 m/s² effective overlap ceiling; see docs/limitations.md.
+// The ship deliberately differs from the historical unbounded native impulse.
+fn bounded_overlap_replay(mut inspect: impl FnMut(i64, &Ball, &Ball, &Ball)) {
+    crate::tests::init_config();
+    let balls = setup("station-sphere-deep-overlap");
+    let initial_station = balls[0].clone();
+    let initial_ship = balls[1].clone();
+    let mut system = System::default();
+    for ball in balls { system.insert(ball); }
+    assert_eq!(system.ball(1).unwrap().pos, initial_ship.pos);
+    assert_eq!(system.ball(1).unwrap().vel, initial_ship.vel);
+    for tick in 0..=120 {
+        let previous = system.ball(1).unwrap().clone();
+        if tick > 0 { system.tick(tick * 1000); }
+        let ball = system.ball(1).unwrap();
+        let station = system.ball(60000004).unwrap();
+        assert_eq!(station.mode, MODE_RIGID);
+        assert_eq!((station.pos, station.vel), (initial_station.pos, initial_station.vel));
+        assert_eq!(ball.mode, MODE_STOP);
+        assert!(ball.pos.iter().chain(ball.vel.iter()).all(|value| value.is_finite()));
+        inspect(tick, &previous, ball, station);
+    }
+}
+
+fn native_overlap_rows() -> std::collections::BTreeMap<(i64, i64), serde_json::Value> {
+    super::destiny_reference::fixture("station-sphere-deep-overlap",
+        include_str!("fixtures/station-sphere-deep-overlap.jsonl"),
+        &std::collections::BTreeSet::from([1, 60000004]), &STREAM_TICKS)
+}
+
+#[test]
+fn station_sphere_deep_overlap_bounded_trajectory() {
+    let native = native_overlap_rows();
+    let mut escaped = false;
+    bounded_overlap_replay(|tick, previous, ball, station| {
+        if tick == 0 { return; }
+        let acceleration = ball.segment_acceleration.unwrap();
+        let mass = ball.mass * f64::from(ball.agility);
+        let factor = integration_factor(mass, DESTINY_FRICTION);
+        assert_eq!((ball.pos, ball.vel), integrate(previous.pos, previous.vel,
+            acceleration, mass, DESTINY_FRICTION, factor, 1.0));
+        let radial = sub(previous.pos, station.pos);
+        let before = len(radial);
+        let distance = len(sub(ball.pos, station.pos));
+        let radius = f64::from(ball.radius) + f64::from(station.radius);
+        if before <= radius {
+            assert!(distance > before, "tick {tick}: separation must increase");
+            let magnitude = len(acceleration);
+            assert!(magnitude > 0.0 && magnitude <= 85.0 + 1e-9);
+            // The native response also brakes outward momentum near separation.
+            assert!(dot(acceleration, radial) > 0.0
+                || (dot(previous.vel, radial) > 0.0 && len(ball.vel) < len(previous.vel)),
+                "tick {tick}: response must separate or brake outward motion");
+        } else {
+            assert_eq!(acceleration, [0.0; 3], "no impulse after separation");
+        }
+        escaped |= distance > radius;
+        if tick == 1 {
+            let legacy: infinity_core::vector::V3 =
+                std::array::from_fn(|axis| native[&(1, 1)]["vel"][axis].as_f64().unwrap());
+            assert!(len(ball.vel) < 1000.0 && len(ball.vel) < len(legacy) / 10.0);
+        }
+    });
+    assert!(escaped, "the bounded response must leave the station within 120 ticks");
+}
+
+#[test]
+fn station_sphere_deep_overlap_bounded_stream() {
+    let native = native_overlap_rows();
+    bounded_overlap_replay(|tick, _, ball, station| {
+        if !STREAM_TICKS.contains(&tick) { return; }
+        assert_eq!(super::destiny_reference::stream_hex(station),
+            native[&(tick, station.id)]["stream"].as_str().unwrap());
+        let mut bytes = Vec::new();
+        ball.write(&mut bytes, true);
+        // Decode the fixed STOP/free-ball layout independently of the writer.
+        assert_eq!(bytes.len(), 100);
+        assert_eq!(&bytes[0..8], &ball.id.to_le_bytes());
+        assert_eq!(bytes[8], ball.mode);
+        assert_eq!(&bytes[9..13], &ball.radius.to_le_bytes());
+        for axis in 0..3 {
+            assert_eq!(&bytes[13 + axis * 8..21 + axis * 8], &ball.pos[axis].to_le_bytes());
+            assert_eq!(&bytes[67 + axis * 8..75 + axis * 8], &ball.vel[axis].to_le_bytes());
+        }
+        assert!(ball.free && ball.massive && ball.interactive && !ball.global);
+        assert_eq!(bytes[37], FLAG_FREE | FLAG_MASSIVE | FLAG_INTERACTIVE);
+        assert_eq!(&bytes[38..46], &ball.mass.to_le_bytes());
+        assert_eq!(bytes[46], ball.cloak);
+        assert_eq!(&bytes[47..55], &(-1i64).to_le_bytes());
+        assert_eq!(&bytes[55..59], &(ball.corp_id as i32).to_le_bytes());
+        assert_eq!(&bytes[59..63], &(ball.alliance_id as i32).to_le_bytes());
+        assert_eq!(&bytes[63..67], &ball.max_vel.to_le_bytes());
+        assert_eq!(&bytes[91..95], &ball.agility.to_le_bytes());
+        assert_eq!(&bytes[95..99], &ball.speed_fraction.to_le_bytes());
+        assert_eq!(bytes[99], 0xff);
+    });
+}
+
+#[test]
+fn station_sphere_deep_overlap_bounded_fractions() {
+    // The retained native fraction fixture describes the deliberately uncapped
+    // trajectory; bounded interpolation is checked against its actual segment.
+    bounded_overlap_replay(|tick, previous, ball, _| {
+        if tick == 0 { return; }
+        assert_eq!((ball.old_pos, ball.old_vel), (previous.pos, previous.vel));
+        let mass = ball.mass * f64::from(ball.agility);
+        let factor = integration_factor(mass, DESTINY_FRICTION);
+        for (fraction, offset) in [(0.0, 0), (0.1, 100), (0.5, 500), (0.9, 900), (1.0, 1000)] {
+            let actual = ball.state_at(tick * 1000 + offset);
+            assert!(actual.0.iter().chain(actual.1.iter()).all(|value| value.is_finite()));
+            assert_eq!(actual, integrate(ball.old_pos, ball.old_vel,
+                ball.segment_acceleration.unwrap_or_default(), mass, DESTINY_FRICTION, factor, fraction));
+            if offset == 0 { assert_eq!(actual, (previous.pos, previous.vel)); }
+            if offset == 1000 { assert_eq!(actual, (ball.pos, ball.vel)); }
+        }
+    });
+}
+
 macro_rules! scenario_tests {
     ($trajectory:ident, $stream:ident, $name:literal, $fixture:literal) => {
         #[test] fn $trajectory() { replay($name, include_str!($fixture), setup($name), &STREAM_TICKS, false, |s| commands(s, $name)); }
         #[test] fn $stream() { replay($name, include_str!($fixture), setup($name), &STREAM_TICKS, true, |s| commands(s, $name)); }
     };
 }
-scenario_tests!(station_sphere_deep_overlap_trajectory, station_sphere_deep_overlap_stream, "station-sphere-deep-overlap", "fixtures/station-sphere-deep-overlap.jsonl");
 scenario_tests!(dynamic_equal_head_on_trajectory, dynamic_equal_head_on_stream, "dynamic-equal-head-on", "fixtures/dynamic-equal-head-on.jsonl");
 scenario_tests!(dynamic_unequal_head_on_trajectory, dynamic_unequal_head_on_stream, "dynamic-unequal-head-on", "fixtures/dynamic-unequal-head-on.jsonl");
 scenario_tests!(stationary_contact_boundaries_trajectory, stationary_contact_boundaries_stream, "stationary-contact-boundaries", "fixtures/stationary-contact-boundaries.jsonl");
@@ -373,7 +491,6 @@ macro_rules! fraction_test {
         #[test] fn $test() { replay_fractions($name, include_str!($fixture), setup($name), |s| commands(s, $name)); }
     };
 }
-fraction_test!(station_sphere_deep_overlap_fractions, "station-sphere-deep-overlap", "fixtures/station-sphere-deep-overlap-fractions.jsonl");
 fraction_test!(dynamic_unequal_head_on_fractions, "dynamic-unequal-head-on", "fixtures/dynamic-unequal-head-on-fractions.jsonl");
 fraction_test!(stationary_contact_boundaries_fractions, "stationary-contact-boundaries", "fixtures/stationary-contact-boundaries-fractions.jsonl");
 fraction_test!(fixed_fast_crossing_fractions, "fixed-fast-crossing", "fixtures/fixed-fast-crossing-fractions.jsonl");

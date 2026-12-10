@@ -31,7 +31,7 @@ async fn setup(balance: &str) -> (Db, Client, ConversionFixture, tokio::sync::mp
 
 async fn request(client: &mut Client, method: &str, args: &[Value]) -> Result<Value, CallError> {
     let kwargs = Value::Dict(vec![]);
-    let call = Call { service: "invbroker", method, args, kwargs: &kwargs, bound: false, bind_params: None };
+    let call = Call { request: None, service: "invbroker", method, args, kwargs: &kwargs, bound: false, bind_params: None };
     super::super::inv_broker::broker(client, &call).await.expect("broker route")
 }
 
@@ -106,7 +106,7 @@ async fn custody_scope_reservations_and_invalid_input_are_refused() {
     let singleton = fixture.stack(&db, owner, station, FLAG_HANGAR, 1, true).await.unwrap();
     let reserved = fixture.stack(&db, owner, station, FLAG_HANGAR, 4, false).await.unwrap();
     fixture.reserve(&db, reserved, station, FLAG_HANGAR).await.unwrap();
-    assert_eq!(trades::reserved(&db, &[reserved]).await.unwrap(), vec![reserved]);
+    assert_eq!(infinity_storage::dao::items::reservations::reserved(&db, &[reserved]).await.unwrap(), vec![reserved]);
     let dormant = fixture.stack(&db, owner, station, FLAG_HANGAR, 1, true).await.unwrap();
     fixture.dormant(&db, dormant).await.unwrap();
     let other_type = client.sde.types.iter().find(|ty| ty.type_id != TYPE_PLEX).unwrap().type_id;
@@ -267,7 +267,7 @@ async fn mixed_vault_writers_serialize_real_rpc_paths() {
     let (mut probe, _peer) = crate::services::tests::client(db.clone(), 0).await;
     let station = probe.sde.map.stations().next().expect("SDE station").station_id;
     let kwargs = Value::Dict(vec![]);
-    let offers = crate::services::dispatch(&mut probe, &Call {
+    let offers = crate::services::dispatch(&mut probe, &Call { request: None,
         service: "storeManager", method: "get_offers", args: &[], kwargs: &kwargs, bound: false, bind_params: None,
     }).await.unwrap();
     let offer = offers.items().unwrap().iter().find(|row| {
@@ -295,10 +295,10 @@ async fn mixed_vault_writers_serialize_real_rpc_paths() {
     let withdraw_args = withdrawal(station, 4, i64::from(FLAG_HANGAR));
     let gm_args = [Value::str("/addplex 7")];
     let store_args = [Value::Int(offer_id), Value::str("PLX"), Value::Int(1)];
-    let deposit_call = Call { service: "invbroker", method: "DepositPlexToVault", args: &deposit_args, kwargs: &kwargs, bound: false, bind_params: None };
-    let withdraw_call = Call { service: "invbroker", method: "WithdrawPlexFromVault", args: &withdraw_args, kwargs: &kwargs, bound: false, bind_params: None };
-    let gm_call = Call { service: "slash", method: "SlashCmd", args: &gm_args, kwargs: &kwargs, bound: false, bind_params: None };
-    let store_call = Call { service: "storeManager", method: "buy_offer", args: &store_args, kwargs: &kwargs, bound: false, bind_params: None };
+    let deposit_call = Call { request: None, service: "invbroker", method: "DepositPlexToVault", args: &deposit_args, kwargs: &kwargs, bound: false, bind_params: None };
+    let withdraw_call = Call { request: None, service: "invbroker", method: "WithdrawPlexFromVault", args: &withdraw_args, kwargs: &kwargs, bound: false, bind_params: None };
+    let gm_call = Call { request: None, service: "slash", method: "SlashCmd", args: &gm_args, kwargs: &kwargs, bound: false, bind_params: None };
+    let store_call = Call { request: None, service: "storeManager", method: "buy_offer", args: &store_args, kwargs: &kwargs, bound: false, bind_params: None };
     let (deposit_result, withdraw_result, gm_result, store_result) = tokio::join!(
         crate::services::dispatch(&mut deposit_client, &deposit_call),
         crate::services::dispatch(&mut withdraw_client, &withdraw_call),

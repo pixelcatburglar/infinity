@@ -31,6 +31,7 @@ use std::sync::Arc;
 mod claims;
 mod mutations;
 mod moves;
+mod abandon;
 
 /// Root ID plus the maximum ordinary draw of two loot stacks; a reservation
 /// must always fit one natural generation's complete demand.
@@ -51,8 +52,6 @@ pub(crate) enum NpcWreckLookup<T> {
 }
 
 
-/// Outcome of one abandon attempt on a transient root.
-pub(crate) enum NpcWreckAbandon { Absent, Denied, Busy, Done, Already }
 
 /// The two transient roots this state produces.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -425,7 +424,7 @@ impl System {
         let at_war = inputs.wars.iter().any(|war| war.starts_at < at && war.finishes_at.is_none_or(|f| f > at)
             && loot::war_crosses(war.declared_by, war.against,
                 *caller_corporation, *caller_alliance, owner_corporation, owner_alliance));
-        Ok(loot::LootOrgs { owner_corporation, friendly_fire_legal: *friendly_fire, at_war })
+        Ok(loot::LootOrgs { owner_corporation, friendly_fire_legal: friendly_fire.effective(at), at_war })
     }
 
     /// Rights/safety verdict for one caller taking from `entry`'s root at
@@ -455,43 +454,6 @@ impl System {
         })
     }
 
-    /// `CmdAbandonLoot` on a transient root: same scene, group and planetary
-    /// checks as the persistent path plus the shared rights predicate. Only
-    /// the abandoned flag and the root's content revision change; no item
-    /// owner, contents or suspect flag.
-    pub(crate) fn abandon_npc_wreck(&mut self, identity: &Identity, root: i64) -> NpcWreckAbandon {
-        {
-            let Some(entry) = self.npc_wrecks.roots.get(&root) else { return NpcWreckAbandon::Absent };
-            if entry.claim.is_some() { return NpcWreckAbandon::Busy }
-            if entry.ball_departed { return NpcWreckAbandon::Absent }
-            if identity.system_id != Some(self.id) || !self.visible_to(identity.char_id, root) { return NpcWreckAbandon::Denied }
-            let Some(sde) = self.sde() else { return NpcWreckAbandon::Denied };
-            let group = sde.types.get(entry.item.type_id).and_then(|t| t.group_id).unwrap_or(0);
-            if !loot::is_loot_root_group(group) || entry.item.type_id == loot::TYPE_PLANETARY_LAUNCH_CONTAINER { return NpcWreckAbandon::Denied }
-            let caller = self.loot_caller(identity.char_id, identity.corp_id);
-            let now = infinity_core::time::filetime_now();
-            let owner = entry.item.owner_id;
-            // Deterministic rights admit first; only an ungranted caller
-            // needs the resident-law authority for its free-attack check.
-            if !loot::has_rights(&caller, owner, Some(&entry.rights), false) {
-                let system_security = sde.map.system(self.id).and_then(|row| row.security).unwrap_or(0.0);
-                let Ok(orgs) = self.loot_orgs(identity.char_id, root, now) else { return NpcWreckAbandon::Denied };
-                let freely = loot::freely_attackable(owner, &caller, &orgs, system_security, loot::resident_security(owner), now);
-                if !loot::has_rights(&caller, owner, Some(&entry.rights), freely) { return NpcWreckAbandon::Denied }
-            }
-            if entry.rights.abandoned { return NpcWreckAbandon::Already }
-        }
-        let rights = {
-            let entry = self.npc_wrecks.roots.get_mut(&root).expect("admitted root");
-            entry.rights.abandoned = true;
-            // The same revision authority a take binds on: a parked or
-            // in-flight claim on the old tuple is stale after this write.
-            entry.revision = entry.revision.saturating_add(1);
-            entry.rights
-        };
-        self.publish_slim_field(root, "lootRights", Some(loot::rights_value(&rights)));
-        NpcWreckAbandon::Done
-    }
     fn npc_wreck_audience(&self, root: i64, type_id: i32, flag: i32) -> Vec<i64> {
         let (Some(ball), Some(sde)) = (self.ball(root), self.sde()) else { return Vec::new() };
         let root_pos = ball.position_at(self.ms);
@@ -546,12 +508,12 @@ impl System {
     /// Enrich one in-memory row; an absent SDE keeps zero group/category like
     /// an unloaded type, which can only hide a row, never fabricate one.
     fn npc_wreck_enrich(&self, row: GameItem) -> Item {
-        let GameItem { item_id, type_id, owner_id, location_id, flag_id, quantity, singleton, mut custom_info } = row;
+        let GameItem { item_id, type_id, owner_id, location_id, flag_id, quantity, singleton, mut custom_info, binding_owner } = row;
         self.sde().filter(|sde| sde.types.get(type_id).is_some())
             .and_then(|sde| enrich_item(sde, GameItem { item_id, type_id, owner_id, location_id, flag_id,
-                quantity, singleton, custom_info: custom_info.take() }))
+                quantity, singleton, custom_info: custom_info.take(), binding_owner }))
             .unwrap_or_else(|| Item { item_id, type_id, owner_id, location_id, flag_id, quantity, singleton,
-                group_id: 0, category_id: 0, custom_info })
+                group_id: 0, category_id: 0, custom_info, binding_owner })
     }
 
     /// Install root ball first, then capture its incarnation token, then
@@ -561,7 +523,7 @@ impl System {
         ball.slim.push(("lootRights", loot::rights_value(&rights)));
         let item = self.npc_wreck_enrich(GameItem {
             item_id: root, type_id: ball.type_id, owner_id: ball.owner_id,
-            location_id: self.id, flag_id: 0, quantity: 1, singleton: true, custom_info: name.clone(),
+            location_id: self.id, flag_id: 0, quantity: 1, singleton: true, custom_info: name.clone(), binding_owner: None,
         });
         self.add_ship(ball);
         let Some(token) = self.capture_ball(root) else { return };
@@ -631,7 +593,7 @@ impl System {
         let items: Vec<Item> = prepared.loot.iter().zip(ids[1..].iter()).map(|(&(type_id, quantity), &id)| {
             self.npc_wreck_enrich(GameItem {
                 item_id: id, type_id, owner_id: prepared.owner, location_id: root,
-                flag_id: 0, quantity, singleton: false, custom_info: None,
+                flag_id: 0, quantity, singleton: false, custom_info: None, binding_owner: None,
             })
         }).collect();
         let empty = items.is_empty();
@@ -654,7 +616,7 @@ impl System {
         let items: Vec<Item> = loot.iter().zip(ids[1..].iter()).map(|(&(type_id, quantity), &id)| {
             self.npc_wreck_enrich(GameItem {
                 item_id: id, type_id, owner_id: owner, location_id: root,
-                flag_id: 0, quantity, singleton: false, custom_info: None,
+                flag_id: 0, quantity, singleton: false, custom_info: None, binding_owner: None,
             })
         }).collect();
         let empty = items.is_empty();

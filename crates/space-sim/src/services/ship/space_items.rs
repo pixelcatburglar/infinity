@@ -4,8 +4,8 @@
 //! share `game.space_item_state`, loot rights and the deployable expiry owner.
 //! Independent wreck/container release preserves custody and uses the same
 //! roots, with shared ship assembly and persistent unpiloted publication.
-//! Secure passwords share the inventory authority; anchoring shares the
-//! deployable phase owner. Audit-log containers and corporation launch are excluded.
+//! Secure and audit-log passwords share the inventory authority; corporate
+//! deployment requires EquipmentConfig and anchoring shares the deployable phase owner.
 //! GM `/jetcan` shares session admission and the launch transaction, selecting
 //! only ordinary cargo and leaving the player's creation cooldown untouched.
 use infinity_core::consts::*;
@@ -37,9 +37,9 @@ pub(crate) fn physical_type(sde: &infinity_sde::Sde, type_id: i32) -> bool {
     !matches!(type_id, TYPE_CARGO_CONTAINER | TYPE_PLASTIC_WRAP | TYPE_HANGAR_CONTAINER
         | crate::services::crimewatch::loot::TYPE_PLANETARY_LAUNCH_CONTAINER)
         && sde.types.get(type_id).is_some_and(|ty|
-            matches!(ty.group_id, Some(GROUP_CARGO_CONTAINER | GROUP_FREIGHT_CONTAINER | GROUP_SECURE_CARGO_CONTAINER))
-                && (ty.group_id == Some(GROUP_SECURE_CARGO_CONTAINER)
-                    || !ty.effects().iter().any(|effect| effect.effect_id == dogma::EFFECT_ANCHOR_DROP)))
+            (matches!(ty.group_id, Some(GROUP_CARGO_CONTAINER | GROUP_FREIGHT_CONTAINER))
+                && !ty.effects().iter().any(|effect| effect.effect_id == dogma::EFFECT_ANCHOR_DROP)
+                || crate::services::inventory::secure::secure_type(sde, type_id)))
 }
 
 fn allowed(sde: &infinity_sde::Sde, item: &Item, character: i64, ship: i64) -> bool {
@@ -48,7 +48,6 @@ fn allowed(sde: &infinity_sde::Sde, item: &Item, character: i64, ship: i64) -> b
         && item.category_id != i64::from(CATEGORY_SHIP)
         && sde.space_components.depot(item.type_id).is_none()
         && item.type_id != TYPE_PLASTIC_WRAP && sde.is_tradable(item.type_id)
-        && item.group_id != i64::from(GROUP_AUDIT_LOG_SECURE_CONTAINER)
         && (crate::services::inventory::secure::secure_type(sde, item.type_id)
             || !sde.types.effects(item.type_id).iter().any(|effect| effect.effect_id == dogma::EFFECT_ANCHOR_DROP))
 }
@@ -110,4 +109,4 @@ impl Current {
 }
 
 #[cfg(all(test, feature = "tests-ships"))]
-mod tests;
+pub(super) mod tests;

@@ -110,7 +110,7 @@ pub async fn activate_tx<O: SkillEffects>(tx: &(impl SkillExecutor + ?Sized), ou
     } else { outbox.notify_pilot(char_id, "OnServerImplantsChanged", vec![]); }
     let previous_location = if id == item.item_id { item.location_id } else { 0 };
     notify_item_change(tx, sde, outbox, id, vec![(IX_LOCATION_ID, Value::Int(previous_location)), (IX_FLAG, Value::Int(i64::from(item.flag_id))), (IX_SINGLETON, Value::Bool(item.singleton))]).await?;
-    training::retime_after_change_tx(tx, sde, char_id, now, &before, &mut progress).await?;
+    training::retime_after_change_tx(tx, outbox, sde, char_id, now, &before, &mut progress).await?;
     progress.brain_changed = true;
     completion::finish_tx(tx, outbox, sde, fences, char_id, now, &progress, &[]).await?;
     Ok(infinity_service::inventory::is_cycle_cargo_flag(item.flag_id))
@@ -124,7 +124,7 @@ pub async fn destroy_tx<O: SkillEffects>(tx: &(impl SkillExecutor + ?Sized), out
     let item = load_items(tx, sde, ItemQuery::Id(item_id)).await.map_err(db_err)?.into_iter().next().ok_or_else(refusal)?;
     if !brain::remove(tx, char_id, &old).await.map_err(db_err)? { return Err(refusal()); }
     notify_item_removed(outbox, item);
-    training::retime_after_change_tx(tx, sde, char_id, now, &before, &mut progress).await?;
+    training::retime_after_change_tx(tx, outbox, sde, char_id, now, &before, &mut progress).await?;
     progress.brain_changed = true;
     outbox.notify_pilot(char_id, "OnServerImplantsChanged", vec![]);
     completion::finish_tx(tx, outbox, sde, fences, char_id, now, &progress, &[]).await?;

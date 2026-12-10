@@ -68,9 +68,10 @@ use infinity_core::vector::V3;
 use crate::space::system::{warp::WarpDestination, warp_arrival::{ArrivalCallback, WarpArrivalId}};
 use marshal::Value;
 use tracing::info;
+use std::sync::Arc;
 pub(crate) mod loss;
 pub(crate) mod killmarks;
-#[cfg(all(test, any(feature = "tests-ships", feature = "tests-combat")))]
+#[cfg(all(test, any(feature = "tests-ships", feature = "tests-combat", feature = "tests-gateway")))]
 #[path = "tests/transition_fixture.rs"]
 pub(in crate::services) mod transition_fixture;
 
@@ -171,6 +172,7 @@ pub(crate) async fn dock<O: observer::DockObserver>(
         if dock_blocked(s, ship) {
             return Err(CallError::User { msg: messages::MSG_DOCKING_REQUEST_DENIED.into(), dict: vec![] });
         }
+        s.abort_safe_logoff(ship, space::safe_logoff::Reason::Session);
         s.command(ship, |b, t, _| {
             b.stop();
             vec![event(t, "Stop", vec![Value::Int(b.id)])]
@@ -267,7 +269,8 @@ async fn transfer_ship(c: &mut Client, system: i64, dest: i64, ship: i64, char_i
     pos: V3, ancestry: (i64, i64), cloaked: bool, market: infinity_economy::market::economy_lock::Guard,
     held_loaded: space::system::boarding::HeldLoaded,
     source: crate::space::containment::ActorAdmission, destination: Option<crate::space::containment::ActorAdmission>,
-    jump_cost: Option<jump_drive::Cost>) -> Result<Option<i64>, CallError> {
+    jump_cost: Option<jump_drive::Cost>, mut wormhole: Option<super::exploration::sites::WormholeTransit>,
+    source_gate: Option<i64>) -> Result<Option<i64>, CallError> {
     let ship_guard = c.world.lock_ship(ship).await;
     destination.as_ref().map(|admission| admission.check()).transpose().map_err(db_err)?;
     c.world.system_locked(dest, &market).await.map_err(CallError::Internal)?;
@@ -290,7 +293,7 @@ async fn transfer_ship(c: &mut Client, system: i64, dest: i64, ship: i64, char_i
         Some(c.world.with(dest, move |s| target.resolve(s, char_id)).await.flatten()
             .ok_or_else(|| notify_error(messages::ship::JUMP_SOURCE_UNAVAILABLE))?.0)
     } else { None };
-    let (transition, ball, jump_cost) = c.world.with(system, move |s| {
+    let (transition, ball, jump_cost, wormhole) = c.world.with(system, move |s| {
         if cloaked && space::sovereignty::links::blocks(s, ship) {
             return Err(infinity_service::call::notify_error(messages::effects::ENTOSIS_ACTION_BLOCKED));
         }
@@ -308,11 +311,12 @@ async fn transfer_ship(c: &mut Client, system: i64, dest: i64, ship: i64, char_i
             (Some(cost), Some(family)) => Some(cost.refresh(s, ship, char_id, family)?),
             _ => None,
         };
+        if let Some(transit) = wormhole.as_mut() { transit.capture(s, ship)?; }
         let mut transition = s.begin_condition_transitions(&[ship])
             .ok_or_else(|| infinity_service::call::notify_error(messages::MUST_BE_IN_SPACE))?;
         transition.held_loaded = Some(held_loaded);
         transition.ship_hold = Some(space::system::boarding::TransitionShipHold::One(ship_guard));
-        Ok((transition, ball, jump_cost))
+        Ok((transition, ball, jump_cost, wormhole))
     }).await.ok_or_else(|| infinity_service::call::notify_error(messages::MUST_BE_IN_SPACE))??;
     let row = infinity_storage::dao::items::space_ships::FreeShip {
         item_id: ship, type_id: ball.type_id, owner_id: ball.owner_id,
@@ -326,8 +330,60 @@ async fn transfer_ship(c: &mut Client, system: i64, dest: i64, ship: i64, char_i
         prepared.ball.cloak_until = until;
     }
     c.world.checkpoint_transfer(c.db.clone(), char_id, ship, system, dest, pos, ancestry,
-        prepared, cloak_until, transition, market, gates, (source, destination), jump_cost).await?;
+        prepared, cloak_until, transition, Some(market), gates, (source, destination), jump_cost, wormhole, source_gate, None).await?;
     Ok(cloak_until)
+}
+
+/// Abyss movement uses the same condition and inventory boundary as ordinary jumps.
+pub(crate) async fn transfer_abyssal(db: &crate::db::Db, world: &Arc<space::World>,
+    identity: &Identity, source: i64, dest: i64, position: V3,
+    intent: crate::services::abyssal::transfer::Intent) -> Result<(), CallError> {
+    Box::pin(async move {
+    let ship = identity.ship_id.ok_or_else(|| notify_error(messages::MUST_BE_IN_SPACE))?;
+    let character = identity.char_id;
+    let admission = world.admission(source).map_err(db_err)?;
+    let destination = world.admission(dest).map_err(db_err)?;
+    let evacuation = intent.is_evacuation();
+    let quiesce = async {
+        loop {
+            match space::system::boarding::quiesce_ship_loaded(world, source, &[ship]).await {
+                Err(space::system::boarding::LoadedQuiesceRefusal::Busy) if evacuation =>
+                    tokio::time::sleep(std::time::Duration::from_millis(10)).await,
+                result => break result,
+            }
+        }
+    };
+    let held_loaded = if evacuation {
+        tokio::time::timeout(std::time::Duration::from_secs(10), quiesce).await
+            .map_err(|_| super::abyssal::refusal(super::abyssal::INVALID))?
+    } else { quiesce.await }
+        .map_err(|error| error.into_call_error(super::abyssal::refusal(super::abyssal::INVALID)))?;
+    let ship_guard = world.lock_ship(ship).await;
+    world.system(dest).await.map_err(CallError::Internal)?;
+    admission.check().map_err(db_err)?;
+    destination.check().map_err(db_err)?;
+    let mut gates = vec![world.lock_condition_snapshot(source.min(dest)).await.map_err(db_err)?];
+    if source != dest { gates.push(world.lock_condition_snapshot(source.max(dest)).await.map_err(db_err)?); }
+    let (transition, ball) = world.with(source, move |s| {
+        if !evacuation { super::abyssal::access::check_ship(s, character, ship)?; }
+        let ball = s.pilot_ball(character).filter(|ball| ball.id == ship)
+            .ok_or_else(|| notify_error(messages::MUST_BE_IN_SPACE))?.clone();
+        let mut transition = s.begin_condition_transitions(&[ship])
+            .ok_or_else(|| notify_error(messages::MUST_BE_IN_SPACE))?;
+        transition.held_loaded = Some(held_loaded);
+        transition.ship_hold = Some(space::system::boarding::TransitionShipHold::One(ship_guard));
+        Ok::<_, CallError>((transition, ball))
+    }).await.ok_or_else(|| notify_error(messages::MUST_BE_IN_SPACE))??;
+    let row = infinity_storage::dao::items::space_ships::FreeShip {
+        item_id: ship, type_id: ball.type_id, owner_id: ball.owner_id,
+        corporation_id: ball.corp_id, alliance_id: ball.alliance_id, pos: position,
+    };
+    let security = super::crimewatch::security_status(db, character).await?;
+    let prepared = balls::piloted(db, world.sde().clone(), &row, character, security).await?;
+    world.checkpoint_transfer(db.clone(), character, ship, source, dest, position,
+        ancestry(world.sde(), dest)?, prepared, None, transition, None, gates,
+        (admission, Some(destination)), None, None, None, Some(intent)).await
+    }).await
 }
 
 /// Install an arriving ship with the actor-managed restoring cloak.
@@ -378,7 +434,7 @@ async fn stargate_jump(c: &mut Client, from_gate: i64, to_gate: i64) -> CallResu
     let a = ((from_gate ^ to_gate) % 360) as f64 * std::f64::consts::PI / 180.0;
     let dist = dest.radius + 5000.0;
     let pos = [gate_pos[0] + a.cos() * dist, gate_pos[1], gate_pos[2] + a.sin() * dist];
-    let out = Jump { through: from_gate, guid: "effects.JumpOut", other_type: None, dest_system, pos };
+    let out = Jump { through: from_gate, source_gate: Some(from_gate), guid: "effects.JumpOut", other_type: None, dest_system, pos };
     jump_out_and_arrive(c, system, ship, char_id, out).await?;
     info!(target: "infinity_server::services::ship", user = c.login.user_id, "ship {ship} jumped {from_gate} ({system}) -> {to_gate} ({dest_system})");
     Ok(Value::None)
@@ -387,6 +443,8 @@ async fn stargate_jump(c: &mut Client, from_gate: i64, to_gate: i64) -> CallResu
 /// A jump out of `system` through `through` (a gate, a wormhole) to `pos` in `dest_system`.
 pub(super) struct Jump {
     pub through: i64,
+    /// Accepted departure stargate; other transfer sources never supply one.
+    pub source_gate: Option<i64>,
     pub guid: &'static str,
     pub other_type: Option<i64>,
     pub dest_system: i64,
@@ -396,8 +454,13 @@ pub(super) struct Jump {
 /// Leave through a gate or wormhole: play the jump-out effect where everyone sees it, wait
 /// out the animation, then arrive cloaked in the destination system and move the session.
 pub(super) async fn jump_out_and_arrive(c: &mut Client, system: i64, ship: i64, char_id: i64, jump: Jump) -> Result<(), CallError> {
-    let Jump { through, guid, other_type, dest_system, pos } = jump;
+    let Jump { through, source_gate, guid, other_type, dest_system, pos } = jump;
     let (constellation, region) = ancestry(&c.sde, dest_system)?;
+    // Destination exploration loading happens at the caller before admission:
+    // its expiry path must never recursively acquire this connection gate.
+    let wormhole = if guid == "effects.JumpOutWormhole" {
+        Some(super::exploration::sites::WormholeTransit::admit(through, char_id).await?)
+    } else { None };
 
     // Jump out where everyone can see it, and let the gate animation run.
     c.world.with(system, move |s| {
@@ -413,6 +476,7 @@ pub(super) async fn jump_out_and_arrive(c: &mut Client, system: i64, ship: i64, 
         if jump_blocked(s, ship, false) {
             return Err(CallError::User { msg: messages::MSG_GATE_SCRAMBLED.into(), dict: vec![] });
         }
+        s.abort_safe_logoff(ship, space::safe_logoff::Reason::Session);
         s.uncloak(ship);
         s.command(ship, move |b, t, _| {
             b.stop();
@@ -437,7 +501,7 @@ pub(super) async fn jump_out_and_arrive(c: &mut Client, system: i64, ship: i64, 
         .map_err(|refusal| refusal.into_call_error(infinity_service::call::notify_error(messages::fitting::CHARGES_SETTLING)))?;
     let market = infinity_economy::market::lock().await;
     source.check().map_err(db_err)?;
-    let cloak_until = transfer_ship(c, system, dest_system, ship, char_id, pos, (constellation, region), true, market, held_loaded, source, destination, None).await?
+    let cloak_until = transfer_ship(c, system, dest_system, ship, char_id, pos, (constellation, region), true, market, held_loaded, source, destination, None, wormhole, source_gate).await?
         .ok_or_else(|| CallError::Internal(anyhow::anyhow!("jump cloak missing")))?;
     finish_jump(c, char_id, ship, dest_system, (constellation, region), cloak_until);
     // effects.JumpOutWormhole hides the jumping ship with a repeating client-side
@@ -503,6 +567,7 @@ pub async fn lose_ship(c: &mut Client, ship: i64, replacement_ship: i64, home: O
 /// Push the full destiny state for the client's current system (on beyonce bind / UpdateStateRequest).
 pub async fn send_state(c: &mut Client) -> Result<(), CallError> {
     let (Some(system), Some(ship)) = (c.session.int("solarsystemid"), c.session.int("shipid")) else { return Ok(()) };
+    super::abyssal::access::authorize_state(&c.db, &c.world, &Identity::from_session(&c.session), system, ship).await?;
     c.reset_destiny();
     c.world.observe(system, c.login.client_id, ship, c.destiny_tx.clone()).await.map_err(CallError::Internal)?;
     c.drain_destiny();
@@ -551,6 +616,10 @@ pub(crate) async fn warp_to(identity: &Identity, db: &crate::db::Db, world: &spa
 
 pub(super) async fn warp_destination(identity: &Identity, db: &crate::db::Db, world: &space::World, space_system: Option<i64>,
     order: Option<super::fleets::warp::Order>, destination: WarpDestination, on_arrival: Option<ArrivalCallback>, fleet_destination: Value) -> CallResult {
+    let on_arrival = match space_system {
+        Some(system) => super::exploration::dungeons::instances::departure(world, identity.char_id, system, on_arrival).await,
+        None => on_arrival,
+    };
     match order {
         Some(order) => super::fleets::warp::execute(db, world, space_system, order, destination, on_arrival, fleet_destination).await,
         None => warp_to(identity, db, world, space_system, destination, on_arrival).await,
@@ -625,15 +694,18 @@ pub(crate) struct WarpSubmission {
 pub(crate) fn commit_warp(s: &mut space::System, ship: i64, revision: u64, scrambled: bool,
     factor: i64, destination: WarpDestination, arrival: Option<WarpArrivalId>) -> WarpSubmission {
     let failed = |admission| WarpSubmission { admission, completion: None };
+    if s.structure_access_held(ship) {return failed(WarpCommit::Immobile);}
+    s.break_skyhook_links(ship);
     if super::effects::active_cycle::mode_locked(s, ship) { return failed(WarpCommit::ModeBlocked); }
     if space::sovereignty::links::blocks(s, ship) { return failed(WarpCommit::EntosisBlocked); }
     if s.super_weapon_immobile_until(ship).is_some_and(|until| until > s.now_ms()) { return failed(WarpCommit::Immobile); }
     if s.projection_revision(ship) != revision { return failed(WarpCommit::RetryProjection); }
     if scrambled || s.interdicted(ship) { return failed(WarpCommit::Scrambled); }
+    s.abort_safe_logoff(ship, space::safe_logoff::Reason::Warp);
     if s.recloning_protected(ship, infinity_core::time::filetime_now()) {
         let Some(ball) = s.ball(ship) else { return failed(WarpCommit::Unavailable) };
         let point = match destination {
-            WarpDestination::Ordinary { point, .. } | WarpDestination::Exact(point) => point,
+            WarpDestination::Ordinary { point, .. } | WarpDestination::Exact(point) | WarpDestination::Site { point, .. } => point,
         };
         match ball.warp_intent(point) {
             space::WarpOutcome::Ignored => {
@@ -670,6 +742,8 @@ mod eject;
 mod eject_service;
 pub(crate) mod observer;
 pub(crate) mod ship;
+pub(crate) mod safe_logoff;
+mod self_destruct;
 mod deployment;
 pub(crate) mod space_items;
 pub mod deployables;

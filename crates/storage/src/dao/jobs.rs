@@ -5,6 +5,7 @@ use crate::{Executor, Error};
 use infinity_core::time::filetime_ticks_from_seconds;
 use crate::jobs::Job;
 use tokio_postgres::Row;
+pub mod sov_upgrades;
 
 /// Server design: show at most ten upcoming active jobs to an operator.
 const OPERATOR_DUE_LIMIT: i64 = 10;
@@ -66,6 +67,13 @@ pub async fn ensure_once(ex: &(impl Executor + ?Sized), job: &Job, now: i64) -> 
     ex.execute("INSERT INTO game.jobs (job_id,kind,due_at,payload,state,created_at,updated_at) VALUES ($1,$2,$3,$4,'scheduled',$5,$5) ON CONFLICT (job_id) DO NOTHING", &[&job.id,&job.kind,&job.due_at,&job.payload,&now]).await
 }
 pub async fn cancel(ex: &(impl Executor + ?Sized), id: &str) -> Result<u64, Error> { ex.execute("DELETE FROM game.jobs WHERE job_id=$1", &[&id]).await }
+/// Cancel all phase, expiry and terminal work for one reclaimed deployment.
+pub async fn cancel_deployable(ex: &(impl Executor + ?Sized), deployment_id: i64) -> Result<u64, Error> {
+    let lifecycle = format!("deployable-lifecycle/{deployment_id}/%");
+    let expiry = format!("deployable-lifecycle/expiry/{deployment_id}/%");
+    let terminal = format!("deployable-terminal/{deployment_id}/%");
+    ex.execute("DELETE FROM game.jobs WHERE (kind='deployable-lifecycle' AND (job_id LIKE $1 OR job_id LIKE $2)) OR (kind='deployable-terminal' AND job_id LIKE $3)", &[&lifecycle, &expiry, &terminal]).await
+}
 // Local exclusions prevent only same-process reclaim; multi-process
 // deployments need lease renewal or a persistent owner column.
 pub async fn claim(ex: &(impl Executor + ?Sized), now: i64, lease_until: i64, limit: i64, active: &[&str]) -> Result<Vec<Claim>, Error> {

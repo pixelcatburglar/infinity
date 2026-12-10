@@ -4,6 +4,7 @@ use marshal::Value;
 
 mod spawn;
 mod ship_stance;
+mod subsystems;
 
 #[test]
 fn repeated_assembly_conserves_hulls_and_stops_after_conversion() {
@@ -63,7 +64,7 @@ async fn real_assembly_split_repack_and_reassembly_change_lifetime() {
         crate::services::ship::appearance::gm::Target::Item(original), crate::services::ship::appearance::gm::Change::Kills(5)).await.unwrap();
     let args = [Value::Dict(vec![(Value::Int(station), Value::list([Value::tuple([Value::Int(original), Value::Int(station)])]))])];
     let kwargs = Value::Dict(vec![(Value::str("destroyable"), Value::Bool(true))]);
-    let call = infinity_service::call::Call { service: "repackagingSvc", method: "RepackageItems", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+    let call = infinity_service::call::Call { request: None, service: "repackagingSvc", method: "RepackageItems", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
     crate::services::fitting::dispatch(&mut client, &call).await.unwrap().unwrap();
     let row = db.query_one("SELECT ship_assembly_id FROM game.items WHERE item_id=$1", &[&original]).await.unwrap();
     assert!(row.get::<_, Option<i64>>("ship_assembly_id").is_none());

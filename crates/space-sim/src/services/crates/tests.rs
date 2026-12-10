@@ -4,10 +4,20 @@ use crate::services::tests::fixture;
 use marshal::Value;
 
 mod container_capacity;
+mod choice_sources;
+mod choice_fixture;
+mod choice_capture;
+mod choice_catalogue;
+mod choice_fibers;
+mod choice_boosters;
+mod special_rewards;
 
 async fn rpc(c: &mut crate::client::Client, service: &str, method: &str, args: &[Value], bound: bool) -> CallResult {
+    // Explicit fixture envelope identities for legacy scenarios; replay tests pass their own keys.
+    static CALL_ID: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(1);
+    let request = Some(infinity_service::call::RequestKey { session_id: c.session.sid, call_id: CALL_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed) });
     let kwargs = Value::Dict(vec![]);
-    crate::services::dispatch(c, &Call { service, method, args, kwargs: &kwargs, bound, bind_params: None }).await
+    crate::services::dispatch(c, &Call { request, service, method, args, kwargs: &kwargs, bound, bind_params: None }).await
 }
 
 fn triples(value: &Value) {
@@ -30,7 +40,8 @@ fn preview_triples(value: &Value) {
     }
 }
 
-fn refused(result: CallResult) { assert!(matches!(result, Err(CallError::User { .. }))); }
+#[track_caller]
+fn refused(result: CallResult) { assert!(matches!(result, Err(CallError::User { .. })), "expected gameplay refusal, got {result:?}"); }
 
 
 #[tokio::test]
@@ -66,10 +77,10 @@ async fn dispatch_refusals_and_adjacent_methods() {
     for amount in [Value::None, Value::Bool(true), Value::Int(0), Value::Int(31), Value::Int(i64::MAX)] {
         refused(rpc(&mut client, "crateService", "ClaimLootFromCrateStack", &[Value::Int(1), amount], false).await);
     }
-    assert_eq!(rpc(&mut client, "ship", "CheckEnoughSubSystemToUndock", &[], false).await.unwrap(), Value::Bool(true));
+    refused(rpc(&mut client, "ship", "CheckEnoughSubSystemToUndock", &[], false).await);
     assert_eq!(rpc(&mut client, "skillHandler", "GetSkillChangesForISIS", &[], true).await.unwrap(), Value::list([]));
     let kwargs = Value::Dict(vec![]);
-    let unknown = Call { service: "crateService", method: "NotACrateMethod", args: &[], kwargs: &kwargs, bound: false, bind_params: None };
+    let unknown = Call { request: None, service: "crateService", method: "NotACrateMethod", args: &[], kwargs: &kwargs, bound: false, bind_params: None };
     assert!(super::dispatch(&mut client, &unknown).await.is_none());
     assert!(client.outbox.is_empty());
     fixture::cleanup(&db, actor).await.unwrap();
@@ -619,7 +630,8 @@ async fn location_checks_sources_and_recomputes_after_session_change() {
         let result = rpc(&mut client, "crateService", "GetCrateLocation", &[Value::Int(source)], false).await.unwrap();
         assert_eq!(marshal::loads(&marshal::dumps(&result)).unwrap(), expected);
     }
-    for id in [i64::MAX, remote, foreign_source, unreachable, singleton, custom] {
+    assert_eq!(rpc(&mut client, "crateService", "GetCrateLocation", &[Value::Int(custom)], false).await.unwrap(), expected);
+    for id in [i64::MAX, remote, foreign_source, unreachable, singleton] {
         refused(rpc(&mut client, "crateService", "GetCrateLocation", &[Value::Int(id)], false).await);
     }
     client.session.apply(vec![("charid", Value::None)]);

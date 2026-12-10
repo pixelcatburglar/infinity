@@ -18,3 +18,7 @@ pub mod roles;
 pub mod pending_kicks;
 pub mod tax;
 pub mod wars;
+pub mod settings;
+pub mod medals;
+pub mod recruitment;
+pub mod aggression;

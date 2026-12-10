@@ -125,7 +125,7 @@ async fn ancillary_auto_reload_db_smoke() {
         while state().reloading.contains_key(&module) { tokio::task::yield_now().await; }
     }).await.expect("reload completion cleared its marker");
     let effective = world.with(system, move |s| s.loaded_effective(fixture.ship, module)).await.flatten();
-    assert_eq!(effective.map(|view| (view.1, view.2, view.3)), final_loaded.flatten().map(|(_, quantity)| (charge_type, quantity, false)),
+    assert_eq!(effective.map(|view| (view.1, view.2, view.3)), final_loaded.flatten().map(|(_, quantity, _)| (charge_type, quantity, false)),
         "the completed magazine publishes its exact quantity with pending cleared");
     let final_other = quantity(&db, incompatible).await;
     let final_pending = infinity_storage::dao::items::pending_reloads::for_flags(&db, fixture.ship, &[FLAG_FITTING_FIRST]).await;
@@ -145,7 +145,7 @@ async fn ancillary_auto_reload_db_smoke() {
     let Value::Instance(_, info) = &completion[1] else { panic!("prime info") };
     assert!(info.get("time").and_then(Value::as_int).unwrap() >= marker);
     assert!(observed_at >= marker);
-    assert_eq!(final_loaded.expect("read loaded magazine"), Some((charge_type, reserved)));
+    assert_eq!(final_loaded.expect("read loaded magazine"), Some((charge_type, reserved, None)));
     assert_eq!(final_cargo + reserved, CARGO_QUANTITY);
     assert_eq!(final_other, INCOMPATIBLE_QUANTITY);
     assert!(final_pending.unwrap().is_empty());

@@ -20,7 +20,7 @@ const IMPLANT: i32 = 27174;
 const BOOSTER: i32 = 59798;
 
 async fn rpc(c: &mut Client, method: &str, args: &[Value]) -> Value {
-    dispatch(c, &Call { service: "reprocessingSvc", method, args, kwargs: &Value::None, bound: true, bind_params: None }).await.expect("bound reprocessingSvc").expect(method)
+    dispatch(c, &Call { request: None, service: "reprocessingSvc", method, args, kwargs: &Value::None, bound: true, bind_params: None }).await.expect("bound reprocessingSvc").expect(method)
 }
 
 /// One short transaction holding the character lock, as the brain DAO requires.
@@ -155,15 +155,26 @@ async fn reprocessing_yield_brain_lifecycle_matches_quotes_and_settlement() {
                 let got = rpc(&mut c, "GetCharRefiningYieldPercentageForType", &[Value::Int(char_id), Value::Int(i64::from(t))]).await.as_float().unwrap();
                 assert!((got - want).abs() < 1e-9, "state {state} type {t}: {got} != {want}");
             }
-            let inputs = [(ORE, 201_i64, mult), (ICE, 2, mult), (SCRAP, 2, 1.06)];
+            let inputs = [(ORE, 201_i64, mult), (ORE, 100, mult), (ICE, 2, mult), (SCRAP, 2, 1.06)];
             let mut ids = Vec::new();
             for &(t, q, _) in &inputs { ids.push(transfers::insert(&db, t, char_id, station, FLAG_HANGAR, q).await.unwrap()); }
             let want = Value::tuple([Value::Float(cfg.station_reprocessing_tax), Value::Dict(vec![(Value::None, Value::Float(cfg.station_reprocessing_efficiency))]), Value::Dict(ids.iter().zip(&inputs).map(|(&i, &(t, q, m))| (Value::Int(i), quote_value(i, &want_quote(t, q, m)))).collect())]);
             assert_eq!(rpc(&mut c, "GetQuotes", &[Value::list(ids.iter().map(|&i| Value::Int(i))), Value::Int(0)]).await, want);
+            assert_eq!(crate::db::outbox::tests::events(&db, "ItemsReprocessed", char_id).await.len(), state, "quotes emit no consumption");
             let (mut out, mut tax) = (BTreeMap::<i32, i64>::new(), 0.0);
             for &(t, q, m) in &inputs { for &(mt, r, _, isk) in &want_quote(t, q, m).materials { *out.entry(mt).or_default() += r; tax += isk; } }
             assert_eq!(rpc(&mut c, "Reprocess", &[Value::list(ids.iter().map(|&i| Value::Int(i))), Value::Int(station), Value::Int(char_id), Value::Int(station), Value::Int(i64::from(FLAG_HANGAR))]).await,
                 Value::tuple([Value::List(ids.iter().map(|&i| Value::Int(i)).collect()), Value::Dict(out.iter().map(|(&t, &q)| (Value::Int(i64::from(t)), Value::Int(infinity_service::items::cap_client_quantity(q)))).collect())]));
+            let events = crate::db::outbox::tests::events(&db, "ItemsReprocessed", char_id).await;
+            assert_eq!(events.len(), state + 1);
+            let mut expected = vec![
+                infinity_service::facts::ReprocessedInput { type_id: ORE, quantity: 300 },
+                infinity_service::facts::ReprocessedInput { type_id: ICE, quantity: 2 },
+                infinity_service::facts::ReprocessedInput { type_id: SCRAP, quantity: 2 },
+            ];
+            expected.sort_by_key(|input| input.type_id);
+            assert!(events.iter().all(|event| matches!(event,
+                crate::lua::events::GameEvent::ItemsReprocessed { had_ore: true, inputs, .. } if inputs == &expected)));
             for (&t, &q) in &out { *produced.entry(t).or_default() += q; }
             wallet = wallet.checked_sub(IskAmount::from_isk(tax).unwrap()).unwrap();
             assert_eq!(infinity_economy::wallets::balance(&db, char_id).await.unwrap(), wallet);
@@ -254,12 +265,13 @@ async fn reprocessing_refuses_unavailable_outputs_without_side_effects() {
         ].into_iter().enumerate() {
             if member { crate::services::tests::fixture::assign_corporation(&db, char_id, corporation, 0).await.unwrap(); }
             let args = [Value::list(ids.map(Value::Int)), Value::Int(station), Value::Int(owner), Value::Int(out), flag];
-            let reply = dispatch(&mut c, &Call { service: "reprocessingSvc", method: "Reprocess", args: &args, kwargs: &Value::None, bound: true, bind_params: None }).await.expect("bound");
+            let reply = dispatch(&mut c, &Call { request: None, service: "reprocessingSvc", method: "Reprocess", args: &args, kwargs: &Value::None, bound: true, bind_params: None }).await.expect("bound");
             assert!(matches!(reply, Err(CallError::User { .. })), "case {index}");
             assert_eq!((rows_at(&db, &sde, station, &[char_id, corporation]).await, rows_at(&db, &sde, remote, &[char_id, corporation]).await, rows_at(&db, &sde, office, &[char_id, corporation]).await), before, "case {index}");
             assert_eq!(crate::services::tests::fixture::carried_snapshot(&db, token).await, kept, "case {index}");
             assert_eq!(infinity_economy::wallets::balance(&db, char_id).await.unwrap(), balance, "case {index}");
             assert!(c.outbox.is_empty() && pilot_rx.try_recv().is_err(), "case {index}");
+            assert!(crate::db::outbox::tests::events(&db, "ItemsReprocessed", char_id).await.is_empty());
         }
         // Positive control: the untouched source still settles normally.
         let args = [Value::list(ids.map(Value::Int)), Value::Int(station), Value::Int(char_id), Value::Int(station), Value::Int(i64::from(FLAG_HANGAR))];
@@ -269,6 +281,8 @@ async fn reprocessing_refuses_unavailable_outputs_without_side_effects() {
         crate::services::tests::fixture::assert_consumed(&kept, &crate::services::tests::fixture::carried_snapshot(&db, token).await, char_id, Some(char_id), token.implant_type, hull);
         assert!(infinity_economy::wallets::balance(&db, char_id).await.unwrap() < balance);
         assert_notified(&c, &mut pilot_rx);
+        assert!(matches!(&crate::db::outbox::tests::events(&db, "ItemsReprocessed", char_id).await[..],
+            [crate::lua::events::GameEvent::ItemsReprocessed { had_ore: true, .. }]));
     })).await;
     if let Some(token) = carried { crate::services::tests::fixture::cleanup_carried(&db, token).await; }
     crate::services::tests::fixture::cleanup(&db, clone_owner).await.unwrap();

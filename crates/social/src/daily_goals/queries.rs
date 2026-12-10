@@ -54,8 +54,7 @@ fn project<P: Policy>(rows: Vec<ReadGoal<P>>) -> Result<Vec<GoalView>, Error> {
 }
 
 pub async fn load_current_authorized<D: Executor + ?Sized, R: Retained + ?Sized>(resources: &Resources<'_, D, R>, user: i64, character: i64, at: i64, bounds: &periods::Bounds, pins: HashMap<(String, String), R::Pin>) -> Result<Vec<GoalView>, Error> {
-    let mut rows = instances::period(resources.db, character, "day", bounds.day_start).await?;
-    rows.extend(instances::period(resources.db, character, "month", bounds.month_start).await?);
+    let mut rows = instances::bounded_period_union(resources.db, character, &[bounds.day_start], &[bounds.month_start], 13 + 1).await?;
     if rows.len() != 13 { return Err(Error::Unavailable); }
     rows.sort_by(|a,b| {
         let rank = |row: &GoalRow| match (row.kind.as_str(), row.category.as_str()) {

@@ -6,7 +6,7 @@
 //! Corpse contents, theft and specialized-hold scoop variants are not supported.
 use std::sync::Arc;
 use infinity_core::consts::{FLAG_CARGO, FLAG_FLEET_HANGAR, GROUP_BIOMASS};
-use {infinity_storage::dao::{characters::ship, items::{loading::ItemQuery, persistent_debris::{self, DebrisKind}, parent_locks::{LockRequest, LockStrength}}}, crate::{db::{Db, outbox::{Outbox, dispatch_world}}, space::{World, System}, services::{inventory::{destination::{Destination, Custody}, movement}, combat::loaded::LoadedHolds}}}; use infinity_service::call::{db_err, notify_error, CallError}; use infinity_service::identity::Identity; use infinity_service::items::{load_items, custody as destination};
+use {infinity_storage::dao::{characters::ship, items::{loading::ItemQuery, persistent_debris::{self, DebrisKind}, parent_locks::{LockRequest, LockStrength}}}, crate::{db::{Db, outbox::Outbox}, space::{World, System}, services::{inventory::{destination::{Destination, Custody}, movement, notifications::dispatch_pilot}, combat::loaded::LoadedHolds}}}; use infinity_service::call::{db_err, notify_error, CallError}; use infinity_service::identity::Identity; use infinity_service::items::{load_items, custody as destination};
 use infinity_sde::Sde;
 
 fn refused() -> CallError { notify_error(infinity_core::messages::ITEM_NOT_AT_ORIGINAL_LOCATION) }
@@ -76,7 +76,7 @@ async fn pick_up(identity: &Identity, db: &Db, world: &Arc<World>, sde: &Arc<Sde
             retire_in(tx, root).await?;
             Ok(())
         })
-    }, |value, outbox| async move { dispatch_world(value, outbox, world) }).await;
+    }, |value, outbox| async move { dispatch_pilot(value, outbox, world, pilot) }).await;
     let result = holds.finish(db, world, result, &[]).await;
     if result.is_ok() { world.remove_ball(system, root).await; }
     result

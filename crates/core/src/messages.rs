@@ -3,14 +3,21 @@
 //! names are keys in its catalogue, including `eveexceptions.UserError` and
 //! the client's slash service. This module reads no database and does not
 //! implement localisation, data-derived names, or protocol identifiers.
-
 pub mod account;
+pub mod authentication;
+pub mod character_profile;
+pub mod character_settings;
+pub mod soul_bound;
 pub mod brawl;
 pub mod market;
 pub mod wallets;
 pub mod world_tasks;
 pub mod ship_adaption;
+pub mod research;
 pub mod ship_loss;
+pub mod sovereignty;
+pub mod skyhooks;
+pub mod mercenary_dens;
 pub mod void_space;
 pub mod random_jump;
 pub mod shipcaster;
@@ -21,6 +28,23 @@ pub mod season;
 pub mod bluebird;
 pub mod gacha;
 pub mod raffles;
+pub mod projects;
+pub mod search;
+pub mod safe_logoff; pub mod self_destruct; pub mod police;
+/// skillQueueSvc._CheckCloneGradeRestrictions: Alpha activation refusals.
+pub const MSG_SKILL_QUEUE_REQUIRES_OMEGA: &str = "SkillInQueueRequiresOmegaCloneState"; pub const MSG_SKILL_QUEUE_OVER_ALPHA_SP: &str = "SkillInQueueOverAlphaSpTrainingSize";
+/// gameui.OnRemoteMessage: owner and visible-observer self-destruct templates.
+pub const MSG_SELF_DESTRUCT_INITIATED: &str = "SelfDestructInitiated";
+pub const MSG_SELF_DESTRUCT_IMMEDIATE: &str = "SelfDestructImmediate";
+pub const MSG_SELF_DESTRUCT_ABORTED: &str = "SelfDestructAborted2";
+pub const MSG_SELF_DESTRUCT_INITIATED_OTHER: &str = "SelfDestructInitiatedOther";
+pub const MSG_SELF_DESTRUCT_IMMEDIATE_OTHER: &str = "SelfDestructImmediateOther";
+pub const MSG_SELF_DESTRUCT_ABORTED_OTHER: &str = "SelfDestructAbortedOther2";
+/// abyss/error.py: ordinary Abyss refusal carrying the client's errors list.
+pub const MSG_ABYSS_ERROR: &str = "AbyssError";
+/// Client project-delivery type and whole-batch quantity refusal catalogue keys.
+pub const MSG_CANNOT_MOVE_TYPE_TO_GOAL_DELIVERIES: &str = "CannotMoveTypeToGoalDeliveries";
+pub const MSG_CANNOT_MOVE_QUANTITY_TO_GOAL_DELIVERIES: &str = "CannotMoveQuantityToGoalDeliveries";
 /// Client market broker quote mismatch catalogue key.
 pub const MSG_MKT_BROKERS_FEE_UNEXPECTED: &str = "MktBrokersFeeUnexpected2";
 /// Client multi-order item limit catalogue key.
@@ -36,6 +60,8 @@ pub const MSG_CANNOT_STORE_DESTINATION_RESTRICTED: &str = "CannotStoreDestinatio
 /// Client invCacheContainer password retry catalogue keys.
 pub const MSG_SC_GENERAL_PASSWORD_REQUIRED: &str = "SCGeneralPasswordRequired";
 pub const MSG_SC_CONFIG_PASSWORD_REQUIRED: &str = "SCConfigPasswordRequired";
+/// Client menuFunctions.ConfigureALSC equipment-configuration refusal.
+pub const MSG_PERMISSION_DENIED_NEED_EQUIP_ROLE: &str = "PermissionDeniedNeedEquipRole";
 /// Client menusvc.RealScoop's secure-container password retry.
 pub const MSG_SHP_SCOOP_SECURE_CC: &str = "ShpScoopSecureCC";
 pub mod bills;
@@ -75,6 +101,14 @@ pub mod missions;
 pub mod npe;
 pub mod newbie;
 pub mod mail;
+pub mod medals;
+pub mod recruitment;
+pub mod aggression;
+pub mod headquarters;
+/// Client medal creation fee confirmation catalogue key.
+pub const MSG_CONFIRM_CREATING_MEDAL: &str = "ConfirmCreatingMedal";
+/// Client medal award fee confirmation catalogue key.
+pub const MSG_CONFIRM_GIVING_MEDAL: &str = "ConfirmGivingMedal";
 pub mod map;
 pub mod plex_vault;
 pub mod planetary;
@@ -180,8 +214,6 @@ pub const CALENDAR_EVENT_NOT_FOUND: &str = "该活动已不存在。";
 pub const CALENDAR_EVENT_EDIT_NOT_AUTHORIZED: &str = "你无法修改该活动。";
 /// Corporation calendar event creation permission.
 pub const PLAYER_CORP_DIRECTOR_REQUIRED_FOR_CORP_EVENT: &str = "只有玩家军团的董事才能创建军团活动。";
-/// Alliance calendar events unavailable.
-pub const ALLIANCE_EVENTS_UNSUPPORTED: &str = "暂不支持联盟活动。";
 
 // Character selection (services/charsel.rs)
 /// A generated character name.
@@ -763,3 +795,6 @@ pub const MSG_TARGETING_ATTEMPT_CANCELLED: &str = "TargetingAttemptCancelled";
 /// Client `dialogs.jsonl` key `ScnNoLauncher`: probe scanning needs an online
 /// scan probe launcher.
 pub const MSG_SCN_NO_LAUNCHER: &str = "ScnNoLauncher";
+/// Client duel-offer refusal and timeout notice (`targetCharID`).
+pub const MSG_DUEL_CHALLENGE_DECLINED: &str = "DuelChallengeDeclined";
+pub mod sov_upgrades;

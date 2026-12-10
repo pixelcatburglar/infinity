@@ -1,9 +1,11 @@
-//! Map history and personal arrival visits RPCs for
-//! `eve/client/script/ui/shared/mapView/mapViewColorHandler.py` and
-//! `eve/client/script/ui/shared/mapView/filters/mapFilterVisited.py`.
-//! Reads `game.map_events`, `game.map_visits`, and committed sovereignty through DAOs.
+//! Map history, industry starts and personal arrival visits RPCs for
+//! `eve/client/script/ui/shared/mapView/mapViewColorHandler.py`,
+//! `eve/client/script/ui/shared/mapView/filters/mapFilterVisited.py` and
+//! `eve/client/script/ui/shared/mapView/filters/mapFilterJobs24Hours.py`.
+//! Reads map telemetry, committed sovereignty and `game.industry_jobs` through DAOs.
+//! Industry counts include all owners and retained cancelled/delivered jobs.
 //! Topology, cynos and faction warfare history are not supported here.
-use infinity_core::{consts::FILETIME_HOUR, messages};
+use infinity_core::{consts::{FILETIME_DAY, FILETIME_HOUR}, messages};
 use {crate::client::Client, infinity_storage::dao::map_telemetry::{self as dao, History, HistoryStat, Visit}};
 use infinity_core::time::filetime_now;
 use infinity_service::call::{Call, CallError, CallResult, notify_error, user_error}; use infinity_service::values::{rowset, keyval};
@@ -55,13 +57,13 @@ pub(super) fn selected(character: Option<i64>) -> Result<i64, CallError> {
 }
 
 pub(super) async fn dispatch(c: &mut Client, call: &Call<'_>) -> Option<CallResult> {
-    if call.service != "map" || !matches!(call.method, "GetHistory" | "GetSolarSystemVisits" | "GetCurrentSovData" | "GetRecentSovActivity") { return None; }
+    if call.service != "map" || !matches!(call.method, "GetHistory" | "GetIndustryJobsOverLast24Hours" | "GetSolarSystemVisits" | "GetCurrentSovData" | "GetRecentSovActivity") { return None; }
     Some(handle(c, call).await)
 }
 
 async fn handle(c: &Client, call: &Call<'_>) -> CallResult {
     use crate::services::sovereignty::queries::{self, Query};
-    if matches!(call.method, "GetHistory" | "GetSolarSystemVisits") {
+    if matches!(call.method, "GetHistory" | "GetIndustryJobsOverLast24Hours" | "GetSolarSystemVisits") {
         selected(c.session.int("charid"))?;
     }
     match call.method {
@@ -74,6 +76,22 @@ async fn handle(c: &Client, call: &Call<'_>) -> CallResult {
         "GetRecentSovActivity" => {
             visits_request(call)?;
             queries::read(&c.db, &c.sde, Query::RecentSovActivity).await
+        }
+        "GetIndustryJobsOverLast24Hours" => {
+            if !empty_kwargs(call.kwargs) { return Err(invalid()); }
+            let activity = match call.args {
+                [] | [Value::None] => None,
+                [Value::Int(value)] => match i32::try_from(*value) {
+                    Ok(activity) => Some(activity),
+                    Err(_) => return Ok(rowset(&["solarSystemID", "noOfJobs"], vec![])),
+                },
+                _ => return Err(invalid()),
+            };
+            let now = filetime_now();
+            let cutoff = now.saturating_sub(FILETIME_DAY);
+            let rows = infinity_storage::dao::industry::map::starts(&c.db, cutoff, now, activity).await?;
+            Ok(rowset(&["solarSystemID", "noOfJobs"], rows.into_iter()
+                .map(|row| vec![Value::Int(row.solar_system_id), Value::Int(row.no_of_jobs)]).collect()))
         }
         "GetHistory" => {
             let (stat, hours) = history_request(call)?;

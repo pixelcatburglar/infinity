@@ -37,7 +37,7 @@ async fn pending_association_drift_is_retried_by_real_runner_finish() {
         let args = [Value::Int(target.character)];
         let kwargs = Value::Dict(Vec::new());
         let binding = Value::Int(corp);
-        let call = Call { service: "corpRegistry", method: "KickOutMember", args: &args, kwargs: &kwargs, bound: true, bind_params: Some(&binding) };
+        let call = Call { request: None, service: "corpRegistry", method: "KickOutMember", args: &args, kwargs: &kwargs, bound: true, bind_params: Some(&binding) };
         services::dispatch(&mut client, &call).await.map_err(|e| anyhow!("kick: {e:?}"))?;
         let pending = test_db.query_one("SELECT issuer_id,requested_at FROM game.corp_pending_kicks WHERE corporation_id=$1 AND character_id=$2", &[&corp, &target.character]).await?;
         let stamp: i64 = pending.get("requested_at");

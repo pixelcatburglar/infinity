@@ -6,7 +6,7 @@ use infinity_storage::Executor;
 
 async fn item(ex: &(impl Executor + ?Sized), owner: i64, location: i64) -> Result<Item, Error> {
     let item_id = ex.query_one("INSERT INTO game.items (type_id,owner_id,location_id,flag_id,quantity,singleton) VALUES (1,$1,$2,$3,1,true) RETURNING item_id", &[&owner, &location, &FLAG_HANGAR]).await?.get("item_id");
-    Ok(Item { item_id, type_id: 1, owner_id: owner, location_id: location, flag_id: FLAG_HANGAR, quantity: 1, singleton: true, group_id: 1, category_id: 1, custom_info: None })
+    Ok(Item { item_id, type_id: 1, owner_id: owner, location_id: location, flag_id: FLAG_HANGAR, quantity: 1, singleton: true, group_id: 1, category_id: 1, custom_info: None, binding_owner: None })
 }
 
 async fn applied(ex: &(impl Executor + ?Sized), ship: i64) -> Result<bool, Error> {
@@ -49,9 +49,9 @@ async fn item_lifecycle_clears_only_invalid_applications() {
             item_id, strength: infinity_storage::dao::items::parent_locks::LockStrength::Update,
         }).collect();
         let locks = infinity_storage::dao::items::parent_locks::lock(tx, &[], &requests).await?;
-        transfers::hand_over(tx, &[transfers::Transfer { item_id: root.item_id, owner: a, location: 4, flag: FLAG_HANGAR }], &closure, &locks, &[]).await?;
+        assert!(transfers::hand_over(tx, &[transfers::Transfer { item_id: root.item_id, owner: a, location: 4, flag: FLAG_HANGAR }], &closure, &locks, &[]).await?);
         assert!(applied(tx, nested.item_id).await?);
-        transfers::hand_over(tx, &[transfers::Transfer { item_id: root.item_id, owner: b, location: 4, flag: FLAG_HANGAR }], &closure, &locks, &[]).await?;
+        assert!(transfers::hand_over(tx, &[transfers::Transfer { item_id: root.item_id, owner: b, location: 4, flag: FLAG_HANGAR }], &closure, &locks, &[]).await?);
         assert!(!applied(tx, nested.item_id).await?);
 
         let container = item(tx, a, 5).await?;

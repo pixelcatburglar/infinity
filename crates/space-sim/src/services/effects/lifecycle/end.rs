@@ -85,7 +85,7 @@ pub(in crate::services::effects) fn cycle_stop(s: &mut System, mut cycle: Cycle)
         member.turret_round = None;
     }
     retire_combat_generations(s, std::mem::take(&mut cycle.owner.combat_generations));
-    let tracked = super::super::active_cycle::tracked(cycle.effect.id);
+    let tracked = super::super::active_cycle::tracked(cycle.cx.world.sde(), cycle.modules[0].type_id, cycle.effect.id);
     let (retired, terminal) = if tracked {
         let mut st = state();
         let terminal = super::super::active_cycle::terminate(&mut st, master, &cycle.stop);

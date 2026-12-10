@@ -1,4 +1,8 @@
 use super::*;
+use crate::character::names::{
+    name_shape_code, NAME_TOO_SHORT, NAME_TOO_LONG, NAME_CONSECUTIVE_SPACES,
+    NAME_TOO_MANY_SPACES,
+};
 #[test]
 fn name_shape_checks_configured_boundaries_and_spacing() {
     let _ = infinity_config::init_game(Default::default());

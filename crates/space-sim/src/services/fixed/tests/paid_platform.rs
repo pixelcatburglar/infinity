@@ -3,7 +3,7 @@ use super::*;
 #[test]
 fn paid_platform_ownership_and_wire_shapes() {
     let kwargs = Value::Dict(vec![]);
-    let call = Call { service: "nes_intro", method: "get_nes_intro_state", args: &[], kwargs: &kwargs, bound: false, bind_params: None };
+    let call = Call { request: None, service: "nes_intro", method: "get_nes_intro_state", args: &[], kwargs: &kwargs, bound: false, bind_params: None };
     let value = universe(&call).unwrap().unwrap();
     assert_eq!(value, Value::Int(0));
     assert_eq!(marshal::loads(&marshal::dumps(&value)).unwrap(), value);
@@ -11,7 +11,7 @@ fn paid_platform_ownership_and_wire_shapes() {
         ("raffleMgr", "QA_SeedRaffles", vec![Value::Int(1)], infinity_core::messages::raffles::SEEDING_UNAVAILABLE),
         ("gachaMgr", "InjectTickets", vec![Value::Int(1), Value::Int(1)], infinity_core::messages::gacha::TICKET_INJECTION_UNAVAILABLE),
     ] {
-        let call = Call { service, method, args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+        let call = Call { request: None, service, method, args: &args, kwargs: &kwargs, bound: false, bind_params: None };
         let Err(infinity_service::call::CallError::User { msg, dict }) = root(&call).unwrap() else { panic!("expected refusal") };
         assert_eq!(msg, infinity_core::messages::MSG_CUSTOM_NOTIFY);
         assert_eq!(dict, vec![("notify".into(), Value::unicode(text))]);
@@ -19,7 +19,7 @@ fn paid_platform_ownership_and_wire_shapes() {
         assert_eq!(marshal::loads(&marshal::dumps(&wire)).unwrap(), wire);
         assert!(root(&Call { service: "other", ..call }).is_none());
     }
-    let call = Call { service: "monetizationMgr", method: "CallUserRequested", args: &[], kwargs: &kwargs, bound: false, bind_params: None };
+    let call = Call { request: None, service: "monetizationMgr", method: "CallUserRequested", args: &[], kwargs: &kwargs, bound: false, bind_params: None };
     assert_eq!(station(&call).unwrap().unwrap(), Value::None);
     for (service, method) in [
         ("nes_intro", "skip_nes_intro"),
@@ -32,7 +32,7 @@ fn paid_platform_ownership_and_wire_shapes() {
         ("cloudComputingMgr", "CallRemoveShipClicked"), ("cloudComputingMgr", "CallRemoveAllShipsClicked"),
         ("cache", "Rowset"), ("monetizationMgr", "Unknown"), ("other", "get_nes_intro_state"),
     ] {
-        let call = Call { service, method, args: &[], kwargs: &kwargs, bound: false, bind_params: None };
+        let call = Call { request: None, service, method, args: &[], kwargs: &kwargs, bound: false, bind_params: None };
         assert!(root(&call).is_none() && universe(&call).is_none() && station(&call).is_none(), "{service}.{method}");
     }
 }

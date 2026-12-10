@@ -1,4 +1,5 @@
 use super::*;
+use infinity_service::call::db_err;
 
 fn row(id: i64, time: i64, corp: i64) -> ProgressLog {
     ProgressLog { log_id: id, character_id: 7, event_time: time, solar_system_id: 8, type_id: 9, quantity: 2, unit_volume_m3: 1.5, resource_kind: MiningResourceKind::Ore, corporation_id: Some(corp), alliance_id: None, faction_id: None, source_ship_id: 10, source_ship_type_id: 11 }
@@ -6,13 +7,13 @@ fn row(id: i64, time: i64, corp: i64) -> ProgressLog {
 
 #[test]
 fn grouping_preserves_exact_slices_and_historical_dimensions() {
-    let groups = group(vec![row(1, 100, 1), row(2, 101, 1), row(3, 102, 2)]).unwrap();
+    let groups = group(&[row(1, 100, 1), row(2, 101, 1), row(3, 102, 2)]).unwrap();
     assert_eq!(groups.len(), 2);
     assert_eq!(groups[0].slices.iter().map(|s| (s.log_id, s.occurred_at, s.quantity, s.volume_m3)).collect::<Vec<_>>(), vec![(1, 100, 2, 3.0), (2, 101, 2, 3.0)]);
     assert_eq!(groups[1].context.corporation_id, Some(2));
-    assert!(group(vec![row(1, 1, 1), row(1, 2, 1)]).is_err());
+    assert!(group(&[row(1, 1, 1), row(1, 2, 1)]).is_err());
     let mut bad = row(2, 2, 1); bad.unit_volume_m3 = f64::MAX;
-    assert!(group(vec![bad]).is_err());
+    assert!(group(&[bad]).is_err());
 }
 
 async fn insert(tx: &crate::db::Transaction<'_>, character: i64, time: i64, corp: i64) -> Result<i64, CallError> {
@@ -90,7 +91,7 @@ async fn source_and_event_rollback_then_bounded_resume_is_idempotent() {
 
 #[tokio::test]
 #[ignore = "requires an empty initialized dedicated INFINITY_TEST_DATABASE_URL; run serially"]
-async fn concurrent_aggregators_skip_locked_gap_and_journal_each_source_once() {
+async fn concurrent_aggregators_wait_for_locked_gap_and_journal_each_source_once() {
     crate::tests::init_config();
     let db = Db::connect(&crate::tests::database::test_database()).await.unwrap();
     let character = -infinity_core::time::filetime_now();
@@ -105,13 +106,19 @@ async fn concurrent_aggregators_skip_locked_gap_and_journal_each_source_once() {
     tokio::spawn(async move { connection.await.unwrap(); });
     let gap = client.transaction().await.unwrap();
     gap.query_one("SELECT log_id FROM game.character_mining_ledger WHERE log_id=$1 FOR UPDATE", &[&ids[1]]).await.unwrap();
-    let run = || db.transaction(|tx, outbox: &mut Outbox| Box::pin(aggregate_tx(tx, outbox, 1)), |value, _| async move { Ok(value) });
-    let (first, second) = tokio::join!(run(), run());
-    assert_eq!((first.unwrap(), second.unwrap()), (1, 1));
+    assert_eq!(aggregate(&db, 1).await.unwrap(), 1);
+    let worker_db = db.clone();
+    let mut workers = tokio::spawn(async move {
+        tokio::join!(aggregate(&worker_db, 1), aggregate(&worker_db, 1))
+    });
+    assert!(tokio::time::timeout(std::time::Duration::from_millis(50), &mut workers).await.is_err());
     let rows = db.query("SELECT log_id, progress_aggregated FROM game.character_mining_ledger WHERE character_id=$1 ORDER BY log_id", &[&character]).await.unwrap();
-    assert_eq!(rows.iter().map(|row| (row.get::<_, i64>("log_id"), row.get::<_, bool>("progress_aggregated"))).collect::<Vec<_>>(), vec![(ids[0], true), (ids[1], false), (ids[2], true)]);
+    assert_eq!(rows.iter().map(|row| (row.get::<_, i64>("log_id"), row.get::<_, bool>("progress_aggregated"))).collect::<Vec<_>>(), vec![(ids[0], true), (ids[1], false), (ids[2], false)]);
     gap.commit().await.unwrap();
-    assert_eq!(run().await.unwrap(), 1);
+    let (first, second) = workers.await.unwrap();
+    assert_eq!((first.unwrap(), second.unwrap()), (1, 1));
+    let run = || aggregate(&db, 1);
+    assert_eq!(run().await.unwrap(), 0);
     assert_eq!(run().await.unwrap(), 0);
     let mut actual = Vec::new();
     for event in crate::db::outbox::tests::events(&db, "OreMined", character).await {

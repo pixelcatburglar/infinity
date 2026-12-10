@@ -19,7 +19,7 @@ use crate::services::crimewatch::{loot, safety::Consequence};
 use marshal::Value;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum SourceProof { Corporate(i64, i64, i32), Personal, ForeignLoot { consequence: Consequence }, Shared }
+pub(in crate::services::inventory) enum SourceProof { Corporate(i64, i64, i32), Personal, ForeignLoot { consequence: Consequence }, Shared }
 
 pub(in crate::services::inventory) fn shared_lineage<'a>(sde: &Sde, endpoint: Endpoint, len: usize, get: impl Fn(i64) -> Option<&'a infinity_storage::dao::items::deliveries::Ancestor>) -> bool {
     shared_bay(sde, endpoint, len, get).is_some()
@@ -49,8 +49,10 @@ pub(super) fn shared_bay<'a>(sde: &Sde, endpoint: Endpoint, len: usize, get: imp
     None
 }
 
-pub(super) async fn authorized_source(ex: &(impl Executor + ?Sized), sde: &Sde, item: &Item, source: Option<i64>, char_id: i64, station: Option<i64>, system: Option<i64>, shared: bool, caller: Option<&loot::LootCaller>, orgs: Option<loot::LootOrgs>, debris_root: Option<i64>) -> Result<Option<SourceProof>, CallError> {
+pub(in crate::services::inventory) async fn authorized_source(ex: &(impl Executor + ?Sized), sde: &Sde, item: &Item, source: Option<i64>, char_id: i64, station: Option<i64>, system: Option<i64>, shared: bool, caller: Option<&loot::LootCaller>, orgs: Option<loot::LootOrgs>, debris_root: Option<i64>) -> Result<Option<SourceProof>, CallError> {
     if source.is_some_and(|id| id != item.location_id) { return Ok(None); }
+    // Authored site roots never become movable inventory, even after hacking.
+    if super::super::site_containers::group(item.group_id) { return Ok(None); }
     if debris_root.is_none() && shared && station.is_none() && system.is_some() { return Ok(Some(SourceProof::Shared)); }
     if debris_root.is_none() {
         if let Some((corp, location, flag)) = corporate_custody(ex, Some(sde), item.item_id).await? {
@@ -89,8 +91,12 @@ pub(super) async fn authorized_source(ex: &(impl Executor + ?Sized), sde: &Sde, 
         let consequence = authorize_root_take(ex, sde, &parent, system, caller, orgs).await?;
         return Ok(Some(SourceProof::ForeignLoot { consequence }));
     }
+    // Batch takes have no live CW2 organization sample. Do not turn a foreign
+    // spew root into free loot merely because its site hack completed.
+    if group == infinity_core::consts::GROUP_SPEW_CONTAINER && parent.owner_id != char_id && caller.is_none() { return Ok(None); }
     if item.owner_id == char_id { return Ok(Some(SourceProof::Personal)); }
     if parent.group_id == i64::from(infinity_core::consts::GROUP_WRECK)
+        || super::super::site_containers::group(parent.group_id)
         || i32::try_from(parent.group_id).ok().is_some_and(|id| infinity_core::consts::CARGO_CONTAINER_GROUPS.contains(&id)) {
         // Every other foreign container keeps the original free-take rule.
         return Ok(Some(SourceProof::ForeignLoot { consequence: Consequence::None }));
@@ -133,7 +139,8 @@ pub(in crate::services) async fn authorize_root_take(
 }
 
 pub(in crate::services::inventory) async fn authorized_destination(ex: &(impl Executor + ?Sized), sde: &Sde, container: &Container, flag: Option<i32>, char_id: i64, station: Option<i64>, corporation: Option<i64>) -> Result<Option<(i64, i64, i32, bool)>, CallError> {
-    if flag == Some(FLAG_CORP_DELIVERIES) { return Ok(None); }
+    // Project deposits must allocate through the whole-batch project adapter.
+    if matches!(flag, Some(FLAG_CORP_DELIVERIES | infinity_core::consts::FLAG_CORP_GOAL_DELIVERIES | infinity_core::consts::FLAG_CAPSULEER_DELIVERIES)) { return Ok(None); }
     match container {
         Container::Deliveries { .. } => Ok(None),
         Container::Hangar { station_id, owner_id } => {
@@ -152,8 +159,24 @@ pub(in crate::services::inventory) async fn authorized_destination(ex: &(impl Ex
                 let sag = FLAG_CORP_SAG1;
                 return Ok(Some((*id, corp, flag.filter(|f| (sag..sag + CORP_HANGAR_DIVISIONS).contains(f)).unwrap_or(sag), true)));
             }
-            if corporate_custody(ex, Some(sde), *id).await?.is_some() { return Ok(None); }
             let Some(item) = load_items(ex, sde, ItemQuery::Id(*id)).await.map_err(db_err)?.into_iter().next() else { return Ok(None) };
+            let office_corporate = corporate_custody(ex, Some(sde), *id).await?.is_some();
+            let space_corporate = !office_corporate && station.is_none() && item.singleton && item.quantity == 1
+                && super::super::secure::secure_type(sde, item.type_id)
+                && infinity_service::corporation::is_player_corp(item.owner_id)
+                && corporation == Some(item.owner_id)
+                && infinity_service::corporation::load(ex, char_id).await?
+                    .is_some_and(|authority| authority.live && authority.corporation == item.owner_id);
+            if super::super::audit::is_audit(sde, item.type_id) {
+                if infinity_service::inventory::custody_allowed(ex, sde, *id, char_id, station, true).await? == Some(false) { return Err(notify_error(messages::NO_CORPORATION_HANGAR_TAKE_ROLE)); }
+                let flag = super::super::audit::added_flag(ex, sde, *id, FLAG_CARGO).await?;
+                return Ok(Some((*id, if office_corporate { item.owner_id } else { char_id }, flag, office_corporate || space_corporate)));
+            }
+            if office_corporate { return Ok(None); }
+            if space_corporate {
+                let Some(flag) = item_destination_flag(item.category_id, flag) else { return Ok(None) };
+                return Ok(Some((*id, char_id, flag, true)));
+            }
             // A published Mobile Homes depot admits only its own cargo bay:
             // the singleton root's flag is always cargo, never a slot, and a
             // malformed or packaged row refuses the deployment use outright.
@@ -276,6 +299,9 @@ pub(in crate::services) async fn authorize_move(
     ex: &(impl Executor + ?Sized), sde: &Sde, identity: &Identity, reachability: &Reachability,
     item: &Item, source: Option<i64>, container: &Container, flag: Option<i32>, loot_rights: bool, orgs: Option<loot::LootOrgs>,
 ) -> Result<Option<(Destination, Custody, bool)>, CallError> {
+    if infinity_storage::dao::skyhooks::custody(ex, &[item.item_id]).await.map_err(db_err)?
+        || infinity_storage::dao::mercenary_dens::custody(ex, &[item.item_id]).await.map_err(db_err)?
+        || infinity_storage::dao::sov_upgrades::custody(ex, &[item.item_id]).await.map_err(db_err)? { return Ok(None); }
     let Some(current) = load_items(ex, sde, ItemQuery::Id(item.item_id)).await.map_err(db_err)?.into_iter().next() else { return Ok(None) };
     if !same_item_snapshot(&current, item) { return Ok(None) };
     let Some(destination) = authorized_destination(ex, sde, container, flag,
@@ -303,6 +329,9 @@ pub(in crate::services) async fn authorize_moves(
     items: &[Item], source: Option<i64>, container: &Container, flag: Option<i32>,
 ) -> Result<Option<Vec<(Destination, Custody)>>, CallError> {
     let ids: Vec<_> = items.iter().map(|item| item.item_id).collect();
+    if infinity_storage::dao::skyhooks::custody(ex, &ids).await.map_err(db_err)?
+        || infinity_storage::dao::mercenary_dens::custody(ex, &ids).await.map_err(db_err)?
+        || infinity_storage::dao::sov_upgrades::custody(ex, &ids).await.map_err(db_err)? { return Ok(None); }
     let current = load_items(ex, sde, ItemQuery::Ids(&ids)).await.map_err(db_err)?;
     let current: std::collections::HashMap<_, _> = current.iter().map(|item| (item.item_id, item)).collect();
     if items.iter().any(|item| current.get(&item.item_id).is_none_or(|row| !same_item_snapshot(row, item))) { return Ok(None); }

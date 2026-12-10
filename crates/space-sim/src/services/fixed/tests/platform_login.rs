@@ -12,7 +12,7 @@ fn platform_login_exact_replies_and_fallthrough() {
         ("eveguard_report", "heartbeat_stopped", Value::None),
         ("multiLoginBlocker", "Login", Value::Bool(true)),
     ] {
-        let call = Call { service, method, args: &[], kwargs: &kwargs, bound: false, bind_params: None };
+        let call = Call { request: None, service, method, args: &[], kwargs: &kwargs, bound: false, bind_params: None };
         let value = root(&call).unwrap().unwrap();
         assert_eq!(value, expected);
         assert_eq!(marshal::loads(&marshal::dumps(&value)).unwrap(), expected);
@@ -34,7 +34,7 @@ fn platform_login_exact_replies_and_fallthrough() {
         ("PlaceKiringOrder", infinity_core::messages::platform::PAYMENT_UNAVAILABLE),
         ("ActivateRedeemingCode", infinity_core::messages::platform::PAYMENT_UNAVAILABLE),
     ] {
-        let call = Call { service: "kiringMgr", method, args: &[], kwargs: &kwargs, bound: false, bind_params: None };
+        let call = Call { request: None, service: "kiringMgr", method, args: &[], kwargs: &kwargs, bound: false, bind_params: None };
         let Err(infinity_service::call::CallError::User { msg, dict }) = root(&call).unwrap() else { panic!("expected refusal for {method}") };
         assert_eq!(msg, infinity_core::messages::MSG_CUSTOM_NOTIFY);
         assert_eq!(dict, vec![("notify".into(), Value::unicode(text))]);
@@ -43,11 +43,11 @@ fn platform_login_exact_replies_and_fallthrough() {
         assert!(root(&Call { service: "other", ..call }).is_none());
     }
     for method in ["CanSellCharacterToSpecific", "GetZhStoreOfficialWebsiteUrl", "RMTQuerySellOrderList", "RMTQueryBuyOrderList", "RMTQueryHistoryOrderList", "RMTQuerySignupState", "RMTQuerySellISKLimitations", "RMTQuerySellCharacterLimitations", "RMTQueryISKRecommendPrice", "Unknown"] {
-        let call = Call { service: "kiringMgr", method, args: &[], kwargs: &kwargs, bound: false, bind_params: None };
+        let call = Call { request: None, service: "kiringMgr", method, args: &[], kwargs: &kwargs, bound: false, bind_params: None };
         assert!(root(&call).is_none());
     }
     for service in ["eveguard_report", "multiLoginBlocker"] {
-        let call = Call { service, method: "Unknown", args: &[], kwargs: &kwargs, bound: false, bind_params: None };
+        let call = Call { request: None, service, method: "Unknown", args: &[], kwargs: &kwargs, bound: false, bind_params: None };
         assert!(root(&call).is_none());
     }
 }

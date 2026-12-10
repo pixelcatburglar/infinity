@@ -18,7 +18,13 @@ pub async fn dispatch<C, O, D, R, P, T, TFut, A, AFut>(db: &C, sde: &Arc<Sde>, m
 where C: TransactionContext<O> + TransactionContext<()>, O: Default + runtime::GovernanceEffects + infinity_economy::wallets::WalletEvents,
     D: Fn(Value, O) -> CallResult + Send + Sync, R: Fn((), O) -> Result<(), CallError> + Send + Sync, P: Fn(i64) -> Option<Option<i64>> + Sync,
     T: Fn(i64, i64, i64, bool) -> TFut + Sync, TFut: Future<Output = Result<(), CallError>> + Send,
-    A: Fn(f64) -> AFut + Sync, AFut: Future<Output = Result<(), CallError>> + Send {
+    A: Fn(bool, f64) -> AFut + Sync, AFut: Future<Output = Result<(), CallError>> + Send {
+    if let Some(request) = super::org_social::decode(call) {
+        return Some(match request {
+            Ok(request) => crate::orgs::execute(db, me, crate::orgs::Owner::Corporation(governance_bound), request, &dispatch).await,
+            Err(error) => Err(error),
+        });
+    }
     let int = |i: usize| call.args.get(i).and_then(Value::as_int);
     if matches!(call.method, "GetEveOwners" | "GetNumberOfPotentialCEOs") {
         match permissions::load(db, me).await {
@@ -28,6 +34,16 @@ where C: TransactionContext<O> + TransactionContext<()>, O: Default + runtime::G
         }
     }
     Some(match call.method {
+        "GetAggressionSettings" => crate::corps::aggression::read(db, sde, governance_bound).await,
+        // base_corporation and corp_ui_home: live read and director-only saved boolean.
+        "DoesCorpRestrictCorpMails" => super::mail_settings::setting(db, me, governance_bound, None).await,
+        "RegisterNewCorpMailRestrictionSettings" => match call.args {
+            [Value::Bool(restricted)] => super::mail_settings::setting(db, me, governance_bound, Some(*restricted)).await,
+            _ => Err(notify_error(messages::INSUFFICIENT_ROLE_FOR_OPERATION)),
+        },
+        "DeclareWarAgainst" => Err(notify_error(messages::wars::AGGRESSIVE_UNAVAILABLE)),
+        "CharGetAllyBaseCost" => Ok(Value::Int(0)),
+        "SetStructureReinforceDefault" | "RegisterNewAcceptStructureSettings" => Err(notify_error(messages::structures::UNAVAILABLE)),
         "GetPendingAutoKicks" => db.transaction(
             |tx, _: &mut ()| Box::pin(async move {
                 if !is_player_corp(governance_bound)
@@ -162,16 +178,16 @@ where C: TransactionContext<O> + TransactionContext<()>, O: Default + runtime::G
         }
         "PayoutDividend" => {
             if call.args.len() != 2 { return Some(Err(notify_error(messages::corporations::INVALID_DIVIDEND))); }
-            match call.args.first() {
-                Some(Value::Bool(true) | Value::Int(1)) => {}
-                Some(Value::Bool(false) | Value::Int(0)) => return Some(Err(notify_error(messages::corporations::MEMBER_DIVIDEND_UNSUPPORTED))),
+            let pay_shareholders = match call.args.first() {
+                Some(Value::Bool(true) | Value::Int(1)) => true,
+                Some(Value::Bool(false) | Value::Int(0)) => false,
                 _ => return Some(Err(notify_error(messages::corporations::INVALID_DIVIDEND))),
-            }
+            };
             let amount = match call.args.get(1) {
                 Some(Value::Float(value)) => *value,
                 _ => return Some(Err(notify_error(messages::corporations::INVALID_DIVIDEND))),
             };
-            payout(amount).await.map(|_| Value::None)
+            payout(pay_shareholders, amount).await.map(|_| Value::None)
         }
         "UpdateCorporation" | "UpdateLogo" => profile::update(db, call, governance_bound, me, &dispatch).await,
         "GetCorpWelcomeMail" => match dispatch_dao::welcome_mail(db, corp).await {

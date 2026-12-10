@@ -55,7 +55,7 @@ pub(super) async fn npc(fixture: &Fixture, owner: i64, position: [f64; 3], loot:
 pub(super) async fn inventory_call(fixture: &mut Fixture, item: i64, method: &str, args: &[Value]) -> infinity_service::call::CallResult {
     let bound = Value::tuple([Value::Int(item)]);
     let kwargs = Value::dict([("flag", Value::Int(i64::from(infinity_core::consts::FLAG_CARGO)))]);
-    crate::services::dispatch(&mut fixture.client, &infinity_service::call::Call {
+    crate::services::dispatch(&mut fixture.client, &infinity_service::call::Call { request: None,
         service: crate::services::inventory::INVENTORY, method, args, kwargs: &kwargs, bound: true, bind_params: Some(&bound),
     }).await
 }
@@ -67,7 +67,7 @@ pub(super) async fn contents(fixture: &Fixture, item: i64) -> Vec<infinity_stora
 pub(super) async fn take(fixture: &mut Fixture, root: i64, item: i64, quantity: i64) {
     let bound = Value::tuple([Value::Int(fixture.ship)]);
     let kwargs = Value::dict([("flag", Value::Int(i64::from(infinity_core::consts::FLAG_CARGO))), ("qty", Value::Int(quantity))]);
-    crate::services::dispatch(&mut fixture.client, &infinity_service::call::Call {
+    crate::services::dispatch(&mut fixture.client, &infinity_service::call::Call { request: None,
         service: crate::services::inventory::INVENTORY, method: "Add", args: &[Value::Int(item), Value::Int(root)],
         kwargs: &kwargs, bound: true, bind_params: Some(&bound),
     }).await.unwrap();

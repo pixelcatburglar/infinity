@@ -2,6 +2,9 @@ use super::*;
 use crate::services::tests::{client, fixture};
 use std::collections::BTreeMap;
 
+#[cfg(feature = "tests-ships")]
+mod space_agent_warp;
+
 #[tokio::test]
 #[ignore = "requires INFINITY_TEST_DATABASE_URL pointing to an initialized dedicated test database with SDE"]
 async fn epic_journal_dispatch_matches_loaded_rows_for_bound_and_unbound_calls() {
@@ -22,7 +25,7 @@ async fn epic_journal_dispatch_matches_loaded_rows_for_bound_and_unbound_calls()
         let kwargs = Value::None;
         let before = fixture::mission_fingerprint(&test_db, f.character).await.unwrap();
         for bound in [false, true] {
-            let call = Call { service: "agentMgr", method: "GetMessagesForEpicArcMissions", args: &[], kwargs: &kwargs, bound, bind_params: bound.then_some(&bind) };
+            let call = Call { request: None, service: "agentMgr", method: "GetMessagesForEpicArcMissions", args: &[], kwargs: &kwargs, bound, bind_params: bound.then_some(&bind) };
             assert!(crate::services::agency::dispatch(&mut c, &call).await.is_none());
             let leaf = dispatch(&mut c, &call).await.unwrap().unwrap();
             let top = crate::services::dispatch(&mut c, &call).await.unwrap();
@@ -53,7 +56,7 @@ async fn agent_request_admission_uses_skill_adjusted_effective_standing() {
         assert!(sde.missions.iter().any(|m| m.template.as_deref() == Some("agent.missionTemplatizedContent_BasicKillMission") && m.has_name && m.has_message("messages.mission.briefing")
             && m.dungeon_id.and_then(|id| sde.dungeons.get(i64::from(id))).is_some_and(|d| d.difficulty == Some(2))), "level 2 kill content in SDE");
         let (kwargs, bind, args, raws) = (Value::None, Value::Int(agent.id), [Value::Int(ACT_REQUEST)], [(agent.faction_id, -2.4), (agent.corp_id, 0.7), (agent.id, 0.0)]);
-        let request = Call { service: "agentMgr", method: "DoAction", args: &args, kwargs: &kwargs, bound: true, bind_params: Some(&bind) };
+        let request = Call { request: None, service: "agentMgr", method: "DoAction", args: &args, kwargs: &kwargs, bound: true, bind_params: Some(&bind) };
         for (from, value) in raws { infinity_storage::dao::characters::standings::set(&test_db, f.character, from, value).await.unwrap(); }
         let train = |name: &'static str, level: i32| {
             let (sde, db) = (sde.clone(), test_db.clone());
@@ -90,7 +93,7 @@ async fn objective_info_wire_bytes_cover_hand_in_and_kill_completion_states() {
     let st = c.sde.map.station(hand.station_id).unwrap();
     let mission = |kind, dest_agent| Mission { agent_id: giver.id, mission_id: 424_242, name_id: 777_001, briefing_id: 9, dungeon_id: 31_337,
         faction_id: 500_001, state: STATE_ACCEPTED, system_id: 9_999_999_999_999, pos: [1.0, 2.0, 3.0], reward_isk: 1_234_567,
-        reward_lp: 4_321, accepted_at: Some(12_345), kind, arc_id: None, dest_agent, cargo: None };
+        reward_lp: 4_321, bonus_isk: 0, bonus_minutes: 0, accepted_at: Some(12_345), kind, arc_id: None, dest_agent, cargo: None };
     let site = |m: &Mission| Value::dict([("locationID", Value::Int(m.system_id)), ("locationType", Value::str("dungeon")),
         ("solarsystemID", Value::Int(m.system_id)), ("typeID", Value::Int(i64::from(TYPE_SOLAR_SYSTEM))),
         ("coords", Value::tuple(m.pos.map(Value::Float))), ("agentID", Value::Int(m.agent_id))]);

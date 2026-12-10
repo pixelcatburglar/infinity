@@ -2,9 +2,9 @@
 //! indices. The Hub uses `game.sov_*` rows and server-authored sovereignty
 //! policy; military and industrial index points accrue from durable NPC-death
 //! and mined-volume facts under the retained `sovereignty_indices` policy
-//! package (`indices/`). Command-node campaigns and ordinary capital changes
-//! are not supported. Organization mutations and capture checkpoints are
-//! ordered by the canonical `registry::lock_admission` guards. Business and
+//! package (`indices/`). Capital/prime decisions and frozen daily windows share
+//! the authored policy and durable scheduler, including durable command-node campaigns.
+//! Organization mutations and capture checkpoints are ordered by canonical admission. Business and
 //! pure-plan `now` values stay frozen across retries; source invalidation
 //! instead samples a per-attempt linearization stamp after the mutation under
 //! those guards, rolled back if the attempt aborts.
@@ -21,7 +21,9 @@ pub mod indices;
 pub(crate) mod notifications;
 pub(crate) mod wire;
 pub(crate) mod queries;
-pub(crate) use model::{CapitalPublication, CaptureContribution, CaptureContributor, CaptureObservation, CommittedPublication, HubPublication, PlacementObstacle, PlacementProof, TransitionKind};
+pub mod windows;
+pub mod campaigns;
+pub(crate) use model::{CapitalPublication, CaptureContribution, CaptureContributor, CaptureObservation, CommittedPublication, HubPublication, NodePublication, PlacementObstacle, PlacementProof, TransitionKind};
 pub use model::Resources;
 
 use {infinity_storage::{dao::sovereignty::sources, Executor}, crate::{db::outbox::Outbox}}; use infinity_service::call::{db_err, CallError};

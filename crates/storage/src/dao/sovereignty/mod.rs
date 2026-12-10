@@ -9,4 +9,8 @@ pub mod capture;
 pub mod policy;
 pub mod history;
 pub mod sources;
+pub mod windows;
+pub mod campaigns;
+pub mod nodes;
+pub mod workforce;
 

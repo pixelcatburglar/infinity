@@ -14,6 +14,8 @@
 //! cross-process presence are not managed here.
 //! Departure workers retain physical hull exclusion through checkpoint disposition;
 //! entry acquires it only after the separate fitting reconciliation has completed.
+//! Ordinary Abyss residents detach only their transport on departure; reconnect
+//! returns the retained hull before any cold fitting reconciliation or cloak.
 
 use std::sync::{Arc, Mutex, Weak};
 
@@ -151,6 +153,9 @@ pub(crate) async fn prepare_for_entry(
         (_, Some(st)) => infinity_social::character::provisioning::ensure_ship(db, sde, char_id, race, st).await?,
         (None, None) => return Err(CallError::Internal(anyhow::anyhow!("character {char_id} is in space without a ship"))),
     };
+    if station.is_none() && super::abyssal::presence::retained(world, char_id, ship, selected.solar_system_id).await {
+        return Ok(Prepared { ship_id: ship, cloak_until: None });
+    }
     let has_skills = skills::selection::has_skills(db, char_id).await.map_err(db_err)?;
     if !has_skills {
         infinity_social::skills::starting::grant_starting_skills(db, sde, char_id, race).await?;
@@ -185,34 +190,35 @@ pub(crate) fn online(identity: &Identity, world: &World, chat: &Hub, notify_tx: 
     }
     world.set_online_session(identity.char_id, Some(current.clone()));
     if only_ship_refresh { return; }
+    let effective = world.online_session(identity.char_id).filter(|session| session.session_id == current.session_id).unwrap_or(current);
     chat.session_changed(identity.char_id);
     if let Some(old) = previous {
-        if old.corporation_id != current.corporation_id || old.alliance_id != current.alliance_id
-            || old.faction_id != current.faction_id || old.role != current.role {
-            chat.refresh_profile(&current);
+        if old.corporation_id != effective.corporation_id || old.alliance_id != effective.alliance_id
+            || old.faction_id != effective.faction_id || old.role != effective.role {
+            chat.refresh_profile(&effective);
             let old_channels = super::chat::authority::system_channels(world.sde(), old);
-            for channel in super::chat::authority::system_channels(world.sde(), &current) {
+            for channel in super::chat::authority::system_channels(world.sde(), &effective) {
                 if (channel.starts_with("corp_") || channel.starts_with("alliance_")) && !old_channels.contains(&channel) {
-                    chat.invite(current.character_id, &channel);
+                    chat.invite(effective.character_id, &channel);
                 }
             }
         }
-        if (old.corporation_id != current.corporation_id || old.alliance_id != current.alliance_id)
-            && current.station_id.is_none() {
-            if let (Some(system), Some(ship)) = (current.system_id, current.ship_id) {
-                let character = current.character_id;
-                let corp = current.corporation_id;
-                let alliance = current.alliance_id;
+        if (old.corporation_id != effective.corporation_id || old.alliance_id != effective.alliance_id)
+            && effective.station_id.is_none() {
+            if let (Some(system), Some(ship)) = (effective.system_id, effective.ship_id) {
+                let character = effective.character_id;
+                let corp = effective.corporation_id;
+                let alliance = effective.alliance_id;
                 world.post(system, move |s| s.refresh_pilot_affiliation(character, ship, corp, alliance));
             }
         }
     }
-    if old_station != current.station_id {
+    if old_station != effective.station_id {
         if let (Some(station), Some(old)) = (old_station, previous) {
             station_notice(world, station, old, "OnCharNoLongerInStation");
         }
-        if let Some(station) = current.station_id {
-            station_notice(world, station, &current, "OnCharNowInStation");
+        if let Some(station) = effective.station_id {
+            station_notice(world, station, &effective, "OnCharNowInStation");
         }
     }
 }
@@ -512,6 +518,13 @@ pub(crate) async fn leave(
         }
     }
     let char_id = identity.char_id;
+    if let Some(system) = space_system {
+        if world.with(system, move |s| super::abyssal::presence::detach(s, char_id, session_id)).await.unwrap_or(false) {
+            unobserve();
+            offline_generation(identity, world, chat, session_id);
+            return Ok(());
+        }
+    }
     let (sender, receiver) = tokio::sync::oneshot::channel();
     let cleanup = Arc::new(LogoutCleanup {
         identity: *identity, db: db.clone(), world: Arc::downgrade(world), chat: Arc::downgrade(chat),

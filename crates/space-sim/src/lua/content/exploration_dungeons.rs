@@ -1,8 +1,9 @@
 //! Immutable exploration layouts and encounter policy compiled at content publication.
 //! The client consumes dungeon rooms through `parklife/dungeonTracking.py` and
-//! `keeper.ActivateAccelerationGate`; the source build is independent of runtime SDE.
-//! Definitions explicitly identify exported geometry or existing-server authoring.
-//! Runtime NPC candidates are resolved once against the current SDE, never a grouping ID.
+//! `keeper.ActivateAccelerationGate`. Deployed layouts are supplemented at startup
+//! by original upgrade-family layouts resolved against real SDE metadata/types.
+//! Both use the existing room, NPC, resource, hacking and retained-package engine;
+//! private geometry and reward weights are substitutes, not retail captures.
 
 use std::collections::{BTreeMap, BTreeSet};
 use mlua::{Lua, Value};
@@ -10,6 +11,8 @@ use serde::{Deserialize, Serialize};
 use infinity_config::lua::LuaConfig;
 use infinity_core::vector::V3;
 pub(crate) mod distribution;
+mod upgrades;
+mod containers;
 
 pub(crate) const NAMESPACE: &str = "exploration_dungeons";
 pub(super) const COMPILER_IDENTITY: &str = "exploration-dungeons-v1";
@@ -23,6 +26,20 @@ pub(crate) struct Definitions {
     pub source_digest: String,
     pub required_ids: BTreeSet<i64>,
     pub sites: BTreeMap<i64, Site>,
+    /// A retained package must never regenerate its layouts against a newer SDE.
+    #[serde(default)]
+    pub(super) upgrade_layouts_digest: Option<String>,
+}
+
+impl Definitions {
+    /// Include original authoring identity when publishing an extended layout set.
+    /// Retained packages already carry their final version and are never republished.
+    pub(super) fn package_version(&self) -> String {
+        match &self.upgrade_layouts_digest {
+            Some(digest) => format!("{}/upgrade-layouts-{digest}", self.version),
+            None => self.version.clone(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -42,6 +59,59 @@ pub(crate) struct Site {
     pub loot_quantity_limit: i64,
     pub notes: Vec<String>,
     pub npc_corporation: i64,
+    /// Exact special rewards resolved once from authored public type names.
+    #[serde(default)]
+    pub loot_choices: Vec<LootChoice>,
+    #[serde(default)]
+    pub special_loot_chance: f64,
+    #[serde(default)]
+    pub container_policy: ContainerPolicy,
+    #[serde(default)]
+    pub container_failures: Vec<ContainerFailure>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct LootChoice {
+    pub type_id: i32,
+    pub blueprint: Option<BlueprintCopy>,
+    #[serde(default)]
+    pub regions: Vec<i64>,
+}
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct BlueprintCopy {
+    pub runs: i32,
+    pub material_efficiency: i32,
+    pub time_efficiency: i32,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ContainerLoot {
+    pub groups: Vec<i32>,
+    pub choices: Vec<LootChoice>,
+    pub special_chance: f64,
+}
+
+/// Success predicates over actual retained object keys; old packages remain All.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub(crate) enum ContainerPolicy {
+    #[default]
+    All,
+    Any,
+    ObjectKeys { object_ids: Vec<i64> },
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ContainerFailure {
+    pub object_id: i64,
+    pub destroy_after: Option<i64>,
+    pub response_wave: Option<String>,
+    pub clear_response_on_destroy: bool,
+    pub block_while_response_alive: bool,
 }
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -67,6 +137,10 @@ pub(crate) struct Object {
     pub role: ObjectRole,
     pub quantity: i64,
     pub distribution: Option<distribution::Distribution>,
+    #[serde(default)]
+    pub loot: Option<ContainerLoot>,
+    #[serde(default)]
+    pub name: Option<String>,
 }
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -78,6 +152,9 @@ pub(crate) struct Gate {
     pub destination: i64,
     pub range: f64,
     pub allowed_types: Vec<i32>,
+    /// Empty retains unrestricted legacy packages; populated from static type lists.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub allowed_groups: Vec<i32>,
     pub denied_fitted_types: Vec<i32>,
     pub allowed_races: Vec<i32>,
     pub denied_ship_groups: Vec<i32>,
@@ -94,10 +171,12 @@ pub(crate) struct Wave {
     pub chance: f64,
     pub placement: Option<distribution::EncounterPlacement>,
     pub spawns: Vec<Spawn>,
+    #[serde(default)]
+    pub container_object: Option<i64>,
 }
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum Trigger { Room, Cleared, BattleshipsDestroyed, ContainerHacked, Countdown }
+pub(crate) enum Trigger { Room, Cleared, BattleshipsDestroyed, ContainerHacked, ContainerFailed, Countdown }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Spawn {
@@ -145,6 +224,7 @@ pub(super) fn validate(definitions: &Definitions, sde: Option<&infinity_sde::Sde
             || site.loot_factor[0] > site.loot_factor[1] || site.npc_corporation <= 0 {
             return Err(invalid(format!("definition {id}")));
         }
+        containers::validate(site, sde)?;
         let mut rooms = BTreeSet::new();
         for room in &site.rooms {
             if !rooms.insert(room.id) || !point(&room.arrival) || !room.bounds.iter().all(point)
@@ -232,6 +312,7 @@ pub(super) fn compile(lua: &Lua, source: &[u8], data: &[u8], version: &str, conf
     sde: Option<&infinity_sde::Sde>) -> mlua::Result<Definitions> {
     let mut definitions: Definitions = serde_json::from_slice(data).map_err(mlua::Error::external)?;
     if definitions.version != version { return Err(invalid("version mismatch")); }
+    if let Some(sde) = sde { upgrades::materialize(lua, &mut definitions, sde, config)?; }
     let source = std::str::from_utf8(source).map_err(mlua::Error::external)?;
     let wrapper = format!(r#"local input = ...
         local exports = (function() {source} end)()
@@ -317,3 +398,6 @@ pub(super) fn compile(lua: &Lua, source: &[u8], data: &[u8], version: &str, conf
 pub(super) fn retained_data(definitions: &Definitions) -> mlua::Result<Vec<u8>> {
     serde_json::to_vec(definitions).map_err(mlua::Error::external)
 }
+
+#[cfg(all(test, feature = "tests-lua"))]
+mod tests;

@@ -93,6 +93,9 @@ data_file_limit_bytes = 4194304     # Maximum bytes in one data.load JSON file; 
 # [lua.scripts.motd]                # Arbitrary per-script TOML settings.
 
 [game.daily_goals]
+enabled = true                      # env: DAILY_GOALS_ENABLED; false stops new assignments/progress/payments, preserves retained queries/claims
+payments_enabled = true             # env: DAILY_GOALS_PAYMENTS_ENABLED; false stops new payments only; successful receipts still replay
+# Restart to apply. Keep lua.enabled=true and retain content-pack/ for historical claims.
 history_page_maximum = 100          # env: DAILY_GOALS_HISTORY_PAGE_MAXIMUM; minimum client batch is 25
 rollover_batch_size = 64            # env: DAILY_GOALS_ROLLOVER_BATCH_SIZE; positive job batch limit
 qa_account_ids = []                 # env: DAILY_GOALS_QA_ACCOUNT_IDS; comma-separated positive unique IDs, empty disables QA
@@ -116,6 +119,7 @@ starting_plex = 1000                # existing SQL default for an account's PLEX
 character_slots = 3                 # server character-selection policy
 
 [characters]
+rename_enabled = true              # enables character renaming; a GM grant is still required
 starting_isk = 5000000.00           # finite, >= 0 and <= 9999999999999.99; 15 significant digits (f64 DBL_DIG): the largest two-decimal amount that survives decimal → f64 → PostgreSQL float8::numeric unchanged
 name_min_len = 3                    # server character-name validation policy
 name_max_len = 37                   # server character-name validation policy
@@ -201,6 +205,9 @@ hacked_site_linger_secs = 600       # existing hacked-site linger before removal
 
 [crimewatch]
 concord_enabled = true              # existing behavior: CONCORD responds to criminals in high-sec
+police_delay_secs = 5               # server policy: warning before independent faction-police NPC arrival
+police_fleet_size = 3               # server policy: maximum officers per pursuit (1..=5)
+police_spawn_range = 10000.0        # server policy: arrival offset in metres
 weapons_timer_secs = 60             # existing weapons timer duration
 pvp_timer_secs = 900                # existing PvP timer duration
 criminal_timer_secs = 900           # existing criminal timer duration
@@ -272,6 +279,11 @@ office_impound_release_fraction = 0.5  # server impound release price as a fract
 bills_maintenance_secs = 600        # server billing maintenance cadence
 advance_billing_days = 7            # server advance-billing policy
 role_removal_cooldown_secs = 86400     # server delay after all corporation rights are removed
+friendly_fire_delay_secs = 86400    # server policy: friendly-fire change waiting period
+medal_creation_fee = 5000000        # server policy: medal template creation ISK
+medal_award_fee = 50000             # server policy: ISK per recipient per award
+recruitment_ad_base_fee_isk = 500000 # client advertisement placement quotation
+recruitment_ad_daily_fee_isk = 250000 # client quotation per advertised day
 
 [contracts]
 maintenance_secs = 60               # existing auction settlement cadence
@@ -324,3 +336,12 @@ max_nesting_depth = 64              # Server resource policy; implementation cei
 [progress]
 # env: PROGRESS_PERMANENT_RETRY_LIMIT; 1..100; the next explicit permanent rejection turns a durable receipt terminal.
 permanent_retry_limit = 5
+
+[game.fitting]
+# Server policy; positive maximum hulls per station multi-fitting request.
+max_ships_per_request = 30
+
+[game.safe_logoff]
+# Server policy; positive simulation seconds before authoritative safe departure.
+# Default 30. Restart required.
+countdown_seconds = 30

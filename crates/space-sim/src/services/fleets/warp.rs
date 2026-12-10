@@ -121,8 +121,12 @@ pub(in crate::services) async fn execute(db: &crate::db::Db, world: &space::Worl
         None => None,
     };
     for entry in planned {
+        let destination = match destination {
+            WarpDestination::Site { site_id, .. } => WarpDestination::Site { point: entry.endpoint, min_range: 0.0, site_id },
+            _ => WarpDestination::Exact(entry.endpoint),
+        };
         let queued = super::super::ship::warp_pilot(db, world, system, entry.pilot, entry.ship,
-            WarpDestination::Exact(entry.endpoint), guard.as_ref().map(|g| g.id()), Some(order.clone())).await?;
+            destination, guard.as_ref().map(|g| g.id()), Some(order.clone())).await?;
         if queued { world.notify_pilot(entry.pilot, "OnRemoteMessage", vec![Value::str("FleetWarp"), fleet_destination.clone()]); }
     }
     Ok(Value::None)

@@ -36,7 +36,7 @@ async fn committed_grade_changes_refresh_current_once() {
     let (sender, _receiver) = tokio::sync::mpsc::unbounded_channel();
     management::set(&db, world, fixture.account, GM_ROLES, fixture.account, rules::ALPHA, None, 0).await.unwrap();
     world.register_pilot(fixture.character, sender);
-    world.set_online_session(fixture.character, Some(infinity_core::session::OnlineSession { character_id: fixture.character, user_id: Some(fixture.account), session_id: 1, ship_id: None, station_id: None, system_id: None, corporation_id: None, alliance_id: None, faction_id: None, fleet_id: None, role: 0, corporation_role: 0 }));
+    world.set_online_session(fixture.character, Some(infinity_core::session::OnlineSession { corp_account_key: None, character_id: fixture.character, user_id: Some(fixture.account), session_id: 1, ship_id: None, station_id: None, system_id: None, corporation_id: None, alliance_id: None, faction_id: None, fleet_id: None, role: 0, corporation_role: 0 }));
     let mut notices = crate::gateway::tests::notice_stream(world, [9; 16], fixture.character, 8);
     let outcome = crate::tests::catch_scenario(async {
         changed(world, fixture.account, filetime_now()).await.unwrap();

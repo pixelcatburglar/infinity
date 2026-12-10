@@ -2,8 +2,12 @@
 //! These messages mirror inventorysvc.py, invCache.py and invControllers.py; no
 //! database or inventory state is accessed here.
 
-/// ALSC configuration changes are not modelled and must not be acknowledged.
-pub const ALSC_CONFIG_UNSUPPORTED: &str = "库存配置暂不支持。";
+/// Locked direct children of an audit-log secure container cannot be mutated.
+pub const ALSC_ITEM_LOCKED: &str = "请先解锁审计日志安全货柜中的物品。";
+/// Repackaging or destroying a nonempty audit container would bypass its locks.
+pub const ALSC_NOT_EMPTY: &str = "请先清空审计日志安全货柜。";
+/// Salted one-way credentials cannot be retrieved.
+pub const ALSC_PASSWORD_IRRECOVERABLE: &str = "密码以不可逆哈希安全保存，无法找回。请使用配置权限重设密码。";
 /// Item prices are unavailable until the market price source is modelled.
 pub const ITEM_PRICES_UNSUPPORTED: &str = "物品价格暂不可用。";
 /// Name is outside client limits or contains a control/newline character.

@@ -3,6 +3,6 @@
 //! Both operations use the shared fixture in `inv_inventory::tests`, the
 //! existing bound-inventory test home.
 
-mod apply;
+pub(in crate::services) mod apply;
 mod parser;
 mod strip;

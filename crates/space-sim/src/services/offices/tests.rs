@@ -42,7 +42,7 @@ async fn rent_unrent_release_and_free_rerent_roundtrip() {
     let bind = Value::Int(station);
     let kwargs = Value::None;
     let args = [Value::Int(corp)];
-    let call = Call { service: "officeManager", method: "GetPriceQuote", args: &args, kwargs: &kwargs, bound: true, bind_params: Some(&bind) };
+    let call = Call { request: None, service: "officeManager", method: "GetPriceQuote", args: &args, kwargs: &kwargs, bound: true, bind_params: Some(&bind) };
     let reply = crate::services::dispatch(&mut client, &call).await.unwrap();
     assert_eq!(marshal::loads(&marshal::dumps(&reply)).unwrap(), Value::Float(rent_price(&sde, station)));
     let foreign = [Value::Int(corp + 1)];
@@ -82,7 +82,7 @@ async fn rent_unrent_release_and_free_rerent_roundtrip() {
             let sde = sde.clone();
             Box::pin(async move {
                 let destination = crate::services::inventory::destination::Destination::owned(corp, office, FLAG_CORP_SAG1);
-                crate::services::items::deposit(tx, &sde, outbox, &destination, ty, 1, 0).await?;
+                crate::services::items::deposit(tx, &sde, outbox, &destination, ty, 1, 0, None).await?;
                 Ok::<_, CallError>(())
             })
         },
@@ -121,9 +121,9 @@ async fn rent_refuses_a_mismatched_quote_and_insufficient_authority() {
     unsupported(impound::trash_impounded(&identity, &db, &world, &sde, tokio::sync::mpsc::unbounded_channel().0, dead).await.err().unwrap());
     let (mut client, _peer) = crate::services::tests::client(db.clone(), actor.character).await;
     client.session.apply(vec![("corpid", Value::Int(corp)), ("stationid", Value::Int(dead))]);
-    unsupported(crate::services::dispatch(&mut client, &Call { service: "officeManager", method: "GetCorporationsWithOffices", args: &[], kwargs: &Value::None, bound: false, bind_params: None }).await.err().unwrap());
+    unsupported(crate::services::dispatch(&mut client, &Call { request: None, service: "officeManager", method: "GetCorporationsWithOffices", args: &[], kwargs: &Value::None, bound: false, bind_params: None }).await.err().unwrap());
     client.session.apply(vec![("corpid", Value::Int(corp + 1))]);
-    let refused = crate::services::dispatch(&mut client, &Call { service: "officeManager", method: "RentOffice", args: &[], kwargs: &Value::None, bound: false, bind_params: None }).await;
+    let refused = crate::services::dispatch(&mut client, &Call { request: None, service: "officeManager", method: "RentOffice", args: &[], kwargs: &Value::None, bound: false, bind_params: None }).await;
     assert!(matches!(&refused, Err(CallError::User { msg, dict }) if msg == messages::MSG_CUSTOM_NOTIFY && dict == &vec![("notify".into(), Value::unicode(messages::INSUFFICIENT_ROLE_FOR_OPERATION))]), "{refused:?}");
     fixture::cleanup_corporation(&db, corp, &[actor.character], 0).await.unwrap();
     fixture::cleanup(&db, actor).await.unwrap();
@@ -255,9 +255,9 @@ async fn npc_corporation_member_offices_and_rent() {
     let station = client.sde.map.stations().next().unwrap().station_id;
     client.session.apply(vec![("corpid", Value::Int(1)), ("stationid", Value::Int(station))]);
     let kwargs = Value::None;
-    let call = Call { service: "officeManager", method: "GetMyCorporationsOffices", args: &[], kwargs: &kwargs, bound: false, bind_params: None };
+    let call = Call { request: None, service: "officeManager", method: "GetMyCorporationsOffices", args: &[], kwargs: &kwargs, bound: false, bind_params: None };
     let offices = crate::services::dispatch(&mut client, &call).await;
-    let call = Call { service: "officeManager", method: "RentOffice", args: &[], kwargs: &kwargs, bound: false, bind_params: None };
+    let call = Call { request: None, service: "officeManager", method: "RentOffice", args: &[], kwargs: &kwargs, bound: false, bind_params: None };
     let rent = crate::services::dispatch(&mut client, &call).await;
     fixture::cleanup(&db, actor).await.unwrap();
     assert_eq!(offices.unwrap(), Value::list([]));

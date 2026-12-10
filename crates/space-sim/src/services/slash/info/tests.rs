@@ -26,7 +26,7 @@ fn reason(error: infinity_service::call::CallResult) -> String {
 }
 
 fn snapshot(character: i64, session: i64, station: Option<i64>, system: Option<i64>) -> OnlineSession {
-    OnlineSession {
+    OnlineSession { corp_account_key: None,
         character_id: character, user_id: Some(1), session_id: session, ship_id: None,
         station_id: station, system_id: system, corporation_id: None, alliance_id: None,
         faction_id: None, fleet_id: None, role: 0, corporation_role: 0,

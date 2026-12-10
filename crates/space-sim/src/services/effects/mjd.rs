@@ -18,15 +18,12 @@ use crate::lua::events::ModuleCycleOutcome;
 /// dogma/const.py: attributeMjdJumpRange, metres.
 const ATTR_MJD_JUMP_RANGE: i32 = 2066;
 
-/// appConst.py: microJumpDriveDistance, metres.
-const CLIENT_MICRO_JUMP_DISTANCE: f64 = 100_000.0;
-
 /// Client dogma/const.py: attributeMJDBlocked (microJumpBlocked); a positive
 /// ship value blocks every micro jump movement.
 pub(super) const ATTR_MICRO_JUMP_BLOCKED: i32 = 5694;
 
 fn resolve_range(type_row: Option<f64>, fitted: impl FnOnce() -> f64) -> Option<f64> {
-    let range = if type_row.is_some() { fitted() } else { CLIENT_MICRO_JUMP_DISTANCE };
+    let range = if type_row.is_some() { fitted() } else { infinity_core::consts::deployables::MICRO_JUMP_DISTANCE_M };
     (range.is_finite() && range > 0.0).then_some(range)
 }
 
@@ -88,7 +85,7 @@ pub(super) fn validate(cx: &Ctx, fit: &infinity_dogma::Evaluator, module: &Modul
             return Err(notify_error(messages::effects::MICRO_JUMP_BLOCKED));
         }
         let ship = cx.ship_id;
-        if cx.world.with(cx.system_id, move |s| s.ball(ship).is_none_or(|b| b.mode == MODE_WARP)).await.unwrap_or(true) {
+        if cx.world.with(cx.system_id, move |s| s.micro_jump_spools.contains_key(&ship) || s.ball(ship).is_none_or(|b| b.mode == MODE_WARP)).await.unwrap_or(true) {
             return Err(notify_error(messages::effects::MICRO_JUMP_BLOCKED));
         }
         if range.is_none() { return Err(CallError::Internal(anyhow::anyhow!("invalid micro jump range for module {module}"))); }

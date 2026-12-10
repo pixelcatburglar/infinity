@@ -8,7 +8,7 @@ use infinity_storage::dao::items::ship_configuration::{self, Patch};
 pub(super) async fn fleet_rpc(c: &mut Client, id: Option<i64>, method: &str, args: &[Value]) -> CallResult {
     let bind = id.map(Value::Int);
     let kwargs = Value::None;
-    crate::services::dispatch(c, &Call { service: "fleetObjectHandler", method, args, kwargs: &kwargs, bound: id.is_some(), bind_params: bind.as_ref() }).await
+    crate::services::dispatch(c, &Call { request: None, service: "fleetObjectHandler", method, args, kwargs: &kwargs, bound: id.is_some(), bind_params: bind.as_ref() }).await
 }
 
 async fn unchanged(f: &BayFixture) {
@@ -51,7 +51,7 @@ async fn fleet_bay_reads_recheck_toggles_membership_and_reconnect_reservation() 
     leader.world = f.client.world.clone();
     let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
     f.client.world.register_pilot(f.actor.character, tx);
-    f.client.world.set_online_session(f.actor.character, Some(infinity_core::session::OnlineSession {
+    f.client.world.set_online_session(f.actor.character, Some(infinity_core::session::OnlineSession { corp_account_key: None,
         character_id: f.actor.character, user_id: None, session_id: f.client.session.sid,
         ship_id: Some(f.pilot), station_id: None, system_id: Some(f.system), corporation_id: Some(f.corp),
         alliance_id: None, faction_id: None, fleet_id: None, role: 0, corporation_role: 0,

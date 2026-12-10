@@ -142,11 +142,23 @@ pub async fn delete_title(ex: &(impl Executor + ?Sized), corp: i64, title: i64) 
     ex.execute("UPDATE game.characters SET corp_title_mask = corp_title_mask & ~$2 WHERE corporation_id = $1 AND corp_title_mask & $2 <> 0", &[&corp, &title]).await?;
     Ok(())
 }
-pub async fn potential_ceos(ex: &(impl Executor + ?Sized), corp: i64, ceo: i64) -> Result<Vec<i64>, crate::Error> {
-    Ok(ex.query("SELECT ch.character_id
-             FROM game.characters ch
+pub struct CeoCandidate {
+    pub character_id: i64,
+    pub race_id: i32,
+    pub clone_grade: Option<i16>,
+    pub grace_until: Option<i64>,
+}
+impl CeoCandidate {
+    fn from_row(row: &tokio_postgres::Row) -> Self {
+        Self { character_id: row.get("character_id"), race_id: row.get("race_id"),
+            clone_grade: row.get("clone_grade"), grace_until: row.get("grace_until") }
+    }
+}
+pub async fn potential_ceos(ex: &(impl Executor + ?Sized), corp: i64, ceo: i64) -> Result<Vec<CeoCandidate>, crate::Error> {
+    Ok(ex.query("SELECT ch.character_id,ch.race_id,g.grade AS clone_grade,g.grace_until
+             FROM game.characters ch LEFT JOIN game.account_clone_grades g ON g.user_id=ch.user_id
              WHERE ch.corporation_id = $1 AND ch.character_id <> $2 AND NOT ch.deleted AND NOT ch.corp_block_roles
-             ORDER BY ch.character_id", &[&corp, &ceo]).await?.iter().map(|r| CharacterId::from_row(r).character_id).collect())
+             ORDER BY ch.character_id", &[&corp, &ceo]).await?.iter().map(CeoCandidate::from_row).collect())
 }
 pub async fn transfer_ceo(ex: &(impl Executor + ?Sized), corp: i64, old: i64, next: i64, roles: [i64; 4]) -> Result<bool, crate::Error> {
     if ex.execute("UPDATE game.corporations SET ceo_id=$3 WHERE corporation_id=$1 AND ceo_id=$2 AND NOT deleted", &[&corp,&old,&next]).await? != 1 { return Ok(false); }

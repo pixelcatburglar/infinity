@@ -37,16 +37,16 @@ async fn recovery_preserves_source_and_retains_refused_rows() {
     let other: i64 = db.query_one("INSERT INTO game.items (type_id, owner_id, location_id, flag_id, quantity, singleton) VALUES ($1, $2, 1, 0, 1, true) RETURNING item_id", &[&ship_type, &owner]).await.unwrap().get("item_id");
     let station = sde.map.stations().next().unwrap().station_id;
     let result = crate::tests::catch_scenario(async {
-    let ammo = pending_reloads::insert(&db, owner, ship, 1, 1, charge.type_id, 1, FLAG_SPECIALIZED_AMMO_HOLD, ship).await.unwrap();
+    let ammo = pending_reloads::insert(&db, owner, ship, 1, 1, charge.type_id, 1, FLAG_SPECIALIZED_AMMO_HOLD, ship, None).await.unwrap();
     let legacy: i64 = db.query_one("INSERT INTO game.pending_reloads (owner_id, ship_id, module_id, flag_id, type_id, quantity, source_location_id) VALUES ($1, $2, 1, 1, $3, 1, $2) RETURNING reload_id", &[&owner, &ship, &charge.type_id]).await.unwrap().get("reload_id");
-    let hangar = pending_reloads::insert(&db, owner, other, 1, 1, charge.type_id, 1, FLAG_HANGAR, station).await.unwrap();
-    let vanished = pending_reloads::insert(&db, owner, other, 1, 1, charge.type_id, 1, FLAG_CARGO, i64::MAX).await.unwrap();
+    let hangar = pending_reloads::insert(&db, owner, other, 1, 1, charge.type_id, 1, FLAG_HANGAR, station, None).await.unwrap();
+    let vanished = pending_reloads::insert(&db, owner, other, 1, 1, charge.type_id, 1, FLAG_CARGO, i64::MAX, None).await.unwrap();
     let rows = pending_reloads::for_ship(&db, ship).await.unwrap();
     assert_eq!(rows.iter().find(|r| r.reload_id == legacy).unwrap().source_flag, FLAG_CARGO);
     assert_eq!(rows.iter().find(|r| r.reload_id == legacy).unwrap().source_location_id, ship);
     let excess = (sde.types.get(ship_type).unwrap().capacity.unwrap() / charge.volume.unwrap()).ceil() as i64 + 2;
-    let refused = pending_reloads::insert(&db, owner, ship, 1, 1, charge.type_id, excess, FLAG_CARGO, i64::MAX).await.unwrap();
-    let later = pending_reloads::insert(&db, owner, other, 1, 1, later_charge.type_id, 2, FLAG_HANGAR, station).await.unwrap();
+    let refused = pending_reloads::insert(&db, owner, ship, 1, 1, charge.type_id, excess, FLAG_CARGO, i64::MAX, None).await.unwrap();
+    let later = pending_reloads::insert(&db, owner, other, 1, 1, later_charge.type_id, 2, FLAG_HANGAR, station, None).await.unwrap();
     assert!(later > refused);
     recover_pending_reloads(&db, &sde).await.unwrap();
     let rows = pending_reloads::for_ship(&db, ship).await.unwrap();
@@ -82,7 +82,7 @@ async fn take_preparation_refuses_a_new_intersecting_reservation() {
     let ship_type = sde.types.iter().find(|ty| ty.category_id == Some(CATEGORY_SHIP)).unwrap().type_id;
     let root = infinity_storage::dao::items::creation::rookie_ship(&db, ship_type, 101, 1, 0).await.unwrap();
     let preparation = TakePreparation::capture(&db, &sde, root).await.unwrap();
-    let id = pending_reloads::insert(&db, 101, root, 1, 1, 1, 1, FLAG_CARGO, root).await.unwrap();
+    let id = pending_reloads::insert(&db, 101, root, 1, 1, 1, 1, FLAG_CARGO, root, None).await.unwrap();
     assert!(preparation.revalidate(&db).await.is_err());
     pending_reloads::take(&db, id).await.unwrap();
     infinity_storage::dao::items::inventory::delete(&db, root).await.unwrap();
@@ -107,8 +107,8 @@ async fn subtree_settlement_intersects_weapon_or_source_and_routes_private_refun
     let actor = 102_i64;
     let root = infinity_storage::dao::items::creation::rookie_ship(&tx, ship_type, owner, 1, 0).await.unwrap();
     let outside = infinity_storage::dao::items::creation::rookie_ship(&tx, ship_type, owner, 1, 0).await.unwrap();
-    let first = pending_reloads::insert(&tx, owner, root, 1, 1, charge.type_id, 1, FLAG_CARGO, outside).await.unwrap();
-    let second = pending_reloads::insert(&tx, owner, outside, 2, 2, charge.type_id, 1, FLAG_CARGO, root).await.unwrap();
+    let first = pending_reloads::insert(&tx, owner, root, 1, 1, charge.type_id, 1, FLAG_CARGO, outside, None).await.unwrap();
+    let second = pending_reloads::insert(&tx, owner, outside, 2, 2, charge.type_id, 1, FLAG_CARGO, root, None).await.unwrap();
     let mut outbox: Outbox = Outbox::default();
     let mut take = TakePreparation::capture(&tx, &sde, root).await.unwrap();
     let locks = lock_take(&tx, &sde, &take).await.unwrap();
@@ -126,7 +126,7 @@ async fn subtree_settlement_intersects_weapon_or_source_and_routes_private_refun
     assert_eq!(effects.len(), 2);
     assert!(effects.iter().all(|effect| matches!(effect, crate::db::outbox::Effect::Notification(crate::db::outbox::Notification::Pilot { char_id, .. }) if *char_id == owner)));
     let excess = (sde.types.get(ship_type).unwrap().capacity.unwrap() / charge.volume.unwrap()).ceil() as i64 + 2;
-    let retained = pending_reloads::insert(&tx, owner, root, 3, 3, charge.type_id, excess, FLAG_CARGO, i64::MAX).await.unwrap();
+    let retained = pending_reloads::insert(&tx, owner, root, 3, 3, charge.type_id, excess, FLAG_CARGO, i64::MAX, None).await.unwrap();
     let savepoint = tx.savepoint("overflow").await.unwrap();
     let mut refused: Outbox = Outbox::default();
     let mut take = TakePreparation::capture(&savepoint, &sde, root).await.unwrap();
@@ -159,9 +159,9 @@ async fn refund_preparation_shares_receipts_across_ships_and_root_iterations() {
     let first = infinity_storage::dao::items::creation::rookie_ship(&tx, ship_type, owner, 1, 0).await.unwrap();
     let second = infinity_storage::dao::items::creation::rookie_ship(&tx, ship_type, owner, 1, 0).await.unwrap();
     let third = infinity_storage::dao::items::creation::rookie_ship(&tx, ship_type, owner, 1, 0).await.unwrap();
-    let a = pending_reloads::insert(&tx, owner, first, 1, 1, charge.type_id, 1, FLAG_CARGO, destination).await.unwrap();
-    let b = pending_reloads::insert(&tx, owner, second, 2, 2, charge.type_id, 1, FLAG_CARGO, destination).await.unwrap();
-    let c = pending_reloads::insert(&tx, owner, third, 3, 3, charge.type_id, 1, FLAG_CARGO, destination).await.unwrap();
+    let a = pending_reloads::insert(&tx, owner, first, 1, 1, charge.type_id, 1, FLAG_CARGO, destination, None).await.unwrap();
+    let b = pending_reloads::insert(&tx, owner, second, 2, 2, charge.type_id, 1, FLAG_CARGO, destination, None).await.unwrap();
+    let c = pending_reloads::insert(&tx, owner, third, 3, 3, charge.type_id, 1, FLAG_CARGO, destination, None).await.unwrap();
     let pending = pending_reloads::all(&tx).await.unwrap().into_iter().filter(|row| [a, b, c].contains(&row.reload_id)).collect::<Vec<_>>();
     let mut refund = RefundPreparation::capture_pending(&tx, &sde, &pending).await.unwrap();
     let mut requests: Vec<_> = [destination, first, second, third].into_iter()

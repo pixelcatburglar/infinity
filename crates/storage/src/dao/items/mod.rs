@@ -9,6 +9,7 @@
 //! Policy, transactions, refusals, notifications and World are caller concerns.
 
 pub mod assets;
+pub mod alsc_logs;
 pub mod brain;
 pub mod boarding;
 pub mod charges;
@@ -36,6 +37,7 @@ pub mod persistent_debris;
 pub mod positions;
 pub mod quantities;
 pub mod repair;
+pub mod reservations;
 pub mod repairable_ship;
 pub mod salvage;
 pub mod secure_containers;
@@ -51,5 +53,7 @@ pub mod space_items;
 pub mod space_ships;
 pub mod skills;
 pub mod social;
+pub mod soul_bound;
 pub mod sovereignty;
+pub mod sov_upgrades;
 pub mod transfers;

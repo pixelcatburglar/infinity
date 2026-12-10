@@ -1,6 +1,6 @@
 //! Hacking: the data and relic analyzer minigame (eve/client/script/ui/hacking).
 //!
-//! Activating an analyzer (`doHacking`) on a data or relic site container starts a game.
+//! Activating an analyzer (`doHacking`) on a site container or sovereignty Hub starts a game.
 //! Analyzer range, duration and virus values are the resident fit's, including
 //! skills, implants and command bursts. Range uses ship and container positions
 //! sampled at the same system-actor time.
@@ -13,7 +13,11 @@
 //! end and defense nodes, utility subsystems and data caches scattered by the site's tier.
 //! Flipping a defense node blocks its hidden neighbours until it is destroyed; the virus
 //! and a node trade strength against coherence on each attack; destroying the core wins
-//! and opens the container, losing all coherence fails the attempt (it can be retried).
+//! and opens the container or reveals the Hub's installed upgrades only to the hacker.
+//! Site loss and closing the window consume one attempt; retained container policy
+//! owns destruction and defenders. Hub completion verifies the original ownership
+//! epoch through the installed-upgrade query, without exposing fuel or access data.
+//! Lua compiles Hub target selection at generation load; turns use no Lua or SQL.
 
 use super::{rand01}; use infinity_service::call::{db_err, notify_error, Call, CallError, CallResult};
 use crate::client::Client;
@@ -28,6 +32,9 @@ use marshal::Value;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use tracing::info;
+
+mod target;
+use target::{Admission, Target};
 
 // hackingcommon.hackingConstants
 const GAMETYPE_HACKING: i64 = 0;
@@ -110,20 +117,9 @@ pub(crate) fn required_analyzer_skill(ty: &TypeData) -> Result<Option<i32>, Call
 }
 
 type Coord = (i64, i64);
+mod layout;
+use layout::{board, defense, neighbours, rand_below};
 
-fn rand_below(n: usize) -> usize {
-    (rand01() * n as f64) as usize % n.max(1)
-}
-
-/// Hex neighbours (hackingUIConst.NEIGHBOR_OFFSETS1 on odd rows, ..2 on even rows).
-fn neighbours((x, y): Coord) -> [Coord; 6] {
-    let offsets = if y.rem_euclid(2) == 1 {
-        [(0, -1), (1, -1), (-1, 0), (1, 0), (0, 1), (1, 1)]
-    } else {
-        [(-1, -1), (0, -1), (-1, 0), (1, 0), (-1, 1), (0, 1)]
-    };
-    offsets.map(|(dx, dy)| (x + dx, y + dy))
-}
 
 #[derive(Clone)]
 struct Tile {
@@ -200,7 +196,8 @@ impl Ue {
 }
 
 struct Game {
-    container: i64,
+    target: Target,
+    terminal: Option<Outcome>,
     system: i64,
     tier: i64,
     tiles: HashMap<Coord, Tile>,
@@ -370,85 +367,6 @@ fn event(id: i64, data: Value) -> Value {
     Value::dict([("eventID", Value::Int(id)), ("eventData", data)])
 }
 
-/// Defense node (subtype, strength, coherence) for a board tier.
-fn defense(tier: i64) -> (i64, i64, i64) {
-    let kinds: &[i64] = if tier >= 2 { &[DS_FIREWALL, DS_ANTIVIRUS, DS_FIREWALL, DS_ANTIVIRUS, DS_SUPPRESSOR, DS_RESTORATION] } else { &[DS_FIREWALL, DS_ANTIVIRUS] };
-    match kinds[rand_below(kinds.len())] {
-        DS_FIREWALL => (DS_FIREWALL, 8 + 2 * tier, 60 + 10 * tier),
-        DS_ANTIVIRUS => (DS_ANTIVIRUS, 15 + 5 * tier, 30 + 5 * tier),
-        DS_SUPPRESSOR => (DS_SUPPRESSOR, 10, 40 + 5 * tier),
-        _ => (DS_RESTORATION, 8, 50 + 5 * tier),
-    }
-}
-
-/// A board: (tiles, entry). The entry node starts revealed.
-fn board(tier: i64, mut next_id: impl FnMut() -> i64) -> (HashMap<Coord, Tile>, Coord) {
-    let tier = tier.clamp(1, 4);
-    let start: Coord = (1 + rand_below((BOARD - 2) as usize) as i64, BOARD - 1);
-    let mut cells = vec![start];
-    let mut set = HashSet::from([start]);
-    let size = 26 + 4 * tier as usize;
-    let mut guard = 0;
-    while cells.len() < size && guard < 10_000 {
-        guard += 1;
-        let from = cells[rand_below(cells.len())];
-        let n = neighbours(from)[rand_below(6)];
-        if (0..BOARD).contains(&n.0) && (0..BOARD).contains(&n.1) && set.insert(n) {
-            cells.push(n);
-        }
-    }
-    // The core goes as far from the entry as the board reaches.
-    let mut dist: HashMap<Coord, i64> = HashMap::from([(start, 0)]);
-    let mut queue = VecDeque::from([start]);
-    while let Some(c) = queue.pop_front() {
-        let d = dist[&c];
-        for n in neighbours(c) {
-            if set.contains(&n) && !dist.contains_key(&n) {
-                dist.insert(n, d + 1);
-                queue.push_back(n);
-            }
-        }
-    }
-    let far = dist.values().copied().max().unwrap_or(0);
-    let candidates: Vec<Coord> = dist.iter().filter(|(_, d)| **d == far).map(|(c, _)| *c).collect();
-    let core = candidates[rand_below(candidates.len())];
-    let mut rest: Vec<Coord> = cells.iter().copied().filter(|c| *c != start && *c != core).collect();
-    for i in (1..rest.len()).rev() {
-        rest.swap(i, rand_below(i + 1));
-    }
-    // A guard beside the core, then the rest anywhere.
-    if let Some(i) = rest.iter().position(|c| neighbours(core).contains(c)) {
-        let c = rest.remove(i);
-        rest.insert(0, c);
-    }
-    let mut tiles = HashMap::new();
-    let mut place = |c: Coord, kind: i64, sub: i64, strength: i64, coherence: i64, hidden: bool| {
-        tiles.insert(c, Tile { id: next_id(), kind, sub, coord: c, hidden, blocked: false, strength, coherence, max_coherence: coherence });
-    };
-    place(start, TYPE_SEGMENT, SUBTYPE_NONE, 0, 0, false);
-    let core_sub = match tier {
-        1 => CORE_LOW,
-        2 | 3 => CORE_MEDIUM,
-        _ => CORE_HIGH,
-    };
-    place(core, TYPE_CORE, core_sub, 5 + 5 * tier, 40 + 15 * tier, true);
-    let defenses = (2 + tier) as usize;
-    let utilities = 2;
-    let caches = 1 + (tier / 2) as usize;
-    for (i, c) in rest.into_iter().enumerate() {
-        if i < defenses {
-            let (sub, strength, coherence) = defense(tier);
-            place(c, TYPE_DEFENSESOFTWARE, sub, strength, coherence, true);
-        } else if i < defenses + utilities {
-            place(c, TYPE_UTILITYELEMENTTILE, rand_below(4) as i64, 0, 0, true);
-        } else if i < defenses + utilities + caches {
-            place(c, TYPE_DATACACHE, SUBTYPE_NONE, 0, 0, true);
-        } else {
-            place(c, TYPE_SEGMENT, SUBTYPE_NONE, 0, 0, true);
-        }
-    }
-    (tiles, start)
-}
 
 fn games() -> MutexGuard<'static, HashMap<i64, Game>> {
     static GAMES: OnceLock<Mutex<HashMap<i64, Game>>> = OnceLock::new();
@@ -467,21 +385,21 @@ pub async fn start(
     };
     let (system, ship, char_id) = (cx.system_id, cx.ship_id, cx.char_id);
     let Some(container) = target else { return Ok(Value::None) };
-    let Some(site) = super::exploration::hack_target(container) else {
-        return Err(notify_error(messages::ANALYZER_TARGET_MUST_BE_DATA_OR_RELIC));
-    };
-    if site.hacked {
-        return Err(notify_error(messages::HACK_CONTAINER_ALREADY_HACKED));
+    // Reactivation settles the same pending terminal before allowing a new board.
+    let pending = games().get(&char_id).and_then(|game| matches!(game.terminal,Some(Outcome::Lost))
+        .then_some(game.target));
+    if let Some(target) = pending {
+        target.failed(db, world, char_id).await?;
+        games().remove(&char_id);
+        return Ok(Value::None);
     }
+    if games().contains_key(&char_id) { return Ok(Value::None); }
     let Some(module_type) = infinity_storage::dao::items::hacking::analyzer(db, module, ship).await.map_err(db_err)? else { return Ok(Value::None) };
     let skill = match sde.types.get(module_type) {
         Some(ty) => required_analyzer_skill(ty)?,
         None => None,
     };
-    let needed = if site.relic { SKILL_ARCHAEOLOGY } else { SKILL_HACKING };
-    if skill != Some(needed) {
-        return Err(notify_error(if site.relic { messages::RELIC_CONTAINER_REQUIRES_RELIC_ANALYZER } else { messages::DATA_CONTAINER_REQUIRES_DATA_ANALYZER }));
-    }
+    let site = Admission::resolve(db, world, system, container, skill).await?;
     let Some((gap, values)) = world.with(system, move |s| {
         let (me, can) = (s.ball(ship)?, s.ball(container)?);
         let gap = dist(s.sample_position(ship)?, s.sample_position(container)?) - me.radius as f64 - can.radius as f64;
@@ -504,7 +422,8 @@ pub async fn start(
         next_id
     });
     let game = Game {
-        container,
+        target: site.target,
+        terminal: None,
         system,
         tier: site.tier,
         tiles,
@@ -522,14 +441,30 @@ pub async fn start(
     ev.push(event(EVENT_VIRUS_CREATED, Value::Dict(virus)));
     ev.push(event(EVENT_GAME_START, Value::dict([("moduleTypeID", Value::Int(module_type as i64))])));
     let policy = OnlinePolicy::from_identity(identity, sender)?;
-    super::effects::hacking::start_effect(cx, sde, &policy, module, container, duration).await?;
-    games().insert(char_id, game);
-    super::exploration::set_container_state(world, system, container, 1).await;
+    {
+        let mut all = games();
+        if all.contains_key(&char_id) { return Ok(Value::None); }
+        all.insert(char_id, game);
+    }
+    let admission = async {
+        let mut target = site.target;
+        target.begin(db, world, char_id).await?;
+        super::effects::hacking::start_effect(cx, sde, &policy, module, container, duration).await?;
+        Ok::<_, CallError>(target)
+    }.await;
+    match admission {
+        Ok(target) => { if let Some(game) = games().get_mut(&char_id) { game.target = target; } }
+        Err(error) => { games().remove(&char_id); return Err(error); }
+    }
+    if matches!(site.target, Target::Site { .. }) {
+        super::exploration::set_container_state(world, system, container, 1).await;
+    }
     info!(target: "infinity_server::services::hacking", user = login_user, "hacking {container} (tier {}, virus {coherence}/{strength}, {slots} slots)", site.tier);
     notify(Notification::DirectClient { event: "OnHackingTurnComplete".into(), args: vec![Value::List(ev)] })?;
     Ok(Value::None)
 }
 
+#[derive(Clone, Copy)]
 enum Outcome {
     Playing,
     Won,
@@ -685,9 +620,30 @@ pub async fn dispatch(c: &mut Client, call: &Call<'_>) -> Option<CallResult> {
     }
     let char_id = c.session.int("charid")?;
     if call.method == "QuitHackingAttempt" {
-        let game = games().remove(&char_id);
-        if let Some(g) = game {
-            super::exploration::set_container_state(&c.world, g.system, g.container, 0).await;
+        let game = {
+            let mut all = games();
+            all.get_mut(&char_id).map(|game| {
+                game.terminal.get_or_insert(Outcome::Lost);
+                (game.target, game.system, game.terminal)
+            })
+        };
+        if let Some((target, system, terminal)) = game {
+            let mut reset = false;
+            if matches!(terminal, Some(Outcome::Lost)) {
+                reset = match target.failed(&c.db, &c.world, char_id).await {
+                    Ok(reset) => reset,
+                    Err(error) => return Some(Err(error)),
+                };
+                c.notify("OnHackingTurnComplete", vec![Value::List(vec![event(EVENT_GAME_LOST, Value::Dict(vec![]))])]);
+            } else if matches!(terminal, Some(Outcome::Won)) {
+                if let Err(error) = target.complete(c, char_id).await {
+                    return Some(Err(error));
+                }
+            }
+            games().remove(&char_id);
+            if reset {
+                super::exploration::set_container_state(&c.world, system, target.item(), 0).await;
+            }
         }
         return Some(Ok(Value::None));
     }
@@ -695,33 +651,39 @@ pub async fn dispatch(c: &mut Client, call: &Call<'_>) -> Option<CallResult> {
         // StartNewGameInstance is the client's developer test board.
         return Some(Ok(Value::None));
     }
-    let (events, outcome, container, system) = {
+    let (events, outcome, target, system) = {
         let mut all = games();
         let Some(g) = all.get_mut(&char_id) else { return Some(Ok(Value::None)) };
-        let (events, outcome) = play(g, call.method, call);
-        (events, outcome, g.container, g.system)
+        let (events, outcome) = if let Some(outcome) = g.terminal { (Vec::new(), outcome) }
+            else { play(g, call.method, call) };
+        if !matches!(outcome, Outcome::Playing) { g.terminal = Some(outcome); }
+        (events, outcome, g.target, g.system)
     };
     if !events.is_empty() {
         c.notify("OnHackingTurnComplete", vec![Value::List(events)]);
     }
+    let container = target.item();
     match outcome {
         Outcome::Playing => {}
         Outcome::Won => {
-            games().remove(&char_id);
             info!(target: "infinity_server::services::hacking", user = c.login.user_id, "hacked {container}");
-            let context = super::exploration::fact_context(c, infinity_service::facts::FactOrigin::Natural);
-            if let Err(e) = super::exploration::container_hacked(&c.db, &c.world, container, char_id, context).await {
+            if let Err(e) = target.complete(c, char_id).await {
                 return Some(Err(e));
             }
+            games().remove(&char_id);
         }
         Outcome::Lost => {
-            games().remove(&char_id);
             info!(target: "infinity_server::services::hacking", user = c.login.user_id, "failed to hack {container}");
-            super::exploration::set_container_state(&c.world, system, container, 0).await;
+            let reset = match target.failed(&c.db, &c.world, char_id).await {
+                Ok(reset) => reset,
+                Err(error) => return Some(Err(error)),
+            };
+            games().remove(&char_id);
+            if reset { super::exploration::set_container_state(&c.world, system, container, 0).await; }
         }
     }
     Some(Ok(Value::None))
 }
 
-#[cfg(all(test, feature = "tests-content"))] mod tests;
+#[cfg(all(test, feature = "tests-content"))] pub(in crate::services) mod tests;
 

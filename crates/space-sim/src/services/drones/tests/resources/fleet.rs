@@ -18,7 +18,7 @@ pub(in crate::services) async fn form_fleet(client: &mut crate::client::Client, 
     let corporation = infinity_storage::dao::characters::crimewatch::corporation(&client.db, other).await?.ok_or_else(|| anyhow!("other pilot absent"))?;
     let system = crate::dao::characters::crimewatch::solar_system(&client.db, other).await?;
     let kwargs = Value::None;
-    let create = Call { service: "fleetObjectHandler", method: "CreateFleet", args: &[], kwargs: &kwargs, bound: false, bind_params: None };
+    let create = Call { request: None, service: "fleetObjectHandler", method: "CreateFleet", args: &[], kwargs: &kwargs, bound: false, bind_params: None };
     crate::services::fleets::dispatch(client, &create).await.ok_or_else(|| anyhow!("fleet service unavailable"))?.map_err(call_error)?;
     let ids: Vec<i64> = client.bound.values().filter_map(|(service, param)|
         (service == "fleetObjectHandler").then(|| param.as_int()).flatten()).collect();
@@ -26,12 +26,12 @@ pub(in crate::services) async fn form_fleet(client: &mut crate::client::Client, 
     let id = ids[0];
     let params = Value::Int(id);
     let args = [Value::Int(i64::from(primary_type)), Value::None, Value::None];
-    let call = Call { service: "fleetObjectHandler", method: "Init", args: &args, kwargs: &kwargs, bound: true, bind_params: Some(&params) };
+    let call = Call { request: None, service: "fleetObjectHandler", method: "Init", args: &args, kwargs: &kwargs, bound: true, bind_params: Some(&params) };
     crate::services::fleets::dispatch(client, &call).await.ok_or_else(|| anyhow!("fleet service unavailable"))?.map_err(call_error)?;
 
     let online = client.world.is_online(other);
     let original_target = client.world.online_session(other);
-    let target_session = original_target.clone().unwrap_or(infinity_core::session::OnlineSession {
+    let target_session = original_target.clone().unwrap_or(infinity_core::session::OnlineSession { corp_account_key: None,
         character_id: other, user_id: None, session_id: other, ship_id: None, station_id: None, system_id: system, corporation_id: Some(corporation),
         alliance_id: (other_ball.alliance_id > 0).then_some(other_ball.alliance_id),
         faction_id: None, fleet_id: None, role: 0, corporation_role: 0,
@@ -45,7 +45,7 @@ pub(in crate::services) async fn form_fleet(client: &mut crate::client::Client, 
     let saved: Vec<_> = keys.iter().map(|&key| (key, client.session.get(key).clone())).collect();
     let result: Result<()> = async {
         let args = [Value::Int(other), Value::None, Value::None, Value::None];
-        let call = Call { service: "fleetObjectHandler", method: "Invite", args: &args, kwargs: &kwargs, bound: true, bind_params: Some(&params) };
+        let call = Call { request: None, service: "fleetObjectHandler", method: "Invite", args: &args, kwargs: &kwargs, bound: true, bind_params: Some(&params) };
         crate::services::fleets::dispatch(client, &call).await.ok_or_else(|| anyhow!("fleet service unavailable"))?.map_err(call_error)?;
         let value = |id: Option<i64>| id.map(Value::Int).unwrap_or(Value::None);
         client.session.apply(vec![
@@ -55,7 +55,7 @@ pub(in crate::services) async fn form_fleet(client: &mut crate::client::Client, 
             ("role", Value::Int(target_session.role)), ("corprole", Value::Int(target_session.corporation_role)),
         ]);
         let args = [Value::Int(i64::from(other_type))];
-        let call = Call { service: "fleetObjectHandler", method: "AcceptInvite", args: &args, kwargs: &kwargs, bound: true, bind_params: Some(&params) };
+        let call = Call { request: None, service: "fleetObjectHandler", method: "AcceptInvite", args: &args, kwargs: &kwargs, bound: true, bind_params: Some(&params) };
         crate::services::fleets::dispatch(client, &call).await.ok_or_else(|| anyhow!("fleet service unavailable"))?.map_err(call_error)?;
         Ok(())
     }.await;

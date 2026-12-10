@@ -5,8 +5,12 @@ use infinity_service::{call::CallError, outbox::Notifications};
 use infinity_sde::Sde;
 use std::sync::Arc;
 
+pub trait MailEvents: Notifications {
+    fn mail_sent(&mut self, owner: i64, message_id: i64, occurred_at: i64);
+}
+
 pub trait CommunicationRuntime: Sync {
-    type Outbox: Default + Notifications + Send;
+    type Outbox: Default + MailEvents + infinity_economy::wallets::WalletEvents + Send;
     fn dispatch<T>(&self, value: T, outbox: Self::Outbox) -> Result<T, CallError>;
     fn online_pilots(&self) -> Vec<i64>;
 }

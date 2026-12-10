@@ -4,6 +4,7 @@ use crate::services::effects::tests::fixture as actors;
 use crate::services::tests::fixture;
 mod multi_type;
 mod probe_bonuses;
+mod upgrade_source;
 #[tokio::test]
 #[ignore = "requires dedicated INFINITY_TEST_DATABASE_URL with SDE"]
 async fn refused_probe_recovery_keeps_probe_and_sends_no_notification() {
@@ -17,10 +18,10 @@ async fn refused_probe_recovery_keeps_probe_and_sends_no_notification() {
     let kind = client.sde.types.iter().find(|ty| ty.volume.is_some_and(|v| v > hull.capacity.unwrap() * 1000.0)).unwrap().type_id;
     let ship = recovery_ship(&db, &mut client.session, character, system, hull.type_id).await;
     let id = character * 100 + 50;
-    state().probes.insert(id, Probe { char_id: character, system, type_id: kind, pos: [0.0; 3], expiry: filetime_now() + FILETIME_SECOND * 60, bonuses: ProbeBonuses::default() });
+    state().probes.insert(id, Probe { char_id: character, system, type_id: kind, binding_owner: None, pos: [0.0; 3], expiry: filetime_now() + FILETIME_SECOND * 60, bonuses: ProbeBonuses::default() });
     let args = [Value::list([Value::Int(id)])];
     let kwargs = Value::None;
-    let call = Call { service: "scanMgr", method: "RecoverProbes", args: &args, kwargs: &kwargs, bound: true, bind_params: None };
+    let call = Call { request: None, service: "scanMgr", method: "RecoverProbes", args: &args, kwargs: &kwargs, bound: true, bind_params: None };
     let before = client.outbox.len();
     assert!(matches!(recover_probes(&mut client, &call, false).await, Err(CallError::User { msg, .. }) if msg == messages::MSG_NOT_ENOUGH_CARGO_SPACE));
     assert!(state().probes.contains_key(&id));
@@ -46,17 +47,17 @@ async fn recovery_excludes_expired_probes_and_deposits_live_probe_once() {
     let expired = character * 100 + 51;
     let live = character * 100 + 52;
     let now = filetime_now();
-    state().probes.insert(expired, Probe { char_id: character, system, type_id: kind, pos: [0.0; 3], expiry: now - 1, bonuses: ProbeBonuses::default() });
-    state().probes.insert(live, Probe { char_id: character, system, type_id: kind, pos: [0.0; 3], expiry: now + FILETIME_SECOND * 60, bonuses: ProbeBonuses::default() });
+    state().probes.insert(expired, Probe { char_id: character, system, type_id: kind, binding_owner: None, pos: [0.0; 3], expiry: now - 1, bonuses: ProbeBonuses::default() });
+    state().probes.insert(live, Probe { char_id: character, system, type_id: kind, binding_owner: None, pos: [0.0; 3], expiry: now + FILETIME_SECOND * 60, bonuses: ProbeBonuses::default() });
     let kwargs = Value::None;
     let expired_args = [Value::list([Value::Int(expired)])];
-    let expired_call = Call { service: "scanMgr", method: "RecoverProbes", args: &expired_args, kwargs: &kwargs, bound: true, bind_params: None };
+    let expired_call = Call { request: None, service: "scanMgr", method: "RecoverProbes", args: &expired_args, kwargs: &kwargs, bound: true, bind_params: None };
     let before = client.outbox.len();
     assert_eq!(recover_probes(&mut client, &expired_call, false).await.unwrap(), Value::list([]));
     assert_eq!(client.outbox.len(), before);
     assert!(infinity_storage::dao::items::loading::load_items(&db, infinity_storage::dao::items::loading::ItemQuery::Location(ship)).await.unwrap().is_empty());
     let live_args = [Value::list([Value::Int(live), Value::Int(live)])];
-    let live_call = Call { service: "scanMgr", method: "RecoverProbes", args: &live_args, kwargs: &kwargs, bound: true, bind_params: None };
+    let live_call = Call { request: None, service: "scanMgr", method: "RecoverProbes", args: &live_args, kwargs: &kwargs, bound: true, bind_params: None };
     let station = client.sde.map.stations().find(|s| s.solar_system_id == Some(system)).unwrap_or_else(|| client.sde.map.stations().next().unwrap()).station_id;
     let capsule = client.sde.types.iter().find(|ty| ty.group_id == Some(infinity_core::consts::GROUP_CAPSULE)).unwrap().type_id;
     for (stationed, type_id, selected, explicit) in [
@@ -108,8 +109,7 @@ async fn ordinary_scan_removes_disappeared_qa_result() {
         actors::admit(&scenario_db, &client.world, system, actors::ball(ship, 621, character, Some(character), 0.0)).await;
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
         client.world.register_pilot(character, tx);
-        let mut site = new_site(system, [0.0; 3], Kind::Anomaly, STRENGTH_ALL, 1.0, &mut HashSet::new());
-        site.id = site_id;
+        let mut site = new_site(site_id, system, [0.0; 3], Kind::Anomaly, STRENGTH_ALL, 1.0, &mut HashSet::new());
         site.target = "QA-SELECTED".into();
         {
             let mut st = state();
@@ -119,13 +119,13 @@ async fn ordinary_scan_removes_disappeared_qa_result() {
         }
         let kwargs = Value::Dict(vec![]);
         let args = [Value::tuple([Value::str("QA-SELECTED")])];
-        let qa = Call { service: "scanMgr", method: "QAScanSites", args: &args, kwargs: &kwargs, bound: true, bind_params: None };
+        let qa = Call { request: None, service: "scanMgr", method: "QAScanSites", args: &args, kwargs: &kwargs, bound: true, bind_params: None };
         let value = crate::services::dispatch(&mut client, &qa).await.unwrap();
         assert_eq!(value.items().unwrap().len(), 1);
         assert_eq!(state().reported.get(&(character, system)).unwrap().len(), 2);
         state().sites.remove(&site_id);
         let args = [Value::None];
-        let scan = Call { service: "scanMgr", method: "RequestScans", args: &args, kwargs: &kwargs, bound: true, bind_params: None };
+        let scan = Call { request: None, service: "scanMgr", method: "RequestScans", args: &args, kwargs: &kwargs, bound: true, bind_params: None };
         assert_eq!(crate::services::dispatch(&mut client, &scan).await.unwrap(), Value::None);
         let (event, args) = tokio::time::timeout(std::time::Duration::from_secs(30), rx.recv()).await.unwrap().unwrap();
         assert_eq!(event, "OnSystemScanStopped");
@@ -156,8 +156,8 @@ async fn ordinary_scan_does_not_publish_failed_perfect_results() {
     let system = 910_111_i64;
     let fixture = scan_ship(&db, system, true).await;
     let (character, ship) = (fixture.character, fixture.ship);
-    let first = system + 1;
-    let second = system + 2;
+    let ids = infinity_storage::dao::exploration::reserve_site_ids(&db, 2).await.unwrap();
+    let (first, second) = (ids[0], ids[1]);
     let trigger = format!("scan_ordinary_failure_{character}");
     let function = format!("game.scan_ordinary_failure_{character}");
     let scenario_db = db.clone();
@@ -174,10 +174,8 @@ async fn ordinary_scan_does_not_publish_failed_perfect_results() {
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
         client.world.register_pilot(character, tx);
         let mut taken = HashSet::new();
-        let mut a = new_site(system, [0.0; 3], Kind::Signature, STRENGTH_ALL, 2.0, &mut taken);
-        let mut b = new_site(system, [0.0; 3], Kind::Signature, STRENGTH_ALL, 2.0, &mut taken);
-        a.id = first;
-        b.id = second;
+        let a = new_site(first, system, [0.0; 3], Kind::Signature, STRENGTH_ALL, 2.0, &mut taken);
+        let b = new_site(second, system, [0.0; 3], Kind::Signature, STRENGTH_ALL, 2.0, &mut taken);
         save_site(&scenario_db, &a).await.unwrap();
         save_site(&scenario_db, &b).await.unwrap();
         let targets = [a.target.clone(), b.target.clone()];
@@ -188,13 +186,13 @@ async fn ordinary_scan_does_not_publish_failed_perfect_results() {
             st.sites.insert(first, a);
             st.sites.insert(second, b);
             for id in system + 3..system + 7 {
-                st.probes.insert(id, Probe { char_id: character, system, type_id: 30013, pos: [0.0; 3], expiry: filetime_now() + FILETIME_SECOND * 60, bonuses: ProbeBonuses::default() });
+                st.probes.insert(id, Probe { char_id: character, system, type_id: 30013, binding_owner: None, pos: [0.0; 3], expiry: filetime_now() + FILETIME_SECOND * 60, bonuses: ProbeBonuses::default() });
                 probes.push((Value::Int(id), keyval([("destination", pos_value([0.0; 3])), ("scanRange", Value::Float(AU))])));
             }
         }
         let kwargs = Value::Dict(vec![]);
         let args = [Value::Dict(probes)];
-        let scan = Call { service: "scanMgr", method: "RequestScans", args: &args, kwargs: &kwargs, bound: true, bind_params: None };
+        let scan = Call { request: None, service: "scanMgr", method: "RequestScans", args: &args, kwargs: &kwargs, bound: true, bind_params: None };
         assert_eq!(crate::services::dispatch(&mut client, &scan).await.unwrap(), Value::None);
         let (event, args) = tokio::time::timeout(std::time::Duration::from_secs(30), rx.recv()).await.unwrap().unwrap();
         assert_eq!(event, "OnSystemScanStopped");
@@ -237,8 +235,7 @@ async fn concurrent_resolution_journals_once() {
     let db = Db::connect(&crate::tests::database::test_database()).await.unwrap();
     let owner = fixture::create(&db).await.unwrap();
     let character = owner.character;
-    let mut site = new_site(character * 100 + 80, [0.0; 3], Kind::Signature, STRENGTH_RADAR, 1.0, &mut HashSet::new());
-    site.id = infinity_storage::dao::exploration::next_site_id(&db).await.unwrap();
+    let mut site = new_site(infinity_storage::dao::exploration::next_site_id(&db).await.unwrap(), character * 100 + 80, [0.0; 3], Kind::Signature, STRENGTH_RADAR, 1.0, &mut HashSet::new());
     site.archetype = Some(44);
     site.dungeon_id = Some(12345);
     save_site(&db, &site).await.unwrap();
@@ -287,11 +284,10 @@ async fn gm_scan_all_journals_only_first_resolution() {
     let system = character * 100 + 91;
     let foreign = system + 60;
     let mut taken = HashSet::new();
-    let mut site = new_site(system, [1.0, 2.0, 3.0], Kind::Signature, STRENGTH_RADAR, 1.0, &mut taken);
-    site.id = infinity_storage::dao::exploration::next_site_id(&db).await.unwrap();
+    let site = new_site(infinity_storage::dao::exploration::next_site_id(&db).await.unwrap(), system, [1.0, 2.0, 3.0], Kind::Signature, STRENGTH_RADAR, 1.0, &mut taken);
     save_site(&db, &site).await.unwrap();
     let (id, target, pos) = (site.id, site.target.clone(), site.pos);
-    let mut extra = |sys: i64, id: i64, kind: Kind| { let mut s = new_site(sys, [0.0; 3], kind, STRENGTH_ALL, 1.0, &mut taken); s.id = id; s };
+    let mut extra = |sys: i64, id: i64, kind: Kind| new_site(id, sys, [0.0; 3], kind, STRENGTH_ALL, 1.0, &mut taken);
     let (old, added, alien) = (extra(system, system + 7, Kind::Anomaly), extra(system, system + 8, Kind::Signature), extra(foreign, foreign + 7, Kind::Signature));
     let scenario_db = db.clone();
     let result = tokio::spawn(async move {
@@ -349,7 +345,8 @@ async fn ordinary_partial_known_and_anomaly_do_not_journal() {
     let system = 910_211_i64;
     let fixture = scan_ship(&db, system, true).await;
     let (character, ship) = (fixture.character, fixture.ship);
-    let ids = [system + 1, system + 2, system + 3];
+    let reserved = infinity_storage::dao::exploration::reserve_site_ids(&db, 3).await.unwrap();
+    let ids = [reserved[0], reserved[1], reserved[2]];
     let scenario_db = db.clone();
     let result = tokio::spawn(async move {
         let (mut client, _peer) = crate::services::tests::client(scenario_db.clone(), character).await;
@@ -358,16 +355,15 @@ async fn ordinary_partial_known_and_anomaly_do_not_journal() {
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
         client.world.register_pilot(character, tx);
         let mut taken = HashSet::new();
-        let mut partial = new_site(system, [0.0; 3], Kind::Signature, STRENGTH_RADAR, 1.0, &mut taken);
-        let mut known = new_site(system, [0.0; 3], Kind::Signature, STRENGTH_RADAR, 1.0, &mut taken);
-        let mut anomaly = new_site(system, [0.0; 3], Kind::Anomaly, STRENGTH_ALL, 1.0, &mut taken);
-        partial.id = ids[0]; known.id = ids[1]; anomaly.id = ids[2];
+        let partial = new_site(ids[0], system, [0.0; 3], Kind::Signature, STRENGTH_RADAR, 1.0, &mut taken);
+        let known = new_site(ids[1], system, [0.0; 3], Kind::Signature, STRENGTH_RADAR, 1.0, &mut taken);
+        let anomaly = new_site(ids[2], system, [0.0; 3], Kind::Anomaly, STRENGTH_ALL, 1.0, &mut taken);
         for site in [&partial, &known, &anomaly] { save_site(&scenario_db, site).await.unwrap(); }
         assert!(infinity_storage::dao::exploration::mark_scanned(&scenario_db, character, known.id).await.unwrap());
         { let mut st = state(); st.loaded.insert(system); for site in [partial, known, anomaly] { st.sites.insert(site.id, site); } }
         let args = [Value::None];
         let kwargs = Value::Dict(vec![]);
-        let scan = Call { service: "scanMgr", method: "RequestScans", args: &args, kwargs: &kwargs, bound: true, bind_params: None };
+        let scan = Call { request: None, service: "scanMgr", method: "RequestScans", args: &args, kwargs: &kwargs, bound: true, bind_params: None };
         crate::services::dispatch(&mut client, &scan).await.unwrap();
         let (event, args) = tokio::time::timeout(std::time::Duration::from_secs(30), rx.recv()).await.unwrap().unwrap();
         assert_eq!(event, "OnSystemScanStopped");
@@ -401,13 +397,10 @@ async fn recovery_ship(db: &Db, session: &mut infinity_core::session::Session, c
 /// hull's requirements), so `Fit::load`/`admit` see a production-legal fit.
 async fn scan_ship(db: &Db, system: i64, launcher_online: bool) -> fixture::ShipFixture {
     let spec = |type_id, flag_id, online| fixture::ShipItemSpec { type_id, flag_id, quantity: 1, singleton: true, online, attributes: &[] };
-    let fixture = fixture::create_ship(db, 621, fixture::ShipLocation::Space { system },
-        &[spec(2083, 27, launcher_online), spec(33180, 19, true), spec(33178, 20, true), spec(33176, 21, true)]).await.unwrap();
+    let parts = fixture::scanning::modules(launcher_online).map(|(kind,flag,online)| spec(kind,flag,online));
+    let fixture = fixture::create_ship(db, fixture::scanning::HULL, fixture::ShipLocation::Space { system }, &parts).await.unwrap();
     let sde = crate::tests::shared_sde(db).await;
-    for (skill, level) in [(3402, 3), (3412, 4), (25739, 2), (25810, 2), (25811, 2), (3334, 1), (33092, 3), (3330, 3), (3327, 2)] {
-        let rank = infinity_social::skills::training::skill_type(&sde, skill).rank;
-        infinity_storage::dao::skills::training::set_level(db, fixture.character, skill, level, infinity_social::skills::formulas::sp_for_level(rank, i64::from(level))).await.unwrap();
-    }
+    fixture::scanning::train(db, &sde, fixture.character).await;
     fixture
 }
 
@@ -435,7 +428,7 @@ async fn cone_scan_range_is_capped_by_effective_directional_range() {
     };
     let kwargs = Value::None;
     let args = [Value::Float(360.0), Value::Float(20_000.0), Value::Float(1.0), Value::Float(0.0), Value::Float(0.0)];
-    let call = Call { service: "scanMgr", method: "ConeScan", args: &args, kwargs: &kwargs, bound: true, bind_params: None };
+    let call = Call { request: None, service: "scanMgr", method: "ConeScan", args: &args, kwargs: &kwargs, bound: true, bind_params: None };
     let capped = cone_scan(&mut client, &call).await.unwrap();
     assert_eq!(ids(capped), vec![inner]);
     let landed = world.with(system, move |s| s.land_runtime_inputs(&[crate::space::dbuff::TimedRuntimeInput {

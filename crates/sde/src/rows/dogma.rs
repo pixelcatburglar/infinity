@@ -4,6 +4,7 @@ pub struct AttributeRow {
     pub name: Option<String>,
     pub default_value: Option<f64>,
     pub stackable: Option<bool>,
+    pub high_is_good: Option<bool>,
 }
 pub struct EffectRow {
     pub effect_id: i32,

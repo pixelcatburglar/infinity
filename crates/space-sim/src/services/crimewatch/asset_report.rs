@@ -26,7 +26,7 @@ impl Report {
 
     pub(crate) async fn write_in<X: Send>(
         &self, ex: &(impl Executor + ?Sized), outbox: &mut Outbox<X>, sde: &infinity_sde::Sde,
-        system: i64, owner: i64, item: i64, type_id: i32, occurred_at: i64,
+        system: i64, owner: i64, item: i64, type_id: i32, items: &Lost, occurred_at: i64,
     ) -> Result<i64, CallError> {
         let source = crate::services::combat::damage::DamageSource {
             attacker_id: self.final_character, source_ship_type: self.final_ship_type,
@@ -34,6 +34,6 @@ impl Report {
         };
         let mut attackers = self.attackers.clone();
         Ok(write_killmail(ex, outbox, &sde.prices, system, owner, self.corporation, type_id,
-            &Vec::new(), &mut attackers, occurred_at, Some(item), &source, &[], 0.0, true).await?.0)
+            items, &mut attackers, occurred_at, Some(item), &source, &[], 0.0, true).await?.0)
     }
 }

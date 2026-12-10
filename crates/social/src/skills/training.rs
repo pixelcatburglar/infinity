@@ -14,11 +14,12 @@
 //! Malformed maps use QueueInvalidPosition; levels must be consecutive (server
 //! policy preventing skipped levels). For a dependency found later in the saved
 //! queue, the whole-queue check reports QueueCannotPlaceSkillAfterDependentSkills.
-//! Clone-grade restrictions and the client queue time limit are not enforced.
+//! Alpha activation enforces race skill caps and the 5M trained-SP ceiling.
 //! Queue rebuilds split in two: save_queue_tx settles training (lock, advance,
 //! banking) and delegates to save_settled_queue_tx, which mutations that
 //! already settled training (attribute remaps, the /setattr GM command) call
 //! directly so the finish, job and notifications still run exactly once.
+//! Training-start facts describe a newly active positive-duration head, not queue saves or completions.
 use infinity_service::call::{db_err, CallError};
 use super::formulas::sp_for_level;
 use super::runtime::{SkillExecutor, SkillEffects};
@@ -39,7 +40,7 @@ pub(super) const ATTR_RANK: i32 = 275;
 /// Server fallback rank when an SDE skill rank attribute is missing.
 const FALLBACK_SKILL_RANK: f64 = 1.0;
 /// Server fallback for missing training attributes.
-const FALLBACK_TRAINING_ATTRIBUTE: f64 = 20.0;
+pub(super) const FALLBACK_TRAINING_ATTRIBUTE: f64 = 20.0;
 /// Client characterskills/util.py secondary attribute divisor.
 const SECONDARY_ATTRIBUTE_DIVISOR: f64 = 2.0;
 /// Client characterskills/queue.py: SKILLQUEUE_MAX_NUM_SKILLS.
@@ -202,12 +203,13 @@ pub(super) fn schedule_queue(sde: &infinity_sde::Sde, rows: &mut [queue_dao::Que
 }
 
 /// Bank the old interval and retime only when effective training attributes changed.
-pub(super) async fn retime_after_change_tx(tx: &(impl SkillExecutor + ?Sized), sde: &std::sync::Arc<infinity_sde::Sde>, char_id: i64, now: i64, before: &HashMap<i64, f64>, progress: &mut super::completion::AdvanceResult) -> Result<(), CallError> {
+pub(super) async fn retime_after_change_tx(tx: &(impl SkillExecutor + ?Sized), outbox: &mut impl super::runtime::SkillEvents, sde: &std::sync::Arc<infinity_sde::Sde>, char_id: i64, now: i64, before: &HashMap<i64, f64>, progress: &mut super::completion::AdvanceResult) -> Result<(), CallError> {
     let after = super::runtime::attributes(tx, sde, char_id, now, None).await?;
     if CHAR_ATTRIBUTES.iter().all(|id| before.get(id) == after.get(id)) { return Ok(()); }
     let mut rows = queue_dao::list(tx, char_id).await.map_err(db_err)?;
     let Some(first) = rows.first_mut() else { return Ok(()) };
     let Some(start) = first.start_time else { return Ok(()) };
+    let blocked = first.end_time.is_none();
     // A blocked head has no interval to interpolate or write; it still merges
     // the persisted skill points so the retime never regresses banked SP.
     let interpolated = first.end_time.map(|end| points_at(first.start_sp, first.dest_sp, start, end, now));
@@ -217,9 +219,13 @@ pub(super) async fn retime_after_change_tx(tx: &(impl SkillExecutor + ?Sized), s
     let fallback = interpolated.unwrap_or(first.start_sp);
     let banked = training_dao::current(tx, char_id).await.map_err(db_err)?.into_iter().find(|skill| skill.type_id == first.type_id).map_or(fallback, |skill| skill.skill_points.max(fallback));
     first.start_sp = banked.min(first.dest_sp);
+    let state = infinity_service::skills::clone_state(tx, char_id).await?;
+    let mut after = after;
+    super::alpha::scale_attributes(&mut after, state, now);
     schedule_queue(sde, &mut rows, &after, Some(now))?;
     queue_dao::clear(tx, char_id).await.map_err(db_err)?;
     queue_dao::insert_many(tx, char_id, &rows).await.map_err(db_err)?;
+    if blocked { notify_training_started(outbox, char_id, &[], &rows, now); }
     progress.queue_changed = true;
     Ok(())
 }
@@ -233,6 +239,34 @@ pub(super) async fn in_training_sp(db: &(impl Executor + ?Sized), char_id: i64, 
     }))
 }
 
+/// Bank the active finite interval before a settled skill mutation changes its queue.
+pub async fn bank_training_tx(tx: &(impl Executor + ?Sized), char_id: i64, now: i64) -> Result<(), CallError> {
+    let training = in_training_sp(tx, char_id, now).await?;
+    training_dao::write_skills(tx, char_id, &plan_skills(&[], training)).await.map_err(db_err)
+}
+
+
+/// The caller already advanced and banked the old grade before writing authority.
+/// Invalid Alpha queues retain every row but lose their active clock.
+pub async fn grade_changed_tx<O: SkillEffects>(tx: &(impl SkillExecutor + ?Sized), outbox: &mut O, sde: &std::sync::Arc<infinity_sde::Sde>, fences: &O::Fences, char_id: i64, now: i64, mut progress: super::completion::AdvanceResult) -> Result<(), CallError> {
+    let skills = training_dao::current(tx, char_id).await.map_err(db_err)?;
+    let state = infinity_service::skills::clone_state(tx, char_id).await?;
+    let mut rows = queue_dao::list(tx, char_id).await.map_err(db_err)?;
+    let active = rows.first().is_some_and(|row| row.start_time.is_some());
+    if let Some(head) = rows.first_mut() {
+        if let Some(skill) = skills.iter().find(|skill| skill.type_id == head.type_id) { head.start_sp = head.start_sp.max(skill.skill_points).min(head.dest_sp); }
+    }
+    let valid = super::alpha::validate(sde, state, now, &rows, skills.iter().map(|skill| (skill.type_id, skill.skill_points))).is_ok();
+    let mut attrs = super::runtime::attributes(tx, sde, char_id, now, None).await?;
+    super::alpha::scale_attributes(&mut attrs, state, now);
+    schedule_queue(sde, &mut rows, &attrs, (active && valid).then_some(now))?;
+    queue_dao::clear(tx, char_id).await.map_err(db_err)?;
+    queue_dao::insert_many(tx, char_id, &rows).await.map_err(db_err)?;
+    progress.queue_changed = true;
+    progress.brain_changed = true;
+    let types: Vec<_> = skills.iter().map(|skill| skill.type_id).collect();
+    super::completion::finish_queue_tx(tx, outbox, sde, fences, char_id, now, &progress, &types, &rows).await
+}
 
 pub async fn queue_list(identity: &Identity, db: &(impl Executor + ?Sized)) -> Result<Vec<queue_dao::QueueEntry>, CallError> {
     queue_dao::list(db, identity.char_id).await.map_err(db_err)
@@ -242,10 +276,11 @@ pub async fn queue_list(identity: &Identity, db: &(impl Executor + ?Sized)) -> R
 /// attributes, then run the shared completion aftermath exactly once.
 /// Callers settle training first (character lock, advance, banking); this
 /// function performs none of those itself.
-pub(super) async fn save_settled_queue_tx<O: SkillEffects>(tx: &(impl SkillExecutor + ?Sized), outbox: &mut O, sde: &std::sync::Arc<infinity_sde::Sde>, fences: &O::Fences, char_id: i64, entries: Vec<(i64, i64, i64)>, activate: bool, notify: bool, now: i64, mut progress: super::completion::AdvanceResult, additional: &[i32]) -> Result<super::completion::AdvanceResult, CallError> {
+pub async fn save_settled_queue_tx<O: SkillEffects>(tx: &(impl SkillExecutor + ?Sized), outbox: &mut O, sde: &std::sync::Arc<infinity_sde::Sde>, fences: &O::Fences, char_id: i64, entries: Vec<(i64, i64, i64)>, activate: bool, notify: bool, now: i64, mut progress: super::completion::AdvanceResult, additional: &[i32]) -> Result<super::completion::AdvanceResult, CallError> {
     let current = training_dao::current(tx, char_id).await.map_err(db_err)?.into_iter().map(|r| (r.type_id, (r.level, r.skill_points))).collect();
     let old_queue = queue_dao::list(tx, char_id).await.map_err(db_err)?;
     let rows = save_planned_queue_tx(tx, sde, char_id, entries, activate, now, current).await?;
+    notify_training_started(outbox, char_id, &old_queue, &rows, now);
     let changed = rows != old_queue;
     let previous_queue_changed = progress.queue_changed;
     progress.queue_changed |= changed;
@@ -260,36 +295,37 @@ pub(super) async fn save_settled_queue_tx<O: SkillEffects>(tx: &(impl SkillExecu
 
 async fn save_planned_queue_tx(tx: &(impl SkillExecutor + ?Sized), sde: &std::sync::Arc<infinity_sde::Sde>, char_id: i64, entries: Vec<(i64, i64, i64)>, activate: bool, now: i64, current: HashMap<i32, (i32, i64)>) -> Result<Vec<queue_dao::QueueEntry>, CallError> {
     validate_queue(sde, &entries, &current)?;
-    let attrs = super::runtime::attributes(tx, sde, char_id, now, None).await?;
-    queue_dao::clear(tx, char_id).await.map_err(db_err)?;
-    let mut cursor = activate.then_some(now);
+    let mut attrs = super::runtime::attributes(tx, sde, char_id, now, None).await?;
+    let state = infinity_service::skills::clone_state(tx, char_id).await?;
+    super::alpha::scale_attributes(&mut attrs, state, now);
     let mut rows = Vec::with_capacity(entries.len());
     for (pos, (_, type_id, to_level)) in entries.into_iter().enumerate() {
         let st = skill_type(&sde, type_id as i32);
         let (cur_level, cur_sp) = current.get(&(type_id as i32)).copied().unwrap_or((0, 0));
         let start_sp = if cur_level as i64 == to_level - 1 { cur_sp.max(sp_for_level(st.rank, to_level - 1)) } else { sp_for_level(st.rank, to_level - 1) };
         let dest_sp = sp_for_level(st.rank, to_level);
-        let mut row = queue_dao::QueueEntry { position: pos as i32, type_id: type_id as i32, to_level: to_level as i32, start_sp, dest_sp, start_time: None, end_time: None };
-        if let Some(at) = cursor { cursor = schedule(sde, &mut row, &attrs, at)?; }
+        let row = queue_dao::QueueEntry { position: pos as i32, type_id: type_id as i32, to_level: to_level as i32, start_sp, dest_sp, start_time: None, end_time: None };
         rows.push(row);
     }
+    if activate { super::alpha::validate(sde, state, now, &rows, current.iter().map(|(&id, &(_, sp))| (id, sp)))?; }
+    schedule_queue(sde, &mut rows, &attrs, activate.then_some(now))?;
+    queue_dao::clear(tx, char_id).await.map_err(db_err)?;
     queue_dao::insert_many(tx, char_id, &rows).await.map_err(db_err)?;
     Ok(rows)
 }
 pub async fn save_queue_tx<O: SkillEffects>(tx: &(impl SkillExecutor + ?Sized), outbox: &mut O, sde: &std::sync::Arc<infinity_sde::Sde>, fences: &O::Fences, char_id: i64, entries: Vec<(i64, i64, i64)>, activate: bool, notify: bool, now: i64, mut progress: super::completion::AdvanceResult, additional: &[i32]) -> Result<super::completion::AdvanceResult, CallError> {
     infinity_storage::dao::characters::selection::lock_character(tx, char_id).await.map_err(db_err)?;
     progress.merge(super::completion::advance_tx(tx, outbox, sde, char_id, now).await?);
-    let training = in_training_sp(tx, char_id, now).await?;
-    training_dao::write_skills(tx, char_id, &plan_skills(&[], training)).await.map_err(db_err)?;
+    bank_training_tx(tx, char_id, now).await?;
     save_settled_queue_tx(tx, outbox, sde, fences, char_id, entries, activate, notify, now, progress, additional).await
 }
 
 /// Return without writes when a timeline event needs the full hull settlement.
 /// An event-free queue edit needs no fitting fences or character publication.
-pub async fn try_save_queue_tx(tx: &(impl SkillExecutor + ?Sized), outbox: &mut impl infinity_service::outbox::Notifications, sde: &std::sync::Arc<infinity_sde::Sde>, char_id: i64, entries: Vec<(i64, i64, i64)>, activate: bool, notify: bool, now: i64) -> Result<bool, CallError> {
+pub async fn try_save_queue_tx(tx: &(impl SkillExecutor + ?Sized), outbox: &mut impl super::runtime::SkillEvents, sde: &std::sync::Arc<infinity_sde::Sde>, char_id: i64, entries: Vec<(i64, i64, i64)>, activate: bool, notify: bool, now: i64) -> Result<bool, CallError> {
     infinity_storage::dao::characters::selection::lock_character(tx, char_id).await.map_err(db_err)?;
     let plan = super::timeline::plan_tx(tx, sde, char_id, now).await?;
-    if !plan.events.is_empty() { return Ok(false); }
+    if !plan.events.is_empty() || !plan.training_starts.is_empty() { return Ok(false); }
     let training = plan.queue.first().and_then(|row| {
         Some((row.type_id, points_at(row.start_sp, row.dest_sp, row.start_time?, row.end_time?, now)))
     });
@@ -308,8 +344,24 @@ pub async fn try_save_queue_tx(tx: &(impl SkillExecutor + ?Sized), outbox: &mut 
         if let Some((_, banked)) = current.get_mut(&skill) { *banked = (*banked).max(points); }
     }
     let rows = save_planned_queue_tx(tx, sde, char_id, entries, activate, now, current).await?;
+    notify_training_started(outbox, char_id, &plan.queue, &rows, now);
     super::completion::finish_queue_edit_tx(tx, outbox, char_id, &rows, notify || plan.queue_changed).await?;
     Ok(true)
+}
+
+/// Retiming the same active skill is not a new start; resuming a paused or
+/// zero-rate interval is. Future queued intervals are emitted by timeline settlement.
+pub(super) fn notify_training_started(outbox: &mut impl super::runtime::SkillEvents, char_id: i64, before: &[queue_dao::QueueEntry], after: &[queue_dao::QueueEntry], at: i64) {
+    let active = |rows: &[queue_dao::QueueEntry]| rows.first().and_then(|row| {
+        let start = row.start_time?;
+        let end = row.end_time?;
+        (start <= at && end > start && end > at).then_some((row.type_id, row.to_level, start))
+    });
+    if let Some((type_id, level, start)) = active(after) {
+        if active(before).map(|(type_id, level, _)| (type_id, level)) != Some((type_id, level)) {
+            outbox.skill_training_started(char_id, type_id, level, start);
+        }
+    }
 }
 
 pub fn queue_value(rows: &[infinity_storage::dao::skills::queue::QueueEntry]) -> Value {

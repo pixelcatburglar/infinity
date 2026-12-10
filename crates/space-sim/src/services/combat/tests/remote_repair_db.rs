@@ -194,7 +194,7 @@ async fn run_remote_repair(effect_id: i32, layer: usize, interrupt: bool) {
         assert_eq!(target_db_before.iter().find(|row| row.attribute_id == resistance).map(|row| row.value), Some(0.5));
         let args = [Value::Int(f.module), Value::str(effect_name), Value::Int(f.victim), Value::Int(1)];
         let kwargs = Value::Dict(vec![]);
-        let call = Call { service: "dogmaIM", method: "Activate", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+        let call = Call { request: None, service: "dogmaIM", method: "Activate", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
         assert!(crate::services::dogma::dispatch(&mut client, &call).await.is_err(), "unlocked target must be refused");
         state().targets.entry(f.source).or_default().insert(f.victim);
         assert!(crate::services::dogma::dispatch(&mut client, &call).await.is_ok());

@@ -38,21 +38,24 @@ pub async fn extract_escape_ship(
     Ok(ex.execute("UPDATE game.items SET location_id = $3, flag_id = 0, x = $4, y = $5, z = $6 WHERE item_id = $1 AND location_id = $2 AND flag_id = $7 AND type_id = $8 AND owner_id = $9 AND singleton AND quantity = 1 AND jump_clone_id IS NULL", &[&candidate, &host, &system, &position[0], &position[1], &position[2], &FLAG_FRIGATE_ESCAPE_BAY, &type_id, &owner]).await? == 1)
 }
 
-/// Loaded charges in the remaining physical ship closure, after actor writes settle.
+/// Loaded charges and exact binding identity in the remaining physical ship closure,
+/// after actor writes settle; dropped stacks must preserve this identity.
 pub struct LossCharge {
     pub ship: i64,
     pub flag: i32,
     pub type_id: i32,
     pub quantity: i64,
+    pub binding_owner: Option<i64>,
 }
 
 pub async fn loss_charges(ex: &(impl Executor + ?Sized), ships: &[i64]) -> Result<Vec<LossCharge>, crate::Error> {
     Ok(ex.query(
-        "SELECT ship_id, flag_id, type_id, quantity FROM game.module_charges WHERE ship_id = ANY($1) ORDER BY ship_id, flag_id, type_id",
+        "SELECT ship_id, flag_id, type_id, quantity, binding_owner FROM game.module_charges WHERE ship_id = ANY($1) ORDER BY ship_id, flag_id, type_id",
         &[&ships],
     ).await?.iter().map(|row| LossCharge {
         ship: row.get("ship_id"), flag: row.get("flag_id"),
         type_id: row.get("type_id"), quantity: row.get("quantity"),
+        binding_owner: row.get("binding_owner"),
     }).collect())
 }
 

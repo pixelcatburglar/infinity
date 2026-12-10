@@ -41,8 +41,8 @@ pub(crate) struct WarInterval {
 /// a character, and a deleted character keeps its historical identity.
 #[derive(Clone, Debug)]
 pub(crate) enum OwnerKind {
-    Character { character: i64, corporation: i64, alliance: Option<i64>, friendly_fire: bool, security: Arc<SecurityFact> },
-    PlayerCorporation { corporation: i64, alliance: Option<i64>, friendly_fire: bool },
+    Character { character: i64, corporation: i64, alliance: Option<i64>, friendly_fire: infinity_storage::dao::corporations::aggression::Settings, security: Arc<SecurityFact> },
+    PlayerCorporation { corporation: i64, alliance: Option<i64>, friendly_fire: infinity_storage::dao::corporations::aggression::Settings },
     Npc { corporation: i64, component: Option<NpcComponent> },
     Historical { character: i64 },
     /// The hull's item owner is the unowned sentinel. It is not a character,
@@ -265,6 +265,13 @@ impl crate::space::System {
         self.actor_combat.get(&item).is_some_and(|record|
             record.membership_generation == membership && matches!(&record.law, LawSlot::Current { .. }))
     }
+    /// Borrow the confirmed owner facts; held or unavailable law cannot grant legal fire.
+    pub(crate) fn current_law_owner(&self, item: i64) -> Option<&OwnerKind> {
+        match &self.actor_combat.get(&item)?.law {
+            LawSlot::Current { inputs, .. } => Some(&inputs.owner),
+            _ => None,
+        }
+    }
 
     /// Hold the current records named by `scope`. Prior inputs stay with the
     /// claim so a refused mutation can put them back. The caller is outside
@@ -304,7 +311,10 @@ impl crate::space::System {
         if self.incarnation() != incarnation { return false; }
         let Some(record) = self.actor_combat.get_mut(&item) else { return false };
         if record.membership_generation != membership { return false; }
-        record.law.install(token, inputs)
+        let (corporation,alliance)=crate::services::crimewatch::law::ball_affiliation(&inputs.owner);
+        let installed=record.law.install(token, inputs);
+        if installed {self.refresh_skyhook_affiliation(item,corporation,alliance);}
+        installed
     }
 
     /// Bind confirmed cold inputs onto a record that has no confirmed law yet.

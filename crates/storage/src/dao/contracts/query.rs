@@ -11,7 +11,7 @@ fn arg<T: ToSql + Sync + Send + 'static>(params: &mut Vec<Box<dyn ToSql + Sync +
 }
 async fn run(ex: &(impl Executor + ?Sized), sql: &str, params: &[Box<dyn ToSql + Sync + Send>], order: &str) -> Result<Vec<Contract>, Error> {
     let refs: Vec<&(dyn ToSql + Sync)> = params.iter().map(|p| p.as_ref() as &(dyn ToSql + Sync)).collect();
-    Ok(ex.query(&format!("{CONTRACT_SELECT} WHERE {sql} {order}"), &refs).await?.iter().map(Contract::from_row).collect())
+    ex.query(&format!("{CONTRACT_SELECT} WHERE {sql} {order}"), &refs).await?.iter().map(Contract::from_row).collect()
 }
 
 pub struct Search {
@@ -29,7 +29,13 @@ pub async fn search(ex: &(impl Executor + ?Sized), f: Search) -> Result<(Vec<Con
     else if f.kind != f.all { sql += &format!(" AND c.type = {}", arg(&mut params, f.kind as i32)); }
     if let Some(issuer) = f.issuer { sql += &format!(" AND (CASE WHEN c.for_corp THEN c.issuer_corp_id ELSE c.issuer_id END) = {}", arg(&mut params, issuer)); }
     for (v, (column, op)) in f.bounds.into_iter().zip([("price", ">="), ("price", "<="), ("reward", ">="), ("reward", "<="), ("collateral", ">="), ("collateral", "<="), ("volume", ">="), ("volume", "<=")]) {
-        if let Some(v) = v { sql += &format!(" AND c.{column} {op} {}", arg(&mut params, v)); }
+        if let Some(v) = v {
+            let p = if column == "volume" { arg(&mut params, v) } else {
+                let amount = infinity_core::isk::IskAmount::from_isk(v).map_err(|e| crate::Error::Progress(e.into()))?;
+                format!("{}::text::numeric", arg(&mut params, amount.decimal()))
+            };
+            sql += &format!(" AND c.{column} {op} {p}");
+        }
     }
     if let Some(text) = f.description { sql += &format!(" AND (c.title ILIKE {p} OR c.description ILIKE {p})", p = arg(&mut params, format!("%{}%", text.trim()))); }
     if f.exclude_multiple { sql += " AND (SELECT count(*) FROM game.contract_items ci WHERE ci.contract_id = c.contract_id AND ci.in_crate) <= 1"; }
@@ -40,7 +46,7 @@ pub async fn search(ex: &(impl Executor + ?Sized), f: Search) -> Result<(Vec<Con
     let refs: Vec<&(dyn ToSql + Sync)> = params.iter().map(|p| p.as_ref() as &(dyn ToSql + Sync)).collect();
     let started = std::time::Instant::now();
     let order = format!("ORDER BY {column} {dir}, c.contract_id");
-    let found = ex.query(&format!("{CONTRACT_SELECT} WHERE {sql} {order}"), &refs).await?.iter().map(Contract::from_row).collect();
+    let found = ex.query(&format!("{CONTRACT_SELECT} WHERE {sql} {order}"), &refs).await?.iter().map(Contract::from_row).collect::<Result<Vec<_>, _>>()?;
     Ok((found, started))
 }
 

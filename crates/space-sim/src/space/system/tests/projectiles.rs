@@ -30,7 +30,7 @@ fn channel() -> (std::sync::mpsc::Sender<Option<MissileImpact>>,
 #[test]
 fn profile_rejects_invalid_stats_and_raw() {
     crate::tests::init_config();
-    let stats = |max: [f64; 3], resonance: [[f64; 4]; 3]| ShipStats { max, resonance, shield_tau_ms: 0.0 };
+    let stats = |max: [f64; 3], resonance: [[f64; 4]; 3]| ShipStats { max, resonance, shield_tau_ms: 0.0, shield_uniformity: 1.0 };
     assert!(DamageableProjectile::from_stats(stats([0.0; 3], [[1.0; 4]; 3])).is_none());
     assert!(DamageableProjectile::from_stats(stats([0.0, 0.0, f64::INFINITY], [[1.0; 4]; 3])).is_none());
     assert!(DamageableProjectile::from_stats(stats([0.0, 0.0, 100.0],
@@ -193,7 +193,7 @@ fn online(s: &System, character: i64, corporation: i64)
     -> tokio::sync::mpsc::UnboundedReceiver<(String, Vec<marshal::Value>)> {
     let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
     s.registry.register_pilot(character, tx);
-    s.registry.set_online_session(character, Some(infinity_core::session::OnlineSession {
+    s.registry.set_online_session(character, Some(infinity_core::session::OnlineSession { corp_account_key: None,
         character_id: character, user_id: None, session_id: character, ship_id: None,
         station_id: None, system_id: Some(0), corporation_id: Some(corporation),
         alliance_id: None, faction_id: None, fleet_id: None, role: 0, corporation_role: 0,

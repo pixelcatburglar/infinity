@@ -28,11 +28,11 @@ use crate::{db::Db};
         let args = vec![Value::unicode(name.clone()), Value::Int(race), Value::Int(FALLBACK_BLOODLINE_ID),
             Value::Int(1), Value::None, appearance.clone(), portrait.clone(), Value::Int(school_id)];
         let invalid = vec![Value::unicode("!")];
-        let invalid_call = Call { service: "charUnboundMgr", method: "CreateCharacterWithDoll", args: &invalid, kwargs: &kwargs, bound: false, bind_params: None };
+        let invalid_call = Call { request: None, service: "charUnboundMgr", method: "CreateCharacterWithDoll", args: &invalid, kwargs: &kwargs, bound: false, bind_params: None };
         assert!(matches!(crate::services::dispatch(&mut c, &invalid_call).await,
             Err(CallError::User { msg, .. }) if msg == messages::MSG_CHAR_NAME_INVALID));
         assert!(test_db.query("SELECT character_id FROM game.characters WHERE user_id=$1", &[&account]).await.unwrap().is_empty());
-        let call = Call { service: "charUnboundMgr", method: "CreateCharacterWithDoll", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+        let call = Call { request: None, service: "charUnboundMgr", method: "CreateCharacterWithDoll", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
         let char_id = crate::services::dispatch(&mut c, &call).await.unwrap().as_int().unwrap();
         let row = test_db.query_one("SELECT name, race_id, school_id, station_id, appearance, portrait, ship_id FROM game.characters WHERE character_id=$1 AND user_id=$2", &[&char_id, &account]).await.unwrap();
         assert_eq!(row.get::<_, String>("name"), name);
@@ -53,7 +53,7 @@ use crate::{db::Db};
         assert!(characters::selection::selected_and_logon(&test_db, char_id, -account).await.unwrap().is_none());
         assert!(!test_db.query_one("SELECT observed_logon_at IS NOT NULL AS logged_on FROM game.characters WHERE character_id=$1", &[&char_id]).await.unwrap().get::<_, bool>("logged_on"));
         let select_args = vec![Value::Int(char_id)];
-        let select = Call { service: "charUnboundMgr", method: "SelectCharacterID", args: &select_args, kwargs: &kwargs, bound: false, bind_params: None };
+        let select = Call { request: None, service: "charUnboundMgr", method: "SelectCharacterID", args: &select_args, kwargs: &kwargs, bound: false, bind_params: None };
         crate::services::dispatch(&mut c, &select).await.unwrap();
         assert!(test_db.query_one("SELECT observed_logon_at IS NOT NULL AS logged_on FROM game.characters WHERE character_id=$1", &[&char_id]).await.unwrap().get::<_, bool>("logged_on"));
         let ship = c.session.int("shipid").unwrap();

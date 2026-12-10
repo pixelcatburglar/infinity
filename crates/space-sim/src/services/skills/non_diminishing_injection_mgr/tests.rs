@@ -29,13 +29,13 @@ async fn rpc_reads_active_overrides_and_defaults_without_materializing_expiry() 
     }
     let before = fingerprint(&db, f.character).await;
     let kwargs = Value::None;
-    let call = Call { service: "nonDiminishingInjectionMgr", method: "GetAvailableNonDiminishingInjections", args: &[], kwargs: &kwargs, bound: false, bind_params: None };
+    let call = Call { request: None, service: "nonDiminishingInjectionMgr", method: "GetAvailableNonDiminishingInjections", args: &[], kwargs: &kwargs, bound: false, bind_params: None };
     let value = dispatch(&mut c, &call).await.expect("handled").unwrap_or_else(|_| panic!("credit RPC failed"));
     assert_eq!(value.as_int(), Some(default + 2));
     assert_eq!(value.as_int(), Some(trading::available_credits(&db, &c.sde, f.character, now).await.unwrap_or_else(|_| panic!("credit read failed"))));
     assert_eq!(fingerprint(&db, f.character).await, before);
     assert!(c.outbox.is_empty());
-    let other = Call { service: "nonDiminishingInjectionMgr", method: "Other", args: &[], kwargs: &kwargs, bound: false, bind_params: None };
+    let other = Call { request: None, service: "nonDiminishingInjectionMgr", method: "Other", args: &[], kwargs: &kwargs, bound: false, bind_params: None };
     assert!(dispatch(&mut c, &other).await.is_none());
     fixture::cleanup(&db, f).await.unwrap();
 }
@@ -49,7 +49,7 @@ async fn empty_session_bypasses_market_lock_and_full_dispatch_returns_zero() {
     let (mut c, _peer) = client(db.clone(), f.character).await;
     let before = fingerprint(&db, f.character).await;
     let kwargs = Value::None;
-    let call = Call { service: "nonDiminishingInjectionMgr", method: "GetAvailableNonDiminishingInjections", args: &[], kwargs: &kwargs, bound: false, bind_params: None };
+    let call = Call { request: None, service: "nonDiminishingInjectionMgr", method: "GetAvailableNonDiminishingInjections", args: &[], kwargs: &kwargs, bound: false, bind_params: None };
     c.session = infinity_core::session::Session::new(1);
     assert!(!c.session.attributes().any(|(key, _)| key == "charid"));
     let lock = infinity_economy::market::lock().await;
@@ -60,7 +60,7 @@ async fn empty_session_bypasses_market_lock_and_full_dispatch_returns_zero() {
     assert!(c.session.attributes().any(|(key, value)| key == "charid" && *value == Value::None));
     let reply = tokio::time::timeout(std::time::Duration::from_secs(2), dispatch(&mut c, &call)).await.expect("cleared session waited for market lock").expect("handled").unwrap();
     assert_eq!(reply, Value::Int(0));
-    let other = Call { service: "nonDiminishingInjectionMgr", method: "Other", args: &[], kwargs: &kwargs, bound: false, bind_params: None };
+    let other = Call { request: None, service: "nonDiminishingInjectionMgr", method: "Other", args: &[], kwargs: &kwargs, bound: false, bind_params: None };
     assert!(dispatch(&mut c, &other).await.is_none());
     drop(lock);
     assert_eq!(fingerprint(&db, f.character).await, before);
@@ -85,7 +85,7 @@ async fn character_switches_refresh_credits_and_invalid_identities_still_fail() 
     let before_first = fingerprint(&db, first.character).await;
     let before_second = fingerprint(&db, second.character).await;
     let kwargs = Value::None;
-    let call = Call { service: "nonDiminishingInjectionMgr", method: "GetAvailableNonDiminishingInjections", args: &[], kwargs: &kwargs, bound: false, bind_params: None };
+    let call = Call { request: None, service: "nonDiminishingInjectionMgr", method: "GetAvailableNonDiminishingInjections", args: &[], kwargs: &kwargs, bound: false, bind_params: None };
     for (identity, expected) in [(Value::Int(first.character), 2), (Value::None, 0), (Value::Int(first.character), 2), (Value::None, 0), (Value::Int(second.character), 5)] {
         c.session.apply(vec![("charid", identity)]);
         assert_eq!(dispatch(&mut c, &call).await.expect("handled").unwrap(), Value::Int(expected));

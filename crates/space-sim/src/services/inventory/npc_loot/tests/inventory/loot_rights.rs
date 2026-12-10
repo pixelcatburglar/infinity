@@ -209,7 +209,9 @@ async fn persistent_take_commit_publishes_suspect_and_rollback_settles() {
                 "a committed unauthorized take publishes the frozen suspect deadline, got {suspect:?}");
             // A rights-less in-scene caller's real `CmdAbandonLoot` refuses;
             // the corp-sharing holder's same call abandons for everyone.
-            let abandon = infinity_service::call::Call { service: "beyonce", method: "CmdAbandonLoot",
+            f.world.register_pilot(taker, f.client.notify_tx.clone());
+            f.world.set_online_session(taker, infinity_core::session::OnlineSession::from_session(&f.client.session));
+            let abandon = infinity_service::call::Call { request: None, service: "beyonce", method: "CmdAbandonLoot",
                 args: &[Value::list([Value::Int(root)])], kwargs: &none, bound: false, bind_params: None };
             assert!(dispatch(&mut f.client, &abandon).await.is_err(),
                 "a rights-less caller cannot abandon");
@@ -220,6 +222,8 @@ async fn persistent_take_commit_publishes_suspect_and_rollback_settles() {
                 crate::handshake::Login { user_id: 1, user_name: "test".into(), role: 0, client_id: 2, session_id: 2, language_id: "EN".into() }).await;
             mate_client.session.apply(vec![("charid", Value::Int(mate.character)), ("corpid", Value::Int(corp)),
                 ("shipid", Value::Int(mate_ship)), ("solarsystemid", Value::Int(f.system)), ("solarsystemid2", Value::Int(f.system))]);
+            f.world.register_pilot(mate.character, mate_client.notify_tx.clone());
+            f.world.set_online_session(mate.character, infinity_core::session::OnlineSession::from_session(&mate_client.session));
             dispatch(&mut mate_client, &abandon).await
                 .unwrap_or_else(|e| panic!("a shared rights holder abandons: {e:?}"));
             // The abandoned flag keeps the same take free for the stranger.
@@ -358,7 +362,7 @@ async fn persistent_take_commit_publishes_suspect_and_rollback_settles() {
             assert_eq!(fitted_checked.admitted, [true, false]);
             let bind = Value::Tuple(vec![Value::Int(f.system), Value::Int(i64::from(infinity_core::consts::GROUP_SOLAR_SYSTEM))]);
             let kwargs = Value::Dict(vec![]);
-            let contents = dispatch(&mut f.client, &Call { service: "invbroker", method: "GetContainerContents",
+            let contents = dispatch(&mut f.client, &Call { request: None, service: "invbroker", method: "GetContainerContents",
                 args: &[Value::Int(nested_ship), Value::Int(f.system)], kwargs: &kwargs, bound: true, bind_params: Some(&bind) }).await.unwrap();
             assert!(contents.items().unwrap().iter().any(|row| field(row, "itemID").and_then(|value| value.as_int()) == Some(ship_cargo)));
             assert!(contents.items().unwrap().iter().any(|row| field(row, "itemID").and_then(|value| value.as_int()) == Some(fitted)));

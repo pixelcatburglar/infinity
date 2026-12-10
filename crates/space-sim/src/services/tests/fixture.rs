@@ -1,7 +1,9 @@
 //! Isolated database rows and celestial-clear placement for service tests.
 use crate::db::Db;
 use infinity_storage::Error;
-
+#[cfg(any(feature = "tests-ships", feature = "tests-gateway"))]
+pub(crate) mod travel;
+#[cfg(any(feature = "tests-content", feature = "tests-social"))] pub(in crate::services) mod skills; #[cfg(all(feature = "tests-content", feature = "tests-services", any(feature = "tests-gateway", all(feature = "tests-combat", feature = "tests-ships"))))] pub(in crate::services) mod combat; #[cfg(feature = "tests-content")] pub(in crate::services) mod identity; #[cfg(any(feature = "tests-economy", feature = "tests-social"))] pub(in crate::services) mod mining; #[cfg(any(feature = "tests-content", feature = "tests-social"))] pub(in crate::services) mod scanning;
 #[cfg(feature = "tests-effects")]
 pub(in crate::services) async fn resident_module_condition(
     world: &crate::space::World, system: i64, ship: i64, module: i64,
@@ -19,17 +21,18 @@ use std::{future::Future, pin::Pin};
 #[cfg(any(feature = "tests-lua", feature = "tests-gateway", feature = "tests-content", feature = "tests-combat", feature = "tests-economy", feature = "tests-storage", feature = "tests-social", feature = "tests-slash", feature = "tests-runtime", feature = "tests-ships", feature = "tests-space", feature = "tests-effects"))]
 pub(crate) fn install_required_killmark_content(root: &std::path::Path) {
     let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("lua");
-    std::fs::create_dir_all(root.join("content/auto_killmarks/data")).unwrap();
-    std::fs::create_dir_all(root.join("content/ship_loss/data")).unwrap();
-    std::fs::create_dir_all(root.join("content/alliance_governance/data")).unwrap();
-    for path in ["auto_killmarks.lua", "content/auto_killmarks/policy.lua", "content/auto_killmarks/data/policy.json",
+    for package in ["auto_killmarks", "ship_loss", "alliance_governance", "corporation_standings", "sovereignty_indices"] {
+        std::fs::create_dir_all(root.join("content").join(package).join("data")).unwrap();
+    }
+    for path in ["auto_killmarks.lua", "sovereignty_indices.lua", "content/auto_killmarks/policy.lua", "content/auto_killmarks/data/policy.json",
         "ship_loss.lua", "content/ship_loss/policy.lua", "content/ship_loss/data/policy.json",
-        "alliance_governance.lua", "content/alliance_governance/policy.lua", "content/alliance_governance/data/policy.json"] {
+        "alliance_governance.lua", "content/alliance_governance/policy.lua", "content/alliance_governance/data/policy.json",
+        "content/corporation_standings/policy.lua", "content/corporation_standings/data/policy.json", "content/sovereignty_indices/policy.lua", "content/sovereignty_indices/data/policy.json"] {
         std::fs::copy(source.join(path), root.join(path)).unwrap();
     }
 }
 
-#[cfg(any(feature = "tests-combat", feature = "tests-ships", feature = "tests-services", feature = "tests-slash", feature = "tests-effects", feature = "tests-social", feature = "tests-economy", feature = "tests-content"))]
+#[cfg(any(feature = "tests-combat", feature = "tests-ships", feature = "tests-services", feature = "tests-slash", feature = "tests-effects", feature = "tests-social", feature = "tests-economy", feature = "tests-content", feature = "tests-runtime"))]
 pub(in crate::services) async fn start_content_host(config: &infinity_config::Config, db: &Db, sde: &std::sync::Arc<infinity_sde::Sde>, world: &std::sync::Arc<crate::space::World>) {
     let hub = crate::chat::Hub::new("test", db.clone(), world.clone());
     crate::lua::initialize_content(&config.lua, db, sde).await.unwrap();
@@ -37,8 +40,8 @@ pub(in crate::services) async fn start_content_host(config: &infinity_config::Co
 }
 
 /// Organization RPC scenarios use the production Lua startup and authored package.
-#[cfg(any(feature = "tests-social", feature = "tests-economy", feature = "tests-content"))]
-pub(in crate::services) async fn organization_content(db: &Db, sde: &std::sync::Arc<infinity_sde::Sde>, world: &std::sync::Arc<crate::space::World>) {
+#[cfg(any(feature = "tests-social", feature = "tests-economy", feature = "tests-content", feature = "tests-runtime"))]
+pub(crate) async fn organization_content(db: &Db, sde: &std::sync::Arc<infinity_sde::Sde>, world: &std::sync::Arc<crate::space::World>) {
     static START: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
     let _start = START.lock().await;
     if crate::lua::enabled() {
@@ -48,7 +51,7 @@ pub(in crate::services) async fn organization_content(db: &Db, sde: &std::sync::
     let root = std::env::temp_dir().join(format!("organization-content-{}", crate::handshake::random_u64()));
     std::fs::create_dir_all(&root).unwrap();
     install_required_killmark_content(&root);
-    let mut config = infinity_config::Config::default();
+    let mut config = infinity_config::Config::load(std::mem::size_of::<crate::dao::mining_ledger::progress::ProgressLog>()).unwrap();
     config.lua.scripts_dir = root.to_string_lossy().into_owned();
     start_content_host(&config, db, sde, world).await;
     std::fs::remove_dir_all(root).unwrap();
@@ -61,7 +64,7 @@ pub(in crate::services) async fn native_drop_item(client: &mut crate::client::Cl
     let kwargs = Value::None;
     let params = Value::tuple([Value::Int(system), Value::Int(i64::from(infinity_core::consts::GROUP_SOLAR_SYSTEM))]);
     let args = [Value::list([Value::tuple([Value::Int(id), Value::Int(1)])]), Value::None, Value::Int(0)];
-    let call = infinity_service::call::Call { service: "ship", method: "Drop", args: &args, kwargs: &kwargs, bound: true, bind_params: Some(&params) };
+    let call = infinity_service::call::Call { request: None, service: "ship", method: "Drop", args: &args, kwargs: &kwargs, bound: true, bind_params: Some(&params) };
     let value = crate::services::ship::dispatch(client, &call).await.expect("ship must handle Drop").unwrap_or_else(|error| panic!("ship.Drop source {id} failed: {error:?}"));
     let Value::Dict(rows) = &value else { panic!("ship.Drop source {id} returned an invalid result: {value:?}") };
     let [(source, Value::List(dropped))] = rows.as_slice() else { panic!("ship.Drop source {id} returned an invalid item result: {value:?}") };
@@ -72,7 +75,7 @@ pub(in crate::services) async fn native_drop_item(client: &mut crate::client::Cl
 
 /// Park clear of deploy exclusions and massive collision spheres, retaining
 /// the same pilot, ship and system for deployment and nearby towing.
-#[cfg(any(feature = "tests-ships", feature = "tests-effects"))]
+#[cfg(any(feature = "tests-ships", feature = "tests-effects", feature = "tests-combat"))]
 pub(in crate::services) async fn park_clear_for_depot(world: &crate::space::World, sde: &std::sync::Arc<infinity_sde::Sde>, system: i64, ship: i64) {
     use infinity_core::consts::{GROUP_CONTROL_TOWER, GROUP_MOBILE_HOMES, GROUP_STARGATE, GROUP_STATION};
     let sde = sde.clone();
@@ -125,15 +128,15 @@ pub(in crate::services) fn fighter_carrier_type(
 }
 
 #[cfg(any(feature = "tests-combat", feature = "tests-ships"))]
-pub(in crate::services) async fn start_killmark_host(root: &std::path::Path, db: &Db, sde: &std::sync::Arc<infinity_sde::Sde>, world: &std::sync::Arc<crate::space::World>) {
+pub(crate) async fn start_killmark_host(root: &std::path::Path, db: &Db, sde: &std::sync::Arc<infinity_sde::Sde>, world: &std::sync::Arc<crate::space::World>) {
     install_required_killmark_content(root);
-    let mut config = infinity_config::Config::default();
+    let mut config = infinity_config::Config::load(crate::progress::mining_record_size()).expect("loading test content configuration");
     config.lua.enabled = true;
     config.lua.scripts_dir = root.to_string_lossy().into_owned();
     start_content_host(&config, db, sde, world).await;
 }
 
-#[cfg(any(feature = "tests-combat", feature = "tests-ships"))]
+#[cfg(any(feature = "tests-combat", feature = "tests-ships", feature = "tests-social"))]
 pub(in crate::services) async fn cleanup_loss_debris(
     db: &Db, ship: i64, world: Option<(&crate::space::World, i64)>,
 ) -> Result<(), Error> {
@@ -158,7 +161,7 @@ pub(in crate::services) async fn cleanup_loss_debris(
 }
 
 #[cfg(any(feature = "tests-combat", feature = "tests-ships"))]
-pub(in crate::services) fn loss_report_quantities(blob: &str, include_destroyed: bool) -> std::collections::BTreeMap<i32, i64> {
+pub(crate) fn loss_report_quantities(blob: &str, include_destroyed: bool) -> std::collections::BTreeMap<i32, i64> {
     let mut result = std::collections::BTreeMap::new();
     for item in blob.split("<i ").skip(1) {
         let fields = item.split('>').next().unwrap();
@@ -259,8 +262,8 @@ pub(in crate::services) async fn recovery_custody(db: &Db, owner: i64, station: 
 }
 
 pub(crate) async fn cleanup_progress(tx: &crate::db::Transaction<'_>, owner_ids: &[i64], subject_ids: &[i64]) -> Result<(), Error> {
-    tx.execute("DELETE FROM game.progress_deliveries WHERE event_id IN (SELECT event_id FROM game.progress_events WHERE subject_character_id = ANY($2) OR (kind = 'WalletChanged' AND (payload->'WalletChanged'->>'owner_id')::bigint = ANY($1)) OR (kind IN ('DamageApplied', 'RemoteRepairApplied', 'WarpScrambleApplied') AND (payload->kind->'target'->>'character_id')::bigint = ANY($2)))", &[&owner_ids, &subject_ids]).await?;
-    tx.execute("DELETE FROM game.progress_events WHERE subject_character_id = ANY($2) OR (kind = 'WalletChanged' AND (payload->'WalletChanged'->>'owner_id')::bigint = ANY($1)) OR (kind IN ('DamageApplied', 'RemoteRepairApplied', 'WarpScrambleApplied') AND (payload->kind->'target'->>'character_id')::bigint = ANY($2))", &[&owner_ids, &subject_ids]).await?;
+    tx.execute("DELETE FROM game.progress_deliveries WHERE event_id IN (SELECT event_id FROM game.progress_events WHERE subject_character_id = ANY($2) OR (kind = 'WalletChanged' AND (payload->'WalletChanged'->>'owner_id')::bigint = ANY($1)) OR (kind IN ('DamageApplied', 'RemoteRepairApplied', 'WarpScrambleApplied', 'CombatActionsApplied') AND (payload->kind->'target'->>'character_id')::bigint = ANY($2)))", &[&owner_ids, &subject_ids]).await?;
+    tx.execute("DELETE FROM game.progress_events WHERE subject_character_id = ANY($2) OR (kind = 'WalletChanged' AND (payload->'WalletChanged'->>'owner_id')::bigint = ANY($1)) OR (kind IN ('DamageApplied', 'RemoteRepairApplied', 'WarpScrambleApplied', 'CombatActionsApplied') AND (payload->kind->'target'->>'character_id')::bigint = ANY($2))", &[&owner_ids, &subject_ids]).await?;
     Ok(())
 }
 
@@ -269,7 +272,7 @@ pub(crate) async fn cleanup_progress(tx: &crate::db::Transaction<'_>, owner_ids:
 pub(crate) async fn cleanup_entity_progress(tx: &crate::db::Transaction<'_>, entities: &[(i64, String)]) -> Result<Vec<String>, Error> {
     let mut ids_all = Vec::new();
     for (item, incarnation) in entities {
-        let rows = tx.query("SELECT event_id::text AS id FROM game.progress_events WHERE subject_character_id IS NULL AND kind IN ('DamageApplied', 'RemoteRepairApplied', 'WarpScrambleApplied') AND (payload->kind->'target'->>'item_id')::bigint=$1 AND payload->kind->'target'->'incarnation'=$2::text::jsonb", &[item, incarnation]).await?;
+        let rows = tx.query("SELECT event_id::text AS id FROM game.progress_events WHERE subject_character_id IS NULL AND kind IN ('DamageApplied', 'RemoteRepairApplied', 'WarpScrambleApplied', 'CombatActionsApplied') AND (payload->kind->'target'->>'item_id')::bigint=$1 AND payload->kind->'target'->'incarnation'=$2::text::jsonb", &[item, incarnation]).await?;
         let ids: Vec<String> = rows.iter().map(|row| row.get("id")).collect();
         tx.execute("DELETE FROM game.progress_deliveries WHERE event_id::text=ANY($1)", &[&ids]).await?;
         let deleted = tx.execute("DELETE FROM game.progress_events WHERE event_id::text=ANY($1)", &[&ids]).await?;
@@ -337,7 +340,6 @@ pub(in crate::services) fn assert_division_by_zero(result: Result<(), infinity_s
     }
 }
 
-
 #[cfg(feature = "tests-content")]
 pub(in crate::services) async fn seed_mission(db: &Db, sde: &infinity_sde::Sde, character: i64, agent: i64, station: i64, system: i64, mission: i32, arc: i64) -> Result<(), Error> {
     let cargo_type = market_type_ids(sde).next().expect("dedicated SDE must contain a published tradable market type");
@@ -360,7 +362,6 @@ pub(in crate::services) async fn clear_cargo_stack(db: &Db, character: i64) -> R
 pub(in crate::services) async fn store_purchase_count(db: &Db, account: i64, offer: i32) -> Result<i64, Error> {
     Ok(db.query_one("SELECT count(*) AS count FROM game.store_purchases WHERE user_id = $1 AND offer_id = $2", &[&account, &offer]).await?.get("count"))
 }
-
 
 #[cfg(any(feature = "tests-effects", feature = "tests-combat", feature = "tests-ships", feature = "tests-inventory", feature = "tests-skills", feature = "tests-economy", feature = "tests-social", feature = "tests-content", feature = "tests-slash", feature = "tests-services", feature = "tests-space", feature = "tests-lua", feature = "tests-runtime"))]
 pub(in crate::services) async fn remaining(db: &Db, f: Fixture) -> Result<i64, Error> {
@@ -445,6 +446,7 @@ pub(crate) fn cleanup<'a>(db: &'a Db, fixture: Fixture) -> Pin<Box<dyn Future<Ou
         tx.execute("DELETE FROM game.skills WHERE character_id = $1", &[&fixture.character]).await?;
         tx.execute("DELETE FROM game.bill_autopay WHERE owner_id = $1", &[&fixture.character]).await?;
         tx.execute("DELETE FROM game.bills WHERE debtor_id = $1 OR creditor_id = $1", &[&fixture.character]).await?;
+        tx.execute("DELETE FROM game.crate_openings WHERE character_id = $1", &[&fixture.character]).await?;
         tx.execute("DELETE FROM game.items WHERE owner_id = $1", &[&fixture.character]).await?;
         tx.execute("DELETE FROM game.store_purchases WHERE user_id = $1", &[&fixture.account]).await?;
         tx.execute("DELETE FROM game.wallet_journal WHERE account_id IN (SELECT account_id FROM game.wallet_accounts WHERE owner_id = $1)", &[&fixture.character]).await?;
@@ -454,7 +456,6 @@ pub(crate) fn cleanup<'a>(db: &'a Db, fixture: Fixture) -> Pin<Box<dyn Future<Ou
         Ok(())
     }), |(), ()| async move { Ok(()) }).await
 }) }
-
 #[cfg(any(feature = "tests-effects", feature = "tests-combat", feature = "tests-ships", feature = "tests-inventory", feature = "tests-economy", feature = "tests-social", feature = "tests-content", feature = "tests-services"))]
 pub(in crate::services) async fn create_corporation(db: &Db, ceo: i64, station: i64) -> Result<i64, Error> {
     let name = format!("fixture-corporation-{ceo}");
@@ -476,12 +477,11 @@ pub(in crate::services) async fn assign_corporation(db: &Db, character: i64, cor
     Ok(())
 }
 
-#[cfg(any(feature = "tests-ships", feature = "tests-inventory", feature = "tests-economy", feature = "tests-services"))]
+#[cfg(any(feature = "tests-ships", feature = "tests-inventory", feature = "tests-economy", feature = "tests-services", feature = "tests-social"))]
 pub(in crate::services) async fn create_office(db: &Db, office: i64, corporation: i64, station: i64) -> Result<(), Error> {
     infinity_storage::dao::offices::insert(db, office, corporation, station, i64::MAX, 0).await?;
     Ok(())
 }
-
 #[cfg(any(feature = "tests-effects", feature = "tests-combat", feature = "tests-ships", feature = "tests-inventory", feature = "tests-economy", feature = "tests-social", feature = "tests-content", feature = "tests-services"))]
 pub(in crate::services) async fn cleanup_corporation(db: &Db, corporation: i64, members: &[i64], office: i64) -> Result<(), Error> {
     db.transaction(|tx, _: &mut ()| {
@@ -493,6 +493,7 @@ pub(in crate::services) async fn cleanup_corporation(db: &Db, corporation: i64, 
             tx.execute("DELETE FROM game.items WHERE owner_id = $1", &[&corporation]).await?;
             tx.execute("DELETE FROM game.offices WHERE office_id = $1", &[&office]).await?;
             tx.execute("DELETE FROM game.corp_wallets WHERE corporation_id = $1", &[&corporation]).await?;
+            tx.execute("DELETE FROM game.corp_shares WHERE corporation_id = $1", &[&corporation]).await?;
             tx.execute("DELETE FROM game.wallet_journal WHERE account_id IN (SELECT account_id FROM game.wallet_accounts WHERE owner_id = $1)", &[&corporation]).await?;
             tx.execute("DELETE FROM game.wallet_accounts WHERE owner_id = $1", &[&corporation]).await?;
             tx.execute("DELETE FROM game.employment_history WHERE char_id = ANY($1)", &[&members]).await?;
@@ -639,7 +640,7 @@ pub(crate) async fn create_ship(db: &Db, ship_type: i32, location: ShipLocation,
             .map(|spec| (spec.type_id, spec.flag_id, spec.quantity, spec.singleton, spec.online, spec.attributes.to_vec()))
             .collect();
         Box::pin(async move {
-        let account = tx.query_one("INSERT INTO game.accounts (user_name, password_hash, role) VALUES ('ship-fixture-' || nextval('game.accounts_user_id_seq')::text, $1, 0) RETURNING user_id", &[&&b"fixture"[..]]).await?.get("user_id");
+        let account = infinity_storage::dao::accounts::authentication::register(tx, &format!("ship-fixture-{}", tx.query_one("SELECT nextval('game.accounts_user_id_seq') AS id", &[]).await?.get::<_, i64>("id")), b"fixture", 0, 0).await?.user_id;
         let character = tx.query_one("INSERT INTO game.characters (user_id, name, race_id, bloodline_id, gender_id, corporation_id) VALUES ($1, 'ship-fixture-' || nextval('game.characters_character_id_seq')::text, 1, 1, 1, 1) RETURNING character_id", &[&account]).await?.get("character_id");
         let ship = match location {
             #[cfg(any(feature = "tests-effects", feature = "tests-combat", feature = "tests-ships", feature = "tests-slash", feature = "tests-sde"))]
@@ -698,7 +699,7 @@ pub(crate) async fn cleanup_ship(db: &Db, world: Option<&crate::space::World>, f
         tx.execute("DELETE FROM game.skills WHERE character_id = $1", &[&fixture.character]).await?;
         tx.execute("DELETE FROM game.wallet_journal WHERE account_id IN (SELECT account_id FROM game.wallet_accounts WHERE owner_id = $1)", &[&fixture.character]).await?;
         tx.execute("DELETE FROM game.wallet_accounts WHERE owner_id = $1", &[&fixture.character]).await?;
-        tx.execute("DELETE FROM game.items WHERE owner_id = $1 AND item_id = ANY($2)", &[&fixture.character, &ids]).await?;
+        tx.execute("DELETE FROM game.items WHERE owner_id = $1", &[&fixture.character]).await?;
         tx.execute("DELETE FROM game.characters WHERE character_id = $1 AND user_id = $2", &[&fixture.character, &fixture.account]).await?;
         tx.execute("DELETE FROM game.accounts WHERE user_id = $1", &[&fixture.account]).await?;
         Ok(())
@@ -747,7 +748,7 @@ pub(in crate::services) fn assert_consumed(before: &CarriedSnapshot, after: &Car
     assert_eq!((added[0].1, added[0].2.as_str()), (if destroyer.is_some() { 57 } else { 56 }, data.as_str()));
 }
 
-#[cfg(any(feature = "tests-effects", feature = "tests-combat", feature = "tests-social", feature = "tests-economy", feature = "tests-ships", feature = "tests-space", feature = "tests-slash", feature = "tests-services"))]
+#[cfg(any(feature = "tests-effects", feature = "tests-combat", feature = "tests-social", feature = "tests-economy", feature = "tests-ships", feature = "tests-space", feature = "tests-slash", feature = "tests-services", feature = "tests-content"))]
 /// Bind cold law for every character and ship pair. The slice is the original
 /// identity list; it adds no owner policy.
 pub(in crate::services) async fn bind_cold(world: &std::sync::Arc<crate::space::World>, system: i64, ship_type: i32, pairs: &[(i64, i64)]) {
@@ -791,7 +792,7 @@ pub(in crate::services) fn attribute_change_fields(value: &marshal::Value) -> &[
 }
 
 /// X coordinate five kilometres beyond the system's static celestial extent.
-#[cfg(any(feature = "tests-effects", feature = "tests-combat", feature = "tests-ships"))]
+#[cfg(any(feature = "tests-effects", feature = "tests-combat", feature = "tests-ships", feature = "tests-social"))]
 pub(in crate::services) fn space_arena_x(sde: &infinity_sde::Sde, system: i64) -> f64 {
     sde.map.celestials(system)
         .map(|celestial| celestial.x.expect("celestial x") + f64::from(sde.celestial_radius(celestial)))

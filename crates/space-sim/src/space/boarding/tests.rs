@@ -330,7 +330,7 @@ async fn stopped_actor_recovers_committed_boarding_from_loader_and_seeds() {
             assert_eq!(s.combat_phase(old_id), Some(crate::space::combat::CombatPhase::Transition { token: tokens[0] }));
             s.persistent_generation(target_id).unwrap()
         }).await.unwrap();
-        let newer = infinity_core::session::OnlineSession { character_id: owner, user_id: None, session_id: 2,
+        let newer = infinity_core::session::OnlineSession { corp_account_key: None, character_id: owner, user_id: None, session_id: 2,
             ship_id: Some(target_id), station_id: None, system_id: Some(system), corporation_id: Some(1),
             alliance_id: None, faction_id: None, fleet_id: None, role: 0, corporation_role: 0 };
         let (notify_tx, _notify_rx) = mpsc::unbounded_channel();
@@ -614,6 +614,7 @@ async fn same_place_uncloaked_transfer_reconciles_committed_original_frame() {
             token, generation: snapshot.generation, snapshot, facts: Some(facts), bounties: None, scope: transition.scopes.iter().find(|(id, _)| *id == owner).map(|(_, scope)| *scope), expected: None, cloak_until: None,
             admission: (world.admission(system).unwrap(), None),
             direct_jump: false,
+            abyssal: None,
             receipt: Mutex::new(Some(sender)),
         });
         let generation = plan.generation;
@@ -652,6 +653,7 @@ async fn same_place_uncloaked_transfer_reconciles_committed_original_frame() {
             token, generation: snapshot.generation, snapshot: snapshot.clone(), facts: transition.facts.clone(), bounties: None,
             scope: Some(scope), expected: None, cloak_until: None, admission: (world.admission(system).unwrap(), Some(world.admission(dest).unwrap())), receipt: Mutex::new(Some(sender)),
             direct_jump: false,
+            abyssal: None,
         };
         assert!(plan.publish(&world, prepared, snapshot, Vec::new()).await);
         assert!(world.with(system, move |s| s.pilot_ball(owner).is_none()).await.unwrap());

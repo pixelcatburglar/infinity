@@ -14,16 +14,21 @@
 //! scans in one process; leases are not renewed.
 
 mod account;
+pub mod abyssal;
+pub mod achievements;
 mod agency;
 pub mod alert;
 mod alliances;
 mod amplification_matrix;
+mod authentication;
 mod bannedwords;
 mod bills;
 mod bookmarks;
 pub mod bounty;
 mod brawl;
+mod cache;
 pub(crate) mod character;
+pub(crate) mod character_titles;
 pub(crate) mod chat;
 pub mod clones;
 pub(crate) mod combat;
@@ -52,9 +57,11 @@ pub(crate) mod hacking;
 pub mod industry;
 mod insurance;
 pub(crate) mod inventory;
+pub(crate) mod password;
 pub mod ship_cosmetics_mgr;
 mod item_launch;
 pub(crate) mod items;
+pub mod legacy_achievements;
 pub(crate) mod mail;
 pub(crate) mod market;
 pub(crate) mod map;
@@ -62,13 +69,19 @@ mod npe;
 mod offices;
 pub(crate) mod online_status;
 pub(crate) mod mining;
-mod missions;
+pub(crate) mod missions;
 mod planet_mgr;
 pub(crate) mod presence;
+pub mod projects;
 mod repair;
+mod search;
 pub(crate) mod repairable_ship;
 pub mod ship;
 pub mod sovereignty;
+pub mod skyhooks;
+pub mod mercenary_dens;
+pub mod workforce;
+pub mod sov_upgrades;
 #[cfg(all(test, feature = "tests-services"))]
 mod settings_sharing;
 pub mod skill_plans;
@@ -76,6 +89,7 @@ pub mod skills;
 pub mod standings;
 mod slash;
 mod station;
+pub(crate) mod soul_bound;
 pub mod subscriptions;
 mod store;
 mod structure_directory;
@@ -123,6 +137,17 @@ pub fn scheduler_registrations() -> Vec<crate::scheduler::Registration> {
         crate::scheduler::register(ship::deployables::jobs::KIND, ship::deployables::jobs::handle),
         crate::scheduler::register(ship::deployables::jobs::LIFECYCLE_KIND, ship::deployables::jobs::handle_lifecycle),
         crate::scheduler::register(fighters::lifecycle::KIND, fighters::lifecycle::handle),
+        crate::scheduler::register(projects::terminal::EXPIRY_KIND, projects::terminal::handle_expiry),
+        crate::scheduler::register(projects::terminal::FINALIZE, projects::terminal::handle_finalize),
+        crate::scheduler::register(projects::freelance::delivery_job::KIND, projects::freelance::delivery_job::run),
+        sovereignty::jobs::policy_registration(),
+        sovereignty::windows::registration(),
+        sovereignty::windows::boundary::registration(),
+        skyhooks::deadlines::registration(),
+        mercenary_dens::deadlines::registration(),
+        mercenary_dens::activities::registration(),
+        sov_upgrades::deadlines::registration(),
+        exploration::upgrades::registration(),
     ]
 }
 
@@ -215,7 +240,7 @@ async fn bind_object(c: &mut Client, call: &Call<'_>) -> CallResult {
     if let Some([method, args, kwargs]) = call.args.get(1).and_then(|v| v.items()) {
         let method = method.as_text().map(|m| m.into_owned()).unwrap_or_default();
         let args = args.items().map(|a| a.to_vec()).unwrap_or_default();
-        let inner = Call { service: call.service, method: &method, args: &args, kwargs, bound: true, bind_params: Some(&params) };
+        let inner = Call { request: call.request, service: call.service, method: &method, args: &args, kwargs, bound: true, bind_params: Some(&params) };
         ret = Box::pin(dispatch(c, &inner)).await?;
     }
     // Binding the remote ballpark is the client's signal that it is ready for destiny state.
@@ -241,7 +266,8 @@ pub(crate) fn lua_fixed_claimed(call: &Call<'_>) -> bool { fixed::root(call).is_
 
 pub async fn dispatch(c: &mut Client, call: &Call<'_>) -> CallResult {
     // What the retail server answered for this build, where the client cached it.
-    if !crate::lua::sovereignty_claimed(call) {
+    if !crate::lua::sovereignty_claimed(call) && !sov_upgrades::claimed(call)
+        && !(call.service == inventory::INVENTORY && call.method == "ImportExportWithPlanet") {
         if let Some(v) = infinity_content::retail::cached_call(call.service, call.method, call.args) {
             return Ok(v);
         }
@@ -249,11 +275,15 @@ pub async fn dispatch(c: &mut Client, call: &Call<'_>) -> CallResult {
     if call.method != "MachoResolveObject" && call.method != "MachoBindObject" {
         if crate::lua::enabled() {
             if let Some(reply) = crate::lua::dispatch(c, call).await { return reply; }
+        } else if skyhooks::rpc::read_only(call) {
+            return skyhooks::dispatch(c, call).await;
         }
-        if crate::lua::sovereignty_claimed(call) {
+        if crate::lua::sovereignty_claimed(call) || sov_upgrades::claimed(call) {
             return Err(CallError::Internal(anyhow::anyhow!("sovereignty content unavailable")));
         }
         if let Some(reply) = super_weapon::dispatch(c, call).await { return reply; }
+        if let Some(reply) = cache::dispatch(c, call) { return reply; }
+        if let Some(reply) = authentication::dispatch(c, call) { return reply; }
         if let Some(reply) = fixed::root(call) { return reply; }
         if let Some(reply) = chat::root(c, call).await { return reply; }
         if let Some(reply) = station::root(c, call).await { return reply; }
@@ -275,6 +305,8 @@ pub async fn dispatch(c: &mut Client, call: &Call<'_>) -> CallResult {
         ("dogmaIM", _) => dogma::dispatch(c, call).await,
 
         _ => {
+            if let Some(r) = legacy_achievements::dispatch(c, call).await { return r; }
+            if let Some(r) = search::dispatch(c, call).await { return r; }
             if let Some(r) = world_tasks::dispatch(c, call) { return r; }
             if let Some(r) = repairable_ship::dispatch(c, call).await { return r; }
             if let Some(r) = ship_adaption::dispatch(c, call).await { return r; }
@@ -285,6 +317,7 @@ pub async fn dispatch(c: &mut Client, call: &Call<'_>) -> CallResult {
             if let Some(r) = ship_cosmetics_mgr::dispatch(c, call).await { return r; }
             if let Some(r) = ship_stance_mgr::dispatch(c, call).await { return r; }
             if let Some(r) = crates::dispatch(c, call).await { return r; }
+            if let Some(r) = soul_bound::dispatch(c, call).await { return r; }
             if let Some(r) = alert::dispatch(c, call).await { return r; }
             if let Some(r) = event_log::dispatch(c, call).await { return r; }
             if let Some(r) = infinity_social::settings_sharing::dispatch(&c.db, c.login.user_id, call).await { return r; }
@@ -326,9 +359,6 @@ pub async fn dispatch(c: &mut Client, call: &Call<'_>) -> CallResult {
                 return r;
             }
             if let Some(r) = fleets::dispatch(c, call).await {
-                return r;
-            }
-            if let Some(r) = infinity_social::orgs::dispatch(&c.db, &c.session, call).await {
                 return r;
             }
             if let Some(r) = account::dispatch(c, call).await {
@@ -414,6 +444,7 @@ pub async fn dispatch(c: &mut Client, call: &Call<'_>) -> CallResult {
             if let Some(r) = npe::dispatch(c, call).await {
                 return r;
             }
+            if let Some(r) = mail::root(c, call).await { return r; }
             if let Some(r) = infinity_social::mail::dispatch(&infinity_social::mail::runtime::Context { db: &c.db, sde: &c.sde, session: &c.session, runtime: c.world.as_ref(), user_id: c.login.user_id }, call).await {
                 return r;
             }
@@ -455,3 +486,9 @@ mod access_groups_tests;
 #[cfg(all(test, feature = "tests-services"))]
 #[path = "lookup_svc/tests.rs"]
 mod lookup_svc_tests;
+#[cfg(all(test, feature = "tests-social"))]
+#[path = "calendar/tests.rs"]
+mod calendar_tests;
+#[cfg(all(test, feature = "tests-social"))]
+#[path = "orgs/tests.rs"]
+mod orgs_tests;

@@ -138,7 +138,7 @@ async fn projected_headless_session_refreshes_existing_chat_profile() {
     let hub = Hub::new("chat.test", db, world.clone());
     let id = 42;
     let identity = infinity_service::identity::Identity { char_id: id, corp_id: 11, ship_id: None, station_id: Some(60000001), system_id: Some(30000142) };
-    let old = infinity_core::session::OnlineSession { character_id: id, user_id: None, session_id: 0, ship_id: None,
+    let old = infinity_core::session::OnlineSession { corp_account_key: None, character_id: id, user_id: None, session_id: 0, ship_id: None,
         station_id: Some(60000001), system_id: Some(30000142), corporation_id: Some(11), alliance_id: Some(14),
         faction_id: None, fleet_id: None, role: 0, corporation_role: 0 };
     let (pilot_tx, _pilot_rx) = tokio::sync::mpsc::unbounded_channel();

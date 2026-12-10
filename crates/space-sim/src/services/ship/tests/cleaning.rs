@@ -15,7 +15,7 @@ fn slim_stamp(ball: &Ball) -> Option<i64> {
 }
 
 async fn rpc(c: &mut Client, service: &str, method: &str, args: &[Value], bind: &Value) -> CallResult {
-    crate::services::dispatch(c, &Call { service, method, args, kwargs: &Value::None, bound: true, bind_params: Some(bind) }).await
+    crate::services::dispatch(c, &Call { request: None, service, method, args, kwargs: &Value::None, bound: true, bind_params: Some(bind) }).await
 }
 fn refused(result: CallResult) {
     let Err(CallError::User { msg, dict }) = result else { panic!("expected user refusal") };

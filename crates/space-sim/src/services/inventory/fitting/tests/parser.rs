@@ -9,7 +9,7 @@ use marshal::Value;
 
 fn parse_args(args: &[Value]) -> Result<ParsedFit, CallError> {
     let kwargs = Value::Dict(vec![]);
-    parsing::parse(&Call { service: crate::services::inventory::INVENTORY, method: "FitFitting", args, kwargs: &kwargs, bound: true, bind_params: None })
+    parsing::parse(&Call { request: None, service: crate::services::inventory::INVENTORY, method: "FitFitting", args, kwargs: &kwargs, bound: true, bind_params: None })
 }
 
 fn fit_call(ship: i64, ship_type: i64, items: Value, location: i64, kv: Value, cargo: Value, rigs: Value) -> Vec<Value> {

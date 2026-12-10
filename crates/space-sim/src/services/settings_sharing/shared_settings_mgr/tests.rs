@@ -7,7 +7,7 @@ const ITEMS: i32 = 2;
 const BROADCAST: i32 = 3;
 async fn rpc(client: &mut Client, method: &str, args: &[Value]) -> CallResult {
     let kwargs = Value::Dict(vec![]);
-    crate::services::dispatch(client, &Call { service: "sharedSettingsMgr", method, args, kwargs: &kwargs, bound: false, bind_params: None }).await
+    crate::services::dispatch(client, &Call { request: None, service: "sharedSettingsMgr", method, args, kwargs: &kwargs, bound: false, bind_params: None }).await
 }
 
 #[tokio::test]

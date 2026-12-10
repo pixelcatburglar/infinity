@@ -16,6 +16,7 @@ pub(crate) async fn pay_for_completion(resources: &Resources, identity: &Identit
     let id = infinity_content::uuid_text::format(&infinity_content::uuid_text::parse(id, infinity_content::uuid_text::Case::Either).ok_or(Error::Invalid)?);
     loop {
         if business::replay(&resources.db, owner, &id).await? { return Ok(()); }
+        if !resources.config.enabled || !resources.config.payments_enabled { return Err(Error::Forbidden); }
         // New payments validate the owner and resolve the goal's retained policy.
         let _goal = queries::read_one(resources, user, owner, &id, at).await?;
         let current = crate::lua::content_policy(DAILY_GOALS_NAMESPACE).map_err(Error::from)?;

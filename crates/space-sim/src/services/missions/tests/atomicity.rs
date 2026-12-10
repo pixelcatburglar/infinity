@@ -22,7 +22,7 @@ async fn mission_acceptance_rolls_back_arc_and_offer_when_cargo_write_fails() {
         let kwargs = Value::None;
         let bind = Value::Int(agent.id);
         let args = [Value::Int(3)];
-        let call = Call { service: "agentMgr", method: "DoAction", args: &args, kwargs: &kwargs, bound: true, bind_params: Some(&bind) };
+        let call = Call { request: None, service: "agentMgr", method: "DoAction", args: &args, kwargs: &kwargs, bound: true, bind_params: Some(&bind) };
         let failed = missions::dispatch(&mut c, &call).await.unwrap();
         test_db.execute(&format!("DROP TRIGGER {trigger} ON game.items"), &[]).await.unwrap();
         test_db.execute(&format!("DROP FUNCTION game.{trigger}()"), &[]).await.unwrap();
@@ -59,9 +59,10 @@ async fn accepted_mission_reward_is_guarded_and_reacceptance_earns_again() {
     let test_db = db.clone();
     let result = tokio::spawn(async move {
         let (c, _peer) = client(test_db.clone(), f.character).await;
-        let step = c.sde.missions.steps().find(|step| missions::agent(step.agent).is_some_and(|a| a.corp_id != infinity_core::consts::CORP_HERALDRY && c.sde.map.station(a.station_id).is_some_and(|station| station.solar_system_id == Some(a.system_id))) && c.sde.missions.get(step.mission_id).is_some_and(|m| m.reward_quantity.is_some() && m.reward_type.is_some_and(|t| t != missions::TYPE_CREDITS as i32 && c.sde.types.get(t).is_some() && c.sde.is_tradable(t)) && !m.template.as_deref().is_some_and(|t| t.ends_with("TradeMission")))).expect("arc step with tradable item reward at a known agent station");
+        let step = c.sde.missions.steps().find(|step| step.next.is_empty() && missions::agent(step.agent).is_some_and(|a| a.corp_id != infinity_core::consts::CORP_HERALDRY && c.sde.map.station(a.station_id).is_some_and(|station| station.solar_system_id == Some(a.system_id))) && c.sde.missions.get(step.mission_id).is_some_and(|m| m.reward_quantity.is_some() && m.reward_type.is_some_and(|t| t != missions::TYPE_CREDITS as i32 && c.sde.types.get(t).is_some() && c.sde.is_tradable(t)) && !m.template.as_deref().is_some_and(|t| t.ends_with("TradeMission")))).expect("final arc step with tradable item reward at a known agent station");
         let agent = missions::agent(step.agent).unwrap();
         let mission_id = step.mission_id;
+        let (arc_id, arc_faction) = (step.arc, step.faction_id);
         let reward = c.sde.missions.get(mission_id).unwrap();
         let reward_type = reward.reward_type.unwrap();
         let original: String = test_db.query_one("SELECT data::text AS data FROM sde_native.missions WHERE key::int=$1", &[&mission_id]).await.unwrap().get("data");
@@ -82,7 +83,7 @@ async fn accepted_mission_reward_is_guarded_and_reacceptance_earns_again() {
         let kwargs = Value::None;
         let bind = Value::Int(agent.id);
         let args = [Value::Int(3)];
-        let call = Call { service: "agentMgr", method: "DoAction", args: &args, kwargs: &kwargs, bound: true, bind_params: Some(&bind) };
+        let call = Call { request: None, service: "agentMgr", method: "DoAction", args: &args, kwargs: &kwargs, bound: true, bind_params: Some(&bind) };
         let at = infinity_core::time::filetime_now();
         let fit = Fit::load_character_at(&test_db, c.sde.clone(), f.character, at).await.unwrap();
         for earned in [1_i64, 2] {
@@ -102,6 +103,18 @@ async fn accepted_mission_reward_is_guarded_and_reacceptance_earns_again() {
             assert!(events.iter().all(|event| matches!(event, crate::lua::events::GameEvent::LoyaltyPointsEarned {
                 char_id, issuer_id, amount: 7, reason: infinity_service::facts::LoyaltyReason::MissionReward, context, ..
             } if *char_id == f.character && *issuer_id == agent.corp_id && context.origin == infinity_service::facts::FactOrigin::Natural)));
+            let completions = crate::db::outbox::tests::events(&test_db, "MissionCompleted", f.character).await;
+            assert_eq!(completions.len(), earned as usize, "rejected finish emits no completion");
+            assert!(completions.iter().all(|event| matches!(event, crate::lua::events::GameEvent::MissionCompleted {
+                char_id, agent_id, mission_id: completed_mission, details: Some(details),
+            } if *char_id == f.character && *agent_id == agent.id && *completed_mission == mission_id
+                && details.agent_division == agent.division_id && i64::from(details.agent_level) == agent.level
+                && details.agent_faction == agent.faction_id && details.occurred_at >= at)));
+            let arcs = crate::db::outbox::tests::events(&test_db, "EpicArcCompleted", f.character).await;
+            assert_eq!(arcs.len(), earned as usize, "only successful final hand-ins complete the arc");
+            assert!(arcs.iter().all(|event| matches!(event, crate::lua::events::GameEvent::EpicArcCompleted {
+                char_id, arc_id: completed_arc, faction_id, occurred_at,
+            } if *char_id == f.character && *completed_arc == arc_id && *faction_id == arc_faction && *occurred_at >= at)));
         }
     }).await;
     db.execute("DELETE FROM game.lp_balances WHERE char_id=$1", &[&f.character]).await.unwrap();
@@ -138,7 +151,7 @@ async fn declined_and_quit_missions_end_atomically_and_journal_event_kind() {
             test_db.execute(&format!("CREATE FUNCTION game.{trigger}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'standing history write failure'; END $$"), &[]).await.unwrap();
             test_db.execute(&format!("CREATE TRIGGER {trigger} BEFORE INSERT ON game.standing_history FOR EACH ROW WHEN (NEW.char_id = {}) EXECUTE FUNCTION game.{trigger}()", f.character), &[]).await.unwrap();
             let args = [Value::Int(action)];
-            let call = Call { service: "agentMgr", method: "DoAction", args: &args, kwargs: &kwargs, bound: true, bind_params: Some(&bind) };
+            let call = Call { request: None, service: "agentMgr", method: "DoAction", args: &args, kwargs: &kwargs, bound: true, bind_params: Some(&bind) };
             let failed = missions::dispatch(&mut c, &call).await.unwrap();
             test_db.execute(&format!("DROP TRIGGER {trigger} ON game.standing_history"), &[]).await.unwrap();
             test_db.execute(&format!("DROP FUNCTION game.{trigger}()"), &[]).await.unwrap();

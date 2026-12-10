@@ -13,7 +13,7 @@ async fn insert(db: &Db, owner: i64, ty: i32, location: i64, flag: i32, quantity
 pub(super) async fn many(c: &mut Client, station: i64, ids: &[i64], confirmation: Option<Value>) -> Result<Value, CallError> {
     let args = [Value::Dict(vec![(Value::Int(station), Value::list(ids.iter().map(|&id| Value::tuple([Value::Int(id), Value::Int(station)]))))])];
     let kwargs = Value::Dict(confirmation.into_iter().map(|v| (Value::str("destroyable"), v)).collect());
-    let call = Call { service: "repackagingSvc", method: "RepackageItems", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+    let call = Call { request: None, service: "repackagingSvc", method: "RepackageItems", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
     super::super::dispatch(c, &call).await.expect("repackage dispatch")
 }
 
@@ -66,7 +66,7 @@ async fn contents(c: &mut Client, db: &Db, f: Fixture, hull_type: i32, rig_type:
     let nested = insert(db, f.owner, charge_type, container, FLAG_CARGO, 9, false, false).await;
     db.execute("INSERT INTO game.item_attributes (item_id,attribute_id,value) VALUES ($1,1,42)", &[&module]).await.unwrap();
     db.execute("INSERT INTO game.module_charges (ship_id,flag_id,type_id,quantity) VALUES ($1,$2,$3,5),($1,$4,$3,0)", &[&ship,&FLAG_HI_SLOT_FIRST,&charge_type,&(FLAG_HI_SLOT_FIRST + 1)]).await.unwrap();
-    infinity_storage::dao::items::pending_reloads::insert(db, f.owner, ship, module, FLAG_HI_SLOT_FIRST, charge_type, 6, FLAG_CARGO, ship).await.unwrap();
+    infinity_storage::dao::items::pending_reloads::insert(db, f.owner, ship, module, FLAG_HI_SLOT_FIRST, charge_type, 6, FLAG_CARGO, ship, None).await.unwrap();
     db.execute("INSERT INTO game.weapon_banks (ship_id,master_id,slave_id) VALUES ($1,$2,$3)", &[&ship,&module,&subsystem]).await.unwrap();
     let volume = |ty, singleton, quantity| infinity_service::item_volume::item_volume(&c.sde, ty, singleton, quantity, None).unwrap();
     let cargo_volume = volume(rig_type, false, 7) + volume(container_type, true, 1);
@@ -194,7 +194,7 @@ async fn guards(c: &mut Client, db: &Db, f: Fixture, hull_type: i32, rig_type: i
     assert!(events.try_recv().is_err());
     let args = [Value::Dict(vec![(Value::Int(f.station), Value::list([Value::tuple([Value::Int(ship), Value::Int(f.station + 1)])]))])];
     let kwargs = Value::Dict(vec![]);
-    let call = Call { service: "repackagingSvc", method: "RepackageItems", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+    let call = Call { request: None, service: "repackagingSvc", method: "RepackageItems", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
     assert!(super::super::dispatch(c, &call).await.unwrap().is_err());
     assert_eq!(state(db, &[ship], f.owner, f.station, &[]).await, before);
     assert!(events.try_recv().is_err());

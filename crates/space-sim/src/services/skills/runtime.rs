@@ -38,6 +38,13 @@ impl<E: Send> SkillEvents for Outbox<E> {
     fn skill_trained(&mut self, history_id: i64, char_id: i64, type_id: i32, level: i32) {
         self.event_from(crate::db::outbox::SourceKey::new("SkillTrained", history_id), crate::lua::events::GameEvent::SkillTrained { char_id, type_id, level });
     }
+    fn skill_injected(&mut self, history_id: i64, char_id: i64, type_id: i32, occurred_at: i64) {
+        self.event_from(crate::db::outbox::SourceKey::new("SkillInjected", history_id), crate::lua::events::GameEvent::SkillInjected { char_id, type_id, occurred_at });
+    }
+    fn skill_training_started(&mut self, char_id: i64, type_id: i32, level: i32, occurred_at: i64) {
+        let source = crate::db::outbox::SourceKey::canonical("SkillTrainingStarted", format_args!("{char_id}:{type_id}:{level}:{occurred_at}"), occurred_at);
+        self.event_from(source, crate::lua::events::GameEvent::SkillTrainingStarted { char_id, type_id, level, occurred_at });
+    }
     fn skill_state_changed(&mut self, char_id: i64) { self.event(crate::lua::events::GameEvent::SkillStateChanged { char_id }); }
 }
 impl<E: From<OnlineChanged> + Send> SkillEffects for Outbox<E> {

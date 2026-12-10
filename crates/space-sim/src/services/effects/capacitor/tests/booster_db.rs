@@ -134,7 +134,7 @@ async fn cap_booster_db_smoke() {
             }).expect("resident booster fit").expect("cycle inputs");
             cycle
         }).await.expect("system actor stopped");
-        assert_eq!(loaded(&test_db, fixture.ship, FLAG_FITTING_FIRST).await.ok().unwrap(), Some((charge_type, 2)));
+        assert_eq!(loaded(&test_db, fixture.ship, FLAG_FITTING_FIRST).await.ok().unwrap(), Some((charge_type, 2, None)));
         assert!(validate(&cx, &cycle.modules[0], &cycle.effect, None).await.is_ok());
         for remaining in [1, 0] {
             assert!(drain_exact(&test_db, &test_world, system, fixture.ship, capacity * 0.75).await.ok().unwrap() > 0.0);
@@ -142,7 +142,7 @@ async fn cap_booster_db_smoke() {
             cycle = crate::services::effects::tests::fixture::capture_cycle(cycle).await;
             assert_eq!(start(&cx, &mut cycle).await.ok().expect("booster start"), CycleOutcome::Continue);
             test_world.flush_positions().await.unwrap();
-            assert_eq!(loaded(&test_db, fixture.ship, FLAG_FITTING_FIRST).await.ok().unwrap(), if remaining == 0 { None } else { Some((charge_type, remaining)) });
+            assert_eq!(loaded(&test_db, fixture.ship, FLAG_FITTING_FIRST).await.ok().unwrap(), if remaining == 0 { None } else { Some((charge_type, remaining, None)) });
             let key = Value::tuple([Value::Int(fixture.ship), Value::Int(i64::from(FLAG_FITTING_FIRST)), Value::Int(i64::from(charge_type))]);
             let (new, old) = change(rx.try_recv().expect("quantity notification"), fixture.character, key, ATTR_QUANTITY);
             assert_eq!((new, old), (Value::Int(i64::from(remaining)), Value::Int(i64::from(remaining + 1))));
@@ -165,7 +165,7 @@ async fn cap_booster_db_smoke() {
         test_world.with(system, move |s| {
             let membership = s.combat_membership_generation(fixture.ship).expect("resident ship");
             assert!(s.publish_loaded_absolute(fixture.ship, membership, vec![crate::space::combat::loaded::LoadedSeed {
-                module: fixture.module, flag: FLAG_FITTING_FIRST, type_id: Some(charge_type), quantity: 2, pending: false }]));
+                module: fixture.module, flag: FLAG_FITTING_FIRST, type_id: Some(charge_type), quantity: 2, pending: false, binding_owner: None }]));
         }).await.unwrap();
         cycle.repeat = 2;
         cycle.cycles = 0;

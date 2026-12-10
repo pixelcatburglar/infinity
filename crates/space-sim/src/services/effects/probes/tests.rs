@@ -68,7 +68,7 @@ async fn prepare(db: &crate::db::Db, sde: &Arc<infinity_sde::Sde>, world: &Arc<c
         db.execute("INSERT INTO game.skills (character_id, type_id, level, skill_points) VALUES ($1, $2, $3, 0)",
             &[&fixture.character, &skill, &level]).await.unwrap();
     }
-    infinity_storage::dao::items::combat::apply_loads(db, fixture.ship, &[(fixture.items[0], FLAG_HI_SLOT_FIRST, charge, 2, 0)]).await.unwrap();
+    assert!(infinity_storage::dao::items::combat::apply_loads(db, fixture.ship, &[(fixture.items[0], FLAG_HI_SLOT_FIRST, charge, 2, 0, None)]).await.unwrap());
     let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
     world.register_pilot(fixture.character, tx.clone());
     fixture::admit(db, world, system, fixture::ball(fixture.ship, hull, fixture.character, Some(fixture.character), 0.0)).await;

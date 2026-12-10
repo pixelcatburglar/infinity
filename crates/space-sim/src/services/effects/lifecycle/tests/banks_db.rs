@@ -21,7 +21,7 @@ fn ball(id: i64, type_id: i32, owner: i64, pilot: Option<i64>) -> Ball {
 
 async fn call(client: &mut Client, method: &str, args: &[Value]) -> CallResult {
     let kwargs = Value::Dict(vec![]);
-    let call = Call { service: "dogmaIM", method, args, kwargs: &kwargs, bound: false, bind_params: None };
+    let call = Call { request: None, service: "dogmaIM", method, args, kwargs: &kwargs, bound: false, bind_params: None };
     crate::services::dogma::dispatch(client, &call).await
 }
 #[tokio::test]
@@ -306,7 +306,7 @@ async fn run_bank(scheduled: Option<usize>) {
             while state().active.contains_key(&ids[0]) { assert!(w.after(1, 100).await); }
         }).await.expect("master cycle retirement");
         w.flush_positions().await.unwrap();
-        for i in 0..3 { assert_eq!(loaded(&d, ship, FLAG_HI_SLOT_FIRST + i).await.ok().unwrap(), Some((ammo, 2))); }
+        for i in 0..3 { assert_eq!(loaded(&d, ship, FLAG_HI_SLOT_FIRST + i).await.ok().unwrap(), Some((ammo, 2, None))); }
         // A competing forced offline commits while activation is waiting for the shared lock.
         while notifications.try_recv().is_ok() {}
         while let Ok(delivery) = events.try_recv() {

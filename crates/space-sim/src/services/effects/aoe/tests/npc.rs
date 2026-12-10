@@ -3,6 +3,7 @@ use super::*;
 use infinity_core::{
     consts::{CATEGORY_ENTITY, dogma::{ATTR_AOE_CLOUD_SIZE, EFFECT_ENTITY_CHAIN_LIGHTNING, EFFECT_NPC_BEHAVIOR_SMARTBOMB}},
 };
+use infinity_dogma::Key;
 use crate::{
     services::{
         combat::groups_health::{npc_health_fraction, ShipStats},

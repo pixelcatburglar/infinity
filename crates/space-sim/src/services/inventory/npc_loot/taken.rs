@@ -24,9 +24,14 @@ pub(in crate::services::inventory) async fn materialize_taken(ex: &(impl Executo
 #[allow(clippy::too_many_arguments)]
 pub(in crate::services::inventory) async fn move_taken(ex: &(impl Executor + ?Sized), sde: &Arc<infinity_sde::Sde>, outbox: &mut Outbox<MoveEffect>, slice: &Item,
     destination: &Destination, locks: &LockedItems<'_>, audience: Option<&super::super::notifications::ResolvedAudience>,
-    actor: i64, claim: &NpcWreckClaim) -> Result<Option<i64>, CallError> {
-    let moved = super::super::movement::move_core(ex, sde, outbox, slice, destination, None,
-        super::super::destination::Custody::Preserve, locks, None, audience, actor).await?;
+    actor: i64, claim: &NpcWreckClaim, compressed: bool) -> Result<Option<i64>, CallError> {
+    let moved = if compressed {
+        Some(super::super::movement::auto_compression::move_compressed(ex, sde, outbox, slice, destination, None,
+            super::super::destination::Custody::Preserve, locks, audience, actor).await?)
+    } else {
+        super::super::movement::move_core(ex, sde, outbox, slice, destination, None,
+            super::super::destination::Custody::Preserve, locks, None, audience, actor).await?
+    };
     if moved.is_some() {
         let receipt = claim.receipt().ok_or_else(denied)?;
         if claim.taken().first().is_some_and(|first| first.item_id == slice.item_id) {

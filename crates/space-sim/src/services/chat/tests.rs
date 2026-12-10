@@ -5,12 +5,12 @@ use {infinity_storage::dao::chat_channels as dao, crate::{db::Db}}; use infinity
 use marshal::Value;
 
 fn session(id: i64) -> OnlineSession {
-    OnlineSession { character_id: id, user_id: None, session_id: id, ship_id: None, station_id: None, system_id: None, corporation_id: None, alliance_id: None, faction_id: None, fleet_id: None, role: 0, corporation_role: 0 }
+    OnlineSession { corp_account_key: None, character_id: id, user_id: None, session_id: id, ship_id: None, station_id: None, system_id: None, corporation_id: None, alliance_id: None, faction_id: None, fleet_id: None, role: 0, corporation_role: 0 }
 }
 
 async fn rpc(c: &mut crate::client::Client, method: &str, args: &[Value]) -> Result<Value, CallError> {
     let kwargs = Value::Dict(vec![]);
-    crate::services::dispatch(c, &Call { service: "XmppChatMgr", method, args, kwargs: &kwargs, bound: false, bind_params: None }).await
+    crate::services::dispatch(c, &Call { request: None, service: "XmppChatMgr", method, args, kwargs: &kwargs, bound: false, bind_params: None }).await
 }
 
 #[tokio::test]
@@ -55,6 +55,11 @@ async fn durable_room_authority_and_private_identity() {
         assert_eq!(private_after_invites.private_low, Some(owner.character.min(member.character)));
         assert_eq!(private_after_invites.private_high, Some(owner.character.max(member.character)));
         assert!(dao::members(&test_db, &first).await.unwrap().is_empty());
+        let private_events = crate::db::outbox::tests::events(&test_db, "ConversationInvited", owner.character).await;
+        assert_eq!(private_events, vec![crate::lua::events::GameEvent::ConversationInvited {
+            char_id: owner.character, conversation_id: first.clone(), invitee_id: member.character,
+        }], "private creation is the invitation; private reinvites and refusals do not double count");
+        assert!(crate::db::outbox::tests::events(&test_db, "ConversationInvited", outsider.character).await.is_empty());
         assert!(authority::admit(&test_db, sde, &o, &player).await.unwrap().is_some());
         assert!(authority::admit(&test_db, sde, &x, &player).await.unwrap().is_none());
         assert!(dao::set_member(&test_db, &player, owner.character, outsider.character, dao::Affiliation::None, true, dao::Voice::Voiced).await.unwrap());
@@ -67,6 +72,12 @@ async fn durable_room_authority_and_private_identity() {
         assert_eq!(invited.affiliation, dao::Affiliation::Member);
         assert!(invited.invited);
         assert!(authority::admit(&test_db, sde, &m, &player).await.unwrap().is_some());
+        authority::invite(&test_db, hub, &o, &player, member.character).await.unwrap();
+        let invitations = crate::db::outbox::tests::events(&test_db, "ConversationInvited", owner.character).await;
+        assert_eq!(invitations.len(), 2, "a repeated persistent invitation is not a new invitation");
+        assert!(invitations.iter().any(|event| matches!(event,
+            crate::lua::events::GameEvent::ConversationInvited { char_id, conversation_id, invitee_id }
+                if *char_id == owner.character && conversation_id == &player && *invitee_id == member.character)));
         assert!(authority::set_affiliation(&test_db, hub, &m, &player, admin.character, "admin").await.is_err());
         authority::set_affiliation(&test_db, hub, &o, &player, admin.character, "admin").await.unwrap();
         assert!(authority::set_affiliation(&test_db, hub, &a, &player, outsider.character, "admin").await.is_err());
@@ -74,10 +85,10 @@ async fn durable_room_authority_and_private_identity() {
         assert!(authority::set_affiliation(&test_db, hub, &a, &player, member.character, "owner").await.is_err());
         assert!(authority::set_subject(&test_db, hub, &m, &player, "forbidden").await.is_err());
         authority::set_subject(&test_db, hub, &a, &player, "<durable & subject>").await.unwrap();
-        let config = RoomConfig { display_name: display.clone(), public: true, moderated: true, members_by_default: false };
+        let config = RoomConfig { display_name: display.clone(), public: true, moderated: true, members_by_default: false, password_hash: None };
         assert!(authority::configure(&test_db, hub, &m, &player, config.clone()).await.is_err());
         authority::configure(&test_db, hub, &a, &player, config.clone()).await.unwrap();
-        let conflicting = RoomConfig { display_name: display.to_uppercase(), public: true, moderated: false, members_by_default: true };
+        let conflicting = RoomConfig { display_name: display.to_uppercase(), public: true, moderated: false, members_by_default: true, password_hash: None };
         assert!(matches!(authority::configure(&test_db, hub, &o, &second, conflicting).await, Err(CallError::User { .. })));
         assert!(!dao::get(&test_db, &second).await.unwrap().unwrap().public);
         let guest = authority::admit(&test_db, sde, &x, &player).await.unwrap().unwrap();
@@ -133,7 +144,7 @@ async fn long_name_and_owner_transfer_authority() {
         let (o, m, x) = (session(owner.character), session(member.character), session(outsider.character));
         let display = "界".repeat(60);
         let name = super::authority::create_player(&test_db, owner.character, &display).await.unwrap();
-        let config = RoomConfig { display_name: display.clone(), public: true, moderated: false, members_by_default: false };
+        let config = RoomConfig { display_name: display.clone(), public: true, moderated: false, members_by_default: false, password_hash: None };
         authority::configure(&test_db, hub, &o, &name, config.clone()).await.unwrap();
         let stored = dao::get(&test_db, &name).await.unwrap().unwrap();
         assert_eq!(stored.display_name, display);
@@ -152,7 +163,7 @@ async fn long_name_and_owner_transfer_authority() {
         let private = super::authority::create_private(&test_db, owner.character, member.character).await.unwrap();
         assert!(authority::invite(&test_db, hub, &o, &private, outsider.character).await.is_err());
         assert!(authority::set_affiliation(&test_db, hub, &o, &private, outsider.character, "owner").await.is_err());
-        assert!(authority::configure(&test_db, hub, &o, &private, RoomConfig { display_name: "private".into(), public: true, moderated: false, members_by_default: false }).await.is_err());
+        assert!(authority::configure(&test_db, hub, &o, &private, RoomConfig { display_name: "private".into(), public: true, moderated: false, members_by_default: false, password_hash: None }).await.is_err());
     }).await;
     db.execute("DELETE FROM game.chat_channels WHERE owner_id = ANY($1)", &[&vec![owner.character, member.character, outsider.character]]).await.unwrap();
     for f in [owner, member, outsider] { crate::services::tests::fixture::cleanup(&db, f).await.unwrap(); }

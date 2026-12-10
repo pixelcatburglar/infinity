@@ -12,7 +12,7 @@ use crate::services::tests::fixture;
 
 async fn rpc(c: &mut Client, service: &str, method: &str, args: &[Value]) -> Result<Value, CallError> {
     let kwargs = Value::Dict(vec![]);
-    crate::services::dispatch(c, &Call { service, method, args, kwargs: &kwargs, bound: false, bind_params: None }).await
+    crate::services::dispatch(c, &Call { request: None, service, method, args, kwargs: &kwargs, bound: false, bind_params: None }).await
 }
 async fn group(c: &mut Client, name: &str) -> i64 {
     rpc(c, "ownerGroupManager", "Create", &[Value::unicode(name), Value::unicode("")]).await.unwrap().as_int().unwrap()

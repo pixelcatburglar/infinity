@@ -2,6 +2,8 @@
 //! This server-authored representation is not a client protocol or currency type.
 //! Capped progress retains the exact fractional binary remainder across batches.
 //! Inputs are caller-supplied values; no tables, client mirrors or runtime handles apply.
+//! The cold `rational` child additionally supports cent deductions and exact binary
+//! scaling without changing the actor's binary sum representation.
 
 use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -59,6 +61,22 @@ impl ExactBinarySum {
         self.limbs = limbs;
         self.occurrences = count;
         true
+    }
+    /// Adds one supplied aggregate; its number of constituent hits is unknown.
+    /// On invalid input or overflow, the sum and occurrence count are unchanged.
+    pub fn add_amount(&mut self, amount: &BinaryAmount) -> anyhow::Result<()> {
+        let addend = parse(amount)?;
+        let count = self.occurrences.checked_add(1).ok_or_else(|| anyhow::anyhow!("occurrence overflow"))?;
+        let mut limbs = self.limbs;
+        let carry = add_limbs(&mut limbs, &addend.limbs);
+        anyhow::ensure!(carry == 0 && limbs[LIMBS - 1] >> (MAX_SUM_BITS % WORD_BITS) == 0, "binary amount overflow");
+        self.limbs = limbs;
+        self.occurrences = count;
+        Ok(())
+    }
+    /// Compares numeric values, ignoring occurrence counts.
+    pub fn cmp_amount(&self, other: &Self) -> std::cmp::Ordering {
+        self.limbs.iter().rev().cmp(other.limbs.iter().rev())
     }
     pub fn occurrences(&self) -> u64 { self.occurrences }
     pub fn to_amount(&self) -> BinaryAmount {
@@ -129,6 +147,16 @@ fn is_fraction(sum: &ExactBinarySum) -> bool {
     sum.limbs[word] >> (bit % WORD_BITS) == 0 && sum.limbs[word + 1..].iter().all(|&w| w == 0)
 }
 
+fn add_limbs<const N: usize>(dst: &mut [u64; N], src: &[u64; N]) -> u128 {
+    let mut carry = 0_u128;
+    for (dst, &src) in dst.iter_mut().zip(src) {
+        let value = *dst as u128 + src as u128 + carry;
+        *dst = value as u64;
+        carry = value >> WORD_BITS;
+    }
+    carry
+}
+
 pub fn validate_remainder(remainder: &BinaryAmount) -> anyhow::Result<()> {
     anyhow::ensure!(is_fraction(&parse(remainder)?), "remainder must be less than one");
     Ok(())
@@ -143,12 +171,7 @@ pub fn accumulate_capped(remainder: &BinaryAmount, increment: &BinaryAmount, rem
     let word = integer_bit / WORD_BITS;
     let offset = integer_bit % WORD_BITS;
     anyhow::ensure!(is_fraction(&fraction), "remainder must be less than one");
-    let mut carry = 0_u128;
-    for (dst, &src) in sum.limbs.iter_mut().zip(&fraction.limbs) {
-        let value = *dst as u128 + src as u128 + carry;
-        *dst = value as u64;
-        carry = value >> WORD_BITS;
-    }
+    let carry = add_limbs(&mut sum.limbs, &fraction.limbs);
     let integer = (sum.limbs[word] >> offset) | (sum.limbs[word + 1] << (WORD_BITS - offset));
     let above_u64 = carry != 0 || sum.limbs[word + 1] >> offset != 0 || sum.limbs[word + 2..].iter().any(|&w| w != 0);
     if above_u64 || integer >= remaining {
@@ -158,5 +181,7 @@ pub fn accumulate_capped(remainder: &BinaryAmount, increment: &BinaryAmount, rem
     sum.limbs[word + 1..].fill(0);
     Ok((integer, sum.to_amount()))
 }
+
+pub mod rational;
 
 #[cfg(test)] mod tests;

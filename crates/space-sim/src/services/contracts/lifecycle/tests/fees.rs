@@ -82,6 +82,18 @@ async fn exchange_private_courier_and_deletion_refunds() {
                 }
                 assert!(complete(&purchaser, id, status).await.is_ok());
                 assert_eq!(balance(&db, owner, corporate, key).await, before - 10_020.0 + if status == STATUS_FAILED { 70.0 } else { 0.0 });
+                let journal = db.query("SELECT j.entry_type_id,j.amount::text AS amount FROM game.wallet_journal j JOIN game.wallet_accounts a USING(account_id) WHERE j.reference_id=$1 AND a.owner_id=ANY($2) ORDER BY j.journal_id", &[&id,&vec![owner,buyer.actor.character]]).await.unwrap();
+                let legs: Vec<(i32,String)> = journal.iter().map(|r|(r.get("entry_type_id"),r.get("amount"))).collect();
+                assert!(legs.contains(&(if corporate { 84 } else { 83 }, "-20.00".into())));
+                assert!(legs.contains(&(65,"-50.00".into())));
+                assert!(legs.contains(&(82,"10000.00".into())));
+                if status == STATUS_FINISHED {
+                    assert!(legs.contains(&(68,"20.00".into())));
+                    assert!(legs.contains(&(69,"50.00".into())));
+                } else {
+                    assert!(legs.contains(&(66,"20.00".into())));
+                    assert!(legs.contains(&(70,"50.00".into())));
+                }
             }
         }
     }).await;
@@ -139,7 +151,7 @@ async fn auction_snapshots_tax_and_cap_and_private_auction_is_exempt() {
         assert_eq!(balance(&db, issuer.id, true, ACCOUNT_CASH + 2).await, before - 10_000.0 + 2_000_000.0 - 20_000.0);
         let root = transfers::insert(&db, kind, issuer.id, start, f::DELIVERIES, 1).await.unwrap();
         let id = f::id(create(&seller, &request(TYPE_AUCTION, start, 0, &[root], true, 0, 1_000_000.0, 0.0, 0.0, false)).await);
-        db.execute("UPDATE game.contracts SET paid_deposit=0, auction_tax_rate=0, auction_tax_maximum=0 WHERE contract_id=$1", &[&id]).await.unwrap();
+        db.execute("UPDATE game.contracts SET paid_deposit=0, auction_tax_rate_millionths=0, auction_tax_maximum=0 WHERE contract_id=$1", &[&id]).await.unwrap();
         db.execute("UPDATE game.corp_wallets SET balance=1000000 WHERE corporation_id=$1 AND account_key=$2", &[&issuer.id, &(ACCOUNT_CASH + 2)]).await.unwrap();
         let baseline = balance(&db, issuer.id, true, ACCOUNT_CASH + 2).await;
         assert_eq!(baseline, 1_000_000.0);
@@ -151,7 +163,7 @@ async fn auction_snapshots_tax_and_cap_and_private_auction_is_exempt() {
             assert!(infinity_economy::contracts::lifecycle::settle_expired_candidate(&db, &sde, &*seller.world, id, filetime_now()).await.unwrap().is_none());
         }
         assert_eq!(balance(&db, issuer.id, true, ACCOUNT_CASH + 2).await, baseline + 2_000_000.0);
-        let snapshots = db.query_one("SELECT paid_deposit::float8 AS paid_deposit, auction_tax_rate::float8 AS auction_tax_rate, auction_tax_maximum::float8 AS auction_tax_maximum FROM game.contracts WHERE contract_id=$1", &[&id]).await.unwrap();
+        let snapshots = db.query_one("SELECT paid_deposit::float8 AS paid_deposit, auction_tax_rate_millionths::float8 AS auction_tax_rate, auction_tax_maximum::float8 AS auction_tax_maximum FROM game.contracts WHERE contract_id=$1", &[&id]).await.unwrap();
         for column in ["paid_deposit", "auction_tax_rate", "auction_tax_maximum"] {
             assert_eq!(snapshots.get::<_, f64>(column), 0.0);
         }

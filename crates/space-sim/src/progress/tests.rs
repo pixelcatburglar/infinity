@@ -1,4 +1,4 @@
-#[cfg(any(feature = "tests-combat", feature = "tests-content", feature = "tests-economy", feature = "tests-gateway", feature = "tests-lua", feature = "tests-skills", feature = "tests-storage"))]
+#[cfg(any(feature = "tests-combat", feature = "tests-content", feature = "tests-economy", feature = "tests-gateway", feature = "tests-lua", feature = "tests-skills", feature = "tests-storage", feature = "tests-social"))]
 use super::*;
 #[cfg(feature = "tests-storage")]
 mod prepared;
@@ -22,7 +22,7 @@ fn handler<'a, 'tx>(tx: &'a Transaction<'tx>, _: &'a mut Outbox, _: &'a infinity
     })
 }
 
-#[cfg(any(feature = "tests-combat", feature = "tests-content", feature = "tests-economy", feature = "tests-gateway", feature = "tests-lua", feature = "tests-skills", feature = "tests-storage"))]
+#[cfg(any(feature = "tests-combat", feature = "tests-content", feature = "tests-economy", feature = "tests-gateway", feature = "tests-lua", feature = "tests-skills", feature = "tests-storage", feature = "tests-social"))]
 pub(crate) async fn register_fixture(ex: &(impl infinity_storage::Executor + ?Sized), registration: &DurableRegistration) {
     ex.execute("INSERT INTO game.progress_subscriptions (consumer_key,generation,activated_at,version,enabled) VALUES ($1,1,1,1,true) ON CONFLICT (consumer_key) DO NOTHING", &[&registration.consumer_key]).await.unwrap();
     let row = ex.query_one("SELECT enabled FROM game.progress_subscriptions WHERE consumer_key=$1", &[&registration.consumer_key]).await.unwrap();
@@ -30,7 +30,7 @@ pub(crate) async fn register_fixture(ex: &(impl infinity_storage::Executor + ?Si
     ex.execute("INSERT INTO game.progress_subscription_kinds (consumer_key,kind) SELECT $1,unnest($2::text[]) ON CONFLICT DO NOTHING", &[&registration.consumer_key, &registration.kinds]).await.unwrap();
 }
 
-#[cfg(any(feature = "tests-combat", feature = "tests-content", feature = "tests-economy", feature = "tests-gateway", feature = "tests-lua", feature = "tests-skills", feature = "tests-storage"))]
+#[cfg(any(feature = "tests-combat", feature = "tests-content", feature = "tests-economy", feature = "tests-gateway", feature = "tests-lua", feature = "tests-skills", feature = "tests-storage", feature = "tests-social"))]
 /// Register every declared consumer, read the rows back and install the
 /// resulting enabled projection, mirroring the startup reconcile install.
 pub(crate) async fn fixture_registry(ex: &(impl infinity_storage::Executor + ?Sized), registry: Registry) -> Registry {

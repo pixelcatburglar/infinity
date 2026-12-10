@@ -111,7 +111,7 @@ async fn logistics_drone_repairs_fleet_pilot_layers() -> Result<()> {
         while rx.try_recv().is_ok() {}
         let kwargs = Value::None;
         let args = [Value::Int(target)];
-        let lock = Call { service: "dogmaIM", method: "AddTarget", args: &args, kwargs: &kwargs, bound: true, bind_params: None };
+        let lock = Call { request: None, service: "dogmaIM", method: "AddTarget", args: &args, kwargs: &kwargs, bound: true, bind_params: None };
         crate::services::dogma::dispatch(&mut f.client, &lock).await.map_err(error)?;
         let locked = tokio::time::timeout(std::time::Duration::from_secs(20), async {
             while !combat::targeting_charges::targets_of(f.owner).contains(&target) {

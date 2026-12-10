@@ -49,7 +49,7 @@ async fn reserved_blocks_share_the_items_sequence_with_plain_inserts() {
     let item_id = reserve(&db, 1).await[0];
     let item = move |quantity| GameItem {
         item_id, type_id: 8, owner_id: 7, location_id: 9, flag_id: 5,
-        quantity, singleton: false, custom_info: None };
+        quantity, singleton: false, custom_info: None, binding_owner: None };
     let row = db.transaction(
         move |tx, _: &mut Outbox| Box::pin(async move {
             insert_taken_slice(tx, &item(3)).await.map_err(CallError::from)

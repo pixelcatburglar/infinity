@@ -9,9 +9,9 @@ use infinity_core::consts::{CATEGORY_CHARGE, CATEGORY_DRONE, CATEGORY_FIGHTER, C
 use infinity_core::consts::dogma::{ATTR_CAPACITY, ATTR_DRONE_CAPACITY, ATTR_FIGHTER_CAPACITY, ATTR_HI_SLOTS, ATTR_POWER, ATTR_CPU, ATTR_REQUIRED_SKILLS, ATTR_REQUIRED_SKILL_LEVELS, ATTR_RIG_SLOTS, ATTR_UPGRADE_CAPACITY, ATTR_UPGRADE_COST, EFFECT_HI_POWER, EFFECT_LAUNCHER_FITTED, EFFECT_MED_POWER, EFFECT_ONLINE, EFFECT_RIG_SLOT, EFFECT_TURRET_FITTED};
 use marshal::Value;
 
-struct Types {
-    ship: i32, fighter_ship: i32, module: i32, charge: i32, drone: i32,
-    fighter: i32, ice: i32, implant: i32, rig: i32,
+pub(in crate::services) struct Types {
+    pub ship: i32, pub fighter_ship: i32, pub module: i32, pub charge: i32, pub drone: i32,
+    pub fighter: i32, pub ice: i32, pub implant: i32, pub rig: i32,
 }
 
 fn no_skills(t: &&infinity_sde::types::TypeData) -> bool {
@@ -19,7 +19,7 @@ fn no_skills(t: &&infinity_sde::types::TypeData) -> bool {
 }
 
 /// Grant the fixture character the skills required by this type.
-async fn grant_requirements(f: &StationFixture, type_id: i32) {
+pub(in crate::services) async fn grant_requirements(f: &StationFixture, type_id: i32) {
     let Some(ty) = f.sde.types.get(type_id) else { return };
     for (&skill_attr, &level_attr) in ATTR_REQUIRED_SKILLS.iter().zip(ATTR_REQUIRED_SKILL_LEVELS.iter()) {
         let skill = ty.attribute(skill_attr).unwrap_or(0.0) as i32;
@@ -45,7 +45,7 @@ const RIG_SIZE: i32 = 1547;
 
 /// Compatible selection: demanded items are picked first, then hulls whose
 /// real holds fit the stocked quantities.
-fn types(sde: &infinity_sde::Sde) -> Types {
+pub(in crate::services) fn types(sde: &infinity_sde::Sde) -> Types {
     let charge = smallest_by_volume(sde, |t| t.category_id == Some(CATEGORY_CHARGE));
     let drone = smallest_by_volume(sde, |t| t.category_id == Some(CATEGORY_DRONE));
     let fighter = smallest_by_volume(sde, |t| t.category_id == Some(CATEGORY_FIGHTER));
@@ -151,6 +151,13 @@ async fn fit_fills_slots_and_bays_reports_shortage_and_reapplies_idempotently() 
         }
         let (location, flag_id, _, singleton, _) = item_row(&f.db, rig).await;
         assert_eq!((location, flag_id, singleton), (ship, FLAG_RIG_FIRST, true), "the rig lands in the empty rig slot");
+        let fitted_events = crate::db::outbox::tests::events(&f.db, "ModuleFitted", f.owner).await;
+        assert_eq!(fitted_events.len(), 3, "only the two modules and rig are fitted");
+        for (id, flag) in [(first, FLAG_HI_SLOT_FIRST), (second, FLAG_HI_SLOT_FIRST + 1), (rig, FLAG_RIG_FIRST)] {
+            assert!(fitted_events.iter().any(|event| matches!(event,
+                crate::lua::events::GameEvent::ModuleFitted { char_id, ship_id, item_id, slot_flag, .. }
+                    if *char_id == f.owner && *ship_id == ship && *item_id == id && *slot_flag == flag)));
+        }
         // Charges, ice and implants went to cargo as plain stacks; nothing was
         // autoloaded and nothing was implanted.
         let cargo_of = |type_id: i32| {
@@ -172,6 +179,8 @@ async fn fit_fills_slots_and_bays_reports_shortage_and_reapplies_idempotently() 
         // bay quantities are targets, not amounts to re-add.
         let again = rpc(&mut f.client, ship, "FitFitting", &args).await.expect("reapply");
         assert_eq!(missing_list(&again), vec![(i64::from(t.drone), 2)]);
+        assert_eq!(crate::db::outbox::tests::events(&f.db, "ModuleFitted", f.owner).await, fitted_events,
+            "reapplying retained occupants emits no additional fitting facts");
         assert_eq!(cargo_of(t.charge).await, 40, "reapply must not double-deposit cargo");
         let bay = item_row(&f.db, drones).await;
         assert_eq!(bay.2, 3);
@@ -301,15 +310,14 @@ async fn fit_refuses_illegal_slots_foreign_candidates_and_stale_binding_without_
 #[ignore = "requires INFINITY_TEST_DATABASE_URL pointing to a dedicated database with SDE"]
 async fn fit_replaces_subsystem_combination_as_one_legal_set() {
     let mut f = station_setup().await;
-    const FITS_TO_SHIP_TYPE: i32 = 1380;
-    const SUBSYSTEM_SLOT: i32 = 1366;
+    use infinity_core::consts::dogma::subsystems::{FITS_TO_SHIP_TYPE, SUBSYSTEM_SLOT};
     // A strategic cruiser plus, for each of its four visible subsystem slots,
     // two distinct legal member types: an old combination and a demanded one.
     let t3c = f.sde.types.iter().find(|t| t.published == Some(true) && t.group_id == Some(GROUP_STRATEGIC_CRUISER as i32))
         .expect("test SDE must contain a strategic cruiser").type_id;
     let mut old_types: Vec<i32> = Vec::new();
     let mut new_types: Vec<i32> = Vec::new();
-    for index in 0..4 {
+    for index in 0..infinity_core::consts::VISIBLE_SUBSYSTEMS {
         let flag = FLAG_SUBSYSTEM_FIRST + index;
         let mut options = f.sde.types.iter().filter(|t| t.category_id == Some(CATEGORY_SUBSYSTEM)
             && t.attribute(FITS_TO_SHIP_TYPE) == Some(t3c as f64)

@@ -68,7 +68,7 @@ pub(super) async fn dock_consumer(scene: &mut panic::fixture::Scene, db: &crate:
     assert!(crate::services::crimewatch::weapons_timer(owner).is_none(), "no weapons timer at dock admission");
     let args = [Value::Int(station)];
     let kwargs = Value::None;
-    let call = Call { service: "beyonce", method: "CmdDock", args: &args, kwargs: &kwargs, bound: true, bind_params: None };
+    let call = Call { request: None, service: "beyonce", method: "CmdDock", args: &args, kwargs: &kwargs, bound: true, bind_params: None };
     let refusal = crate::services::ship::dispatch(&mut receiver.client, &call).await.expect("beyonce dispatch");
     assert!(matches!(refusal, Err(infinity_service::call::CallError::User { msg, .. }) if msg == infinity_core::messages::MSG_DOCKING_REQUEST_DENIED), "live PANIC refuses the legal dock");
     assert_eq!(receiver.client.session.int("solarsystemid"), Some(system));

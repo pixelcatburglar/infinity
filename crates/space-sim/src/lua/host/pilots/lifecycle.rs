@@ -90,7 +90,7 @@ pub(super) async fn online(r: Resources, id: i64) -> Result<bool, CallError> {
     // The slot is owned before `prepare`: session, notify receiver, drain task
     // and binding already exist, so a failed or panicking prepare has exactly
     // this generation to finish. `ship_id` stays absent until prepare returns.
-    let mut session = OnlineSession { character_id: id, user_id: None, session_id: 0, ship_id: None,
+    let mut session = OnlineSession { corp_account_key: None, character_id: id, user_id: None, session_id: 0, ship_id: None,
         station_id: row.station_id.filter(|id| *id > 0), system_id: Some(row.solar_system_id), corporation_id: Some(row.corporation_id),
         alliance_id: row.alliance_id.filter(|id| *id > 0), faction_id: None, fleet_id: None, role: 0, corporation_role: row.roles };
     *state = Some(OnlinePilot {

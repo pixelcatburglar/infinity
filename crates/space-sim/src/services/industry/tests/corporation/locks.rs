@@ -3,7 +3,7 @@ use super::*;
 use infinity_core::{consts::{BLUEPRINT_INFINITE_RUNS, SINGLETON_QUANTITY}, messages::{self, corporations as text}};
 
 async fn vote(client: &mut Client, method: &str, args: &[Value]) -> crate::services::CallResult {
-    crate::services::dispatch(client, &Call { service: "voteManager", method, args, kwargs: &Value::None, bound: false, bind_params: None }).await
+    crate::services::dispatch(client, &Call { request: None, service: "voteManager", method, args, kwargs: &Value::None, bound: false, bind_params: None }).await
 }
 
 fn refused<T>(result: Result<T, CallError>, expected: &str) {

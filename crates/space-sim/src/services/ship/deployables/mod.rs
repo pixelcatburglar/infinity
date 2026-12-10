@@ -5,9 +5,9 @@
 //! come from the SDE decay, deploy, activate, reinforce, cargoBay and fitting
 //! components and the retained fields-deployables policy; lifecycle rows live
 //! in `game.space_item_state`. Depot cargo, owner scoop and the ejected-can
-//! terminal ride the same durable operation; published mobile cynosural beacons
-//! and inhibitors activate with fixed expiry and no Scoop. Fleet grants stay
-//! runtime-only; inhibitors instead affect local non-covert source admission.
+//! terminal ride the same durable operation. Cynosural sources, micro-jump units,
+//! scan inhibitors and observatories share deployment, activation and expiry,
+//! and refuse Scoop when their SDE component does not provide it.
 pub(crate) mod placement;
 pub(crate) mod operations;
 pub mod jobs;
@@ -15,6 +15,8 @@ pub(crate) mod cargo;
 pub(crate) mod terminal;
 pub(crate) mod tractor;
 pub(crate) mod cyno;
+pub(crate) mod micro_jump;
+pub(crate) mod remaining;
 
 #[cfg(all(test, feature = "tests-ships"))]
 mod tests;
@@ -29,6 +31,14 @@ pub(crate) const KIND_DEPOT: &str = "mobile_depot";
 pub(crate) const KIND_TRACTOR: &str = "mobile_tractor_unit";
 /// Published mobile cynosural beacon, with no retrieval interaction.
 pub(crate) const KIND_CYNO: &str = "mobile_cyno_beacon";
+/// Remaining ordinary component deployables; all published profiles forbid Scoop.
+pub(crate) const KIND_MICRO_JUMP: &str = "mobile_micro_jump_unit";
+pub(crate) const KIND_SCAN_INHIBITOR: &str = "mobile_scan_inhibitor";
+pub(crate) const KIND_OBSERVATORY: &str = "mobile_observatory";
+
+pub(crate) fn remaining_kind(kind: &str) -> bool {
+    matches!(kind, KIND_MICRO_JUMP | KIND_SCAN_INHIBITOR | KIND_OBSERVATORY)
+}
 /// The persistent can a depot terminal ejects its surviving cargo into. It is
 /// an ordinary container with its own lifecycle row, never depot behaviour.
 pub(crate) use cargo::KIND_DEPOT_CONTAINER;

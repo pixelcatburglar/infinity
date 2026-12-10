@@ -42,7 +42,7 @@ pub(crate) async fn seed(ex: &(impl Executor + ?Sized), sde: &infinity_sde::Sde,
     items.retain(|item| !item.singleton && item.quantity > 0);
     items.sort_unstable_by_key(|item| item.item_id);
     let ids: Vec<_> = items.iter().map(|item| item.item_id).collect();
-    let reserved = infinity_storage::dao::trades::reserved(ex, &ids).await.map_err(db_err)?;
+    let reserved = infinity_storage::dao::items::reservations::reserved(ex, &ids).await.map_err(db_err)?;
     let saved = items.iter().map(|item| (item.item_id, item.quantity)).collect();
     let plan = vec![None; items.len()];
     Ok(Resident { held: false, refresh: false, items, saved, reserved, plan })

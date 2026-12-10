@@ -39,29 +39,29 @@ fn fighter_and_positional_boundaries_wire_and_fallthrough() {
     for (service, method, text) in ACTIONS {
         let arguments = args(method, 1);
         for (arguments, kwargs) in [(&arguments[..], &empty), (&[Value::None][..], &bad)] {
-            let call = Call { service, method, args: arguments, kwargs, bound: false, bind_params: None };
+            let call = Call { request: None, service, method, args: arguments, kwargs, bound: false, bind_params: None };
             if service == "fighterMgr" {
                 assert!(root(&call).is_none() && station(&call).is_none());
             } else { refusal(root(&call).unwrap().unwrap_err(), text); }
         }
-        let wrong = Call { service: "other", method, args: &[], kwargs: &empty, bound: false, bind_params: None };
+        let wrong = Call { request: None, service: "other", method, args: &[], kwargs: &empty, bound: false, bind_params: None };
         assert!(root(&wrong).is_none());
     }
     for (service, method) in [("fighterMgr", "Unknown"), ("warpVectorMgr", "Unknown"), ("superWeaponMgr", "Unknown"), ("fighterMgr", "GetFighterAbilityRearmPerChargeBonusTime"), ("fighterMgr", "CmdAbandonFighter"), ("fighterMgr", "CmdScoopAbandonedFighterFromSpace")] {
-        let call = Call { service, method, args: &[], kwargs: &empty, bound: false, bind_params: None };
+        let call = Call { request: None, service, method, args: &[], kwargs: &empty, bound: false, bind_params: None };
         assert!(root(&call).is_none() && station(&call).is_none());
     }
-    let call = Call { service: "fighterMgr", method: "GetFightersForShip", args: &[], kwargs: &empty, bound: false, bind_params: None };
+    let call = Call { request: None, service: "fighterMgr", method: "GetFightersForShip", args: &[], kwargs: &empty, bound: false, bind_params: None };
     assert!(root(&call).is_none() && station(&call).is_none());
-    let load = Call { service: "fighterMgr", method: "LoadFightersToTube", args: &[], kwargs: &empty, bound: false, bind_params: None };
+    let load = Call { request: None, service: "fighterMgr", method: "LoadFightersToTube", args: &[], kwargs: &empty, bound: false, bind_params: None };
     assert!(root(&load).is_none() && station(&load).is_none());
-    let unload = Call { service: "fighterMgr", method: "UnloadTubeToFighterBay", args: &[], kwargs: &empty, bound: false, bind_params: None };
+    let unload = Call { request: None, service: "fighterMgr", method: "UnloadTubeToFighterBay", args: &[], kwargs: &empty, bound: false, bind_params: None };
     assert!(root(&unload).is_none() && station(&unload).is_none());
-    let launch = Call { service: "fighterMgr", method: "LaunchFightersFromTubes", args: &[], kwargs: &empty, bound: false, bind_params: None };
+    let launch = Call { request: None, service: "fighterMgr", method: "LaunchFightersFromTubes", args: &[], kwargs: &empty, bound: false, bind_params: None };
     assert!(root(&launch).is_none() && station(&launch).is_none());
-    let recall = Call { service: "fighterMgr", method: "RecallFightersToTubes", args: &[], kwargs: &empty, bound: false, bind_params: None };
+    let recall = Call { request: None, service: "fighterMgr", method: "RecallFightersToTubes", args: &[], kwargs: &empty, bound: false, bind_params: None };
     assert!(root(&recall).is_none() && station(&recall).is_none());
-    let movement = Call { service: "fighterMgr", method: "ExecuteMovementCommandOnFighters", args: &[], kwargs: &empty, bound: false, bind_params: None };
+    let movement = Call { request: None, service: "fighterMgr", method: "ExecuteMovementCommandOnFighters", args: &[], kwargs: &empty, bound: false, bind_params: None };
     assert!(root(&movement).is_none() && station(&movement).is_none());
 }
 
@@ -128,15 +128,15 @@ async fn real_dispatch_refusals_preserve_fixture_and_world() {
         client.session.apply(vec![("stationid", Value::None), ("shipid", Value::Int(ship)), ("solarsystemid", Value::Int(system)), ("solarsystemid2", Value::Int(system))]);
         let empty = Value::Dict(vec![]);
         let bad = Value::dict([("unexpected", Value::Bool(true))]);
-        let snapshot_call = Call { service: "fighterMgr", method: "GetFightersForShip", args: &[], kwargs: &empty, bound: false, bind_params: None };
+        let snapshot_call = Call { request: None, service: "fighterMgr", method: "GetFightersForShip", args: &[], kwargs: &empty, bound: false, bind_params: None };
         assert!(root(&snapshot_call).is_none() && station(&snapshot_call).is_none());
-        let load_call = Call { service: "fighterMgr", method: "LoadFightersToTube", args: &[], kwargs: &empty, bound: false, bind_params: None };
+        let load_call = Call { request: None, service: "fighterMgr", method: "LoadFightersToTube", args: &[], kwargs: &empty, bound: false, bind_params: None };
         assert!(root(&load_call).is_none() && station(&load_call).is_none());
-        let unload_call = Call { service: "fighterMgr", method: "UnloadTubeToFighterBay", args: &[], kwargs: &empty, bound: false, bind_params: None };
+        let unload_call = Call { request: None, service: "fighterMgr", method: "UnloadTubeToFighterBay", args: &[], kwargs: &empty, bound: false, bind_params: None };
         assert!(root(&unload_call).is_none() && station(&unload_call).is_none());
-        let launch_call = Call { service: "fighterMgr", method: "LaunchFightersFromTubes", args: &[], kwargs: &empty, bound: false, bind_params: None };
+        let launch_call = Call { request: None, service: "fighterMgr", method: "LaunchFightersFromTubes", args: &[], kwargs: &empty, bound: false, bind_params: None };
         assert!(root(&launch_call).is_none() && station(&launch_call).is_none());
-        let recall_call = Call { service: "fighterMgr", method: "RecallFightersToTubes", args: &[], kwargs: &empty, bound: false, bind_params: None };
+        let recall_call = Call { request: None, service: "fighterMgr", method: "RecallFightersToTubes", args: &[], kwargs: &empty, bound: false, bind_params: None };
         assert!(root(&recall_call).is_none() && station(&recall_call).is_none());
         for role in [0, i64::MAX] {
             client.login.role = role;
@@ -150,7 +150,7 @@ async fn real_dispatch_refusals_preserve_fixture_and_world() {
                     let state = (ball.pos, ball.vel, ball.goto, ball.mode, ball.follow_id, ball.follow_range, ball.health);
                     let session: Vec<_> = client.session.attributes().map(|(k, v)| (k.to_owned(), v.clone())).collect();
                     let outbox = client.outbox.len();
-                    let call = Call { service, method, args: arguments, kwargs, bound: false, bind_params: None };
+                    let call = Call { request: None, service, method, args: arguments, kwargs, bound: false, bind_params: None };
                     let result = services::dispatch(&mut client, &call).await;
                     if service == "fighterMgr" && key.is_some() {
                         let error = infinity_service::values::user_error(infinity_core::messages::MSG_CUSTOM_NOTIFY,

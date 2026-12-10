@@ -11,6 +11,8 @@
 //! stance-capable hull also carries its persisted `shipStance` tuple.
 //! Piloted preparations also read the persistent GM NPC-ignore flag of the
 //! piloting character and install it onto the actor's pilot entry.
+//! Piloted installation also starts the discrete faction-police admission;
+//! the shared transfer installation covers gates, jumps and boarding alike.
 
 use std::sync::Arc;
 use infinity_core::consts::dogma::{ATTR_AGILITY, ATTR_MASS, ATTR_MAX_VELOCITY, ATTR_SIGNATURE_RADIUS};
@@ -54,6 +56,7 @@ impl PreparedShip {
             actor.bind_cold_law(id, membership, inputs);
         }
         if let Some(token) = actor.capture_ball(id) { actor.install_skin(token, self.skin); }
+        crimewatch::police::entered(actor, id);
     }
 
     pub(crate) fn valid_transfer(&self, snapshot: &space::combat::ActorConditionSnapshot) -> bool {
@@ -88,6 +91,7 @@ impl PreparedShip {
                 actor.bind_cold_law(id, membership, inputs);
             }
             if let Some(token) = actor.capture_ball(id) { actor.install_skin(token, self.skin); }
+            crimewatch::police::entered(actor, id);
         }
         installed
     }

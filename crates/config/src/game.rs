@@ -18,6 +18,12 @@ pub mod gm;
 pub mod daily_goals;
 #[path = "repairable_ship.rs"]
 pub mod repairable_ship;
+#[path = "projects.rs"]
+pub mod projects;
+#[path = "fitting.rs"]
+pub mod fitting;
+#[path = "safe_logoff.rs"]
+pub mod safe_logoff;
 
 pub(super) fn duration(key: &str, value: i64, unit: i64, future: bool) -> Result<()> {
     let ticks = value.checked_mul(unit);
@@ -89,12 +95,16 @@ pub struct GameConfig {
     pub industry: economy::IndustryConfig,
     /// Station repair policy.
     pub repair: economy::RepairConfig,
+    /// Station multi-fitting batch policy.
+    pub fitting: fitting::FittingConfig,
     /// Missions policy.
     pub missions: world::MissionsConfig,
     /// Standings policy.
     pub standings: world::StandingsConfig,
     /// Combat policy.
     pub combat: world::CombatConfig,
+    /// Actor-timed safe ship logoff policy.
+    pub safe_logoff: safe_logoff::SafeLogoffConfig,
     /// Npc policy.
     pub npc: world::NpcConfig,
     /// Crimewatch policy.
@@ -127,6 +137,8 @@ pub struct GameConfig {
     pub daily_goals: daily_goals::DailyGoalsConfig,
     /// Repairable-ship recovery payment, delivery and withdrawal policy.
     pub repairable_ship: repairable_ship::RepairableShipConfig,
+    /// Corporation project operational capacity and creation replay policy.
+    pub projects: projects::ProjectsConfig,
     /// Durable progress receipt retry policy.
     pub progress: super::progress::ProgressConfig,
 }
@@ -143,8 +155,10 @@ impl GameConfig {
         self.store.validate()?;
         self.industry.validate()?;
         self.repair.validate()?;
+        self.fitting.validate()?;
         self.missions.validate()?;
         self.standings.validate()?;
+        self.safe_logoff.validate()?;
         self.combat.validate()?;
         self.npc.validate()?;
         self.crimewatch.validate()?;
@@ -160,6 +174,7 @@ impl GameConfig {
         self.space.validate()?;
         self.daily_goals.validate()?;
         self.repairable_ship.validate()?;
+        self.projects.validate()?;
         self.gm.validate()?;
         self.progress.validate()?;
         Ok(())

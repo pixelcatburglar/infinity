@@ -247,7 +247,7 @@ pub(in crate::services::ship) async fn scoop(c: &mut Client, call: &Call<'_>) ->
         let result = match result {
             Ok((written, outbox)) => {
                 let retired = retire(&job_world, system, &source, &transition, written).await;
-                if let Err(error) = crate::db::outbox::dispatch_world((), outbox, &job_world) {
+                if let Err(error) = crate::services::inventory::notifications::dispatch_pilot((), outbox, &job_world, owner) {
                     tracing::warn!(target: "infinity_server::services::ship::stored::scoop", system, target, ?error, "committed maintenance scoop notification failed");
                 }
                 if retired { Ok(()) } else { Err(CallError::Internal(anyhow::anyhow!("maintenance scoop scene retirement failed"))) }

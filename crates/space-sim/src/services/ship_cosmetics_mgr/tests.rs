@@ -7,7 +7,7 @@ mod removal;
 mod timed;
 
 fn call<'a>(method: &'a str, args: &'a [Value], kwargs: &'a Value) -> Call<'a> {
-    Call { service: "shipCosmeticsMgr", method, args, kwargs, bound: false, bind_params: None }
+    Call { request: None, service: "shipCosmeticsMgr", method, args, kwargs, bound: false, bind_params: None }
 }
 #[test]
 fn strict_activation_arguments() {
@@ -64,7 +64,7 @@ async fn permanent_activation_and_application() {
         (vec![Value::Bool(true)], text::INVALID_ARGUMENT),
         (vec![Value::Int(first), Value::Int(second)], text::INVALID_ARGUMENT),
     ] {
-        let call = Call { service: "shipCosmeticsMgr", method: "ActivateStructureSkinR", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+        let call = Call { request: None, service: "shipCosmeticsMgr", method: "ActivateStructureSkinR", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
         let result = dispatch(&mut c, &call).await.unwrap();
         assert!(matches!(result, Err(CallError::User { dict, .. }) if dict.iter().any(|(_, value)| value == &Value::unicode(expected))));
         assert_eq!(load_items(&db, &c.sde, ItemQuery::Id(first)).await.unwrap()[0].quantity, 2);
@@ -189,7 +189,7 @@ async fn permanent_activation_and_application() {
     let trade = infinity_storage::dao::trades::create(&db, station, fixture.character, partner.character, filetime_now()).await.unwrap();
     let ancestor: i64 = db.query_one("INSERT INTO game.items (type_id,owner_id,location_id,flag_id,quantity,singleton) VALUES ($1,$2,$3,$4,1,true) RETURNING item_id", &[&hull, &fixture.character, &trade.id, &flag]).await.unwrap().get("item_id");
     db.execute("UPDATE game.items SET location_id=$2 WHERE item_id=ANY($1)", &[&vec![first, ship], &ancestor]).await.unwrap();
-    assert_eq!(infinity_storage::dao::trades::reserved(&db, &[first, ship]).await.unwrap(), vec![first.min(ship), first.max(ship)]);
+    assert_eq!(infinity_storage::dao::items::reservations::reserved(&db, &[first, ship]).await.unwrap(), vec![first.min(ship), first.max(ship)]);
     assert!(activate(&mut c, vec![first]).await.is_err());
     assert!(apply(&mut c, ship, None).await.is_err());
     assert!(apply(&mut c, ship, Some(skin)).await.is_err());

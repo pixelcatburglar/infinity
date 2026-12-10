@@ -20,7 +20,7 @@ async fn crystal_batch_excludes_other_personal_station_hangar() {
     let foreign = infinity_storage::dao::items::transfers::insert(&db, ty.type_id, other.character, station, infinity_core::consts::FLAG_HANGAR, 1).await.unwrap();
     let args = [Value::list([Value::Int(own), Value::Int(foreign)])];
     let kwargs = Value::Dict(vec![]);
-    let call = Call { service: "invbroker", method: "GetDamageForCrystals", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+    let call = Call { request: None, service: "invbroker", method: "GetDamageForCrystals", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
     let result = crate::services::dispatch(&mut client, &call).await.unwrap();
     let Value::Dict(rows) = result else { panic!("expected damage dictionary") };
     assert_eq!(rows.len(), 1);
@@ -39,7 +39,7 @@ async fn crystal_batch_excludes_other_personal_station_hangar() {
     crate::services::tests::fixture::create_office(&db, office, corp, station).await.unwrap();
     let division = infinity_storage::dao::items::transfers::insert(&db, item.type_id, corp, office, infinity_core::consts::FLAG_CORP_SAG1, 1).await.unwrap();
     let corp_args = [Value::list([Value::Int(division)])];
-    let corp_call = Call { service: "invbroker", method: "GetDamageForCrystals", args: &corp_args, kwargs: &kwargs, bound: false, bind_params: None };
+    let corp_call = Call { request: None, service: "invbroker", method: "GetDamageForCrystals", args: &corp_args, kwargs: &kwargs, bound: false, bind_params: None };
     assert!(matches!(crate::services::dispatch(&mut client, &corp_call).await.unwrap(), Value::Dict(rows) if rows.is_empty()));
     crate::services::tests::fixture::assign_corporation(&db, actor.character, corp, infinity_core::consts::ROLE_HANGAR_CAN_QUERY_1).await.unwrap();
     assert!(matches!(crate::services::dispatch(&mut client, &corp_call).await.unwrap(), Value::Dict(rows) if rows.len() == 1 && rows[0].0 == Value::Int(division)));

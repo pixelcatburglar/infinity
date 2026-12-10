@@ -1,11 +1,12 @@
 //! Character NPC standings persistence, used by standingsvc and mission mechanics.
 //! Reads and writes game.standings; `history` persists game.standing_history
-//! journal rows. Corporation standings are not modelled here.
+//! journal rows. `corporation` reads current membership and its raw contributions.
 
 use crate::Executor;
 use crate::Error;
 
 pub mod history;
+pub mod corporation;
 
 pub struct StandingRow { pub from_id: i64, pub standing: f64 }
 impl StandingRow {
@@ -26,4 +27,9 @@ pub async fn set(ex: &(impl Executor + ?Sized), char_id: i64, from: i64, standin
 }
 pub async fn list(ex: &(impl Executor + ?Sized), char_id: i64) -> Result<Vec<StandingRow>, Error> {
     Ok(ex.query("SELECT from_id, standing FROM game.standings WHERE char_id = $1", &[&char_id]).await?.iter().map(StandingRow::from_row).collect())
+}
+
+/// Remove a character's raw NPC standings during owned-character cleanup.
+pub async fn clear(ex: &(impl Executor + ?Sized), char_id: i64) -> Result<u64, Error> {
+    ex.execute("DELETE FROM game.standings WHERE char_id = $1", &[&char_id]).await
 }

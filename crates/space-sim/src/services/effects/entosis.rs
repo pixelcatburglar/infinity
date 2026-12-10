@@ -1,7 +1,8 @@
 //! Entosis admission and paid-cycle publication for the shared dogma lifecycle.
 //! The client identifies effect 6063 in dogma/const.py; corporation and source
 //! generations come from the sovereignty DAOs under canonical admission locks.
-//! Only neutral Hub capture is supported; owned campaigns are not implemented.
+//! Neutral Hubs, vulnerable owned Hubs and command nodes share keyed actor admission;
+//! source generation is captured once and renewals do no database work.
 //! Effect animations are published through the system's ordered scene channel.
 use std::future::Future;
 use crate::services::effects::projection::ProjectionSource;

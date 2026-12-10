@@ -19,6 +19,8 @@ const CANCEL_OPEN: i32 = 120;
 pub const EXPIRY_KIND: &str = "kill-right-expiry";
 /// Exclusive storage limit of a nonnegative NUMERIC(36,2) sale price.
 const PRICE_STORAGE_LIMIT: f64 = 1e34;
+/// Client appConst.refKillRightBuy.
+const REF_KILL_RIGHT_BUY: i32 = 116;
 
 pub fn row(r: &dao::KillRight) -> Value {
     keyval([("killRightID", Value::Int(r.kill_right_id)), ("fromID", Value::Int(r.from_id)),
@@ -85,8 +87,19 @@ pub async fn buy_in(tx: &(impl Executor + ?Sized), outbox: &mut (impl Notificati
     let buyback = me == old.to_id;
     let right = dao::buy(tx, id, price, me, &viewers, now, deadline(now), buyback).await.map_err(db_err)?.ok_or_else(invalid)?;
     let amount = infinity_core::isk::IskAmount::from_isk(price)?;
-    if me < old.from_id { wallets::debit(tx, outbox, me, amount).await?; wallets::credit(tx, outbox, old.from_id, amount).await?; }
-    else { wallets::credit(tx, outbox, old.from_id, amount).await?; wallets::debit(tx, outbox, me, amount).await?; }
+    let entry = infinity_storage::dao::wallets::journal::Entry {
+        actor_id: me, entry_type_id: REF_KILL_RIGHT_BUY, owner_id1: me, owner_id2: old.from_id,
+        reference_id: old.to_id, created_at: now, description: "Kill right purchase",
+        market_transaction_id: None, order_id: None, side: 0,
+    };
+    let receipt = infinity_storage::dao::wallets::journal::Entry { side: 1, ..entry };
+    if me < old.from_id {
+        wallets::journal::debit(tx, outbox, wallets::ownership::FinancialOwner::cash(me), amount, &entry).await?;
+        wallets::journal::credit(tx, outbox, wallets::ownership::FinancialOwner::cash(old.from_id), amount, &receipt).await?;
+    } else {
+        wallets::journal::credit(tx, outbox, wallets::ownership::FinancialOwner::cash(old.from_id), amount, &receipt).await?;
+        wallets::journal::debit(tx, outbox, wallets::ownership::FinancialOwner::cash(me), amount, &entry).await?;
+    }
     outbox.notify_pilot(old.from_id, "OnKillRightForYouSold", vec![Value::Int(id)]);
     if buyback { used(tx, outbox, &right).await?; }
     Ok((right.to_id, right.activated_until, buyback))

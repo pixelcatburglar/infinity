@@ -566,7 +566,7 @@ async fn dissolution_proves_the_migrated_character_and_seals_the_closed_corporat
         let bound = marshal::Value::Int(corp);
         let args = [marshal::Value::None];
         let kwargs = marshal::Value::None;
-        let call = infinity_service::call::Call { service: "corpRegistry", method: "ResignFromCEO", args: &args, kwargs: &kwargs, bound: true, bind_params: Some(&bound) };
+        let call = infinity_service::call::Call { request: None, service: "corpRegistry", method: "ResignFromCEO", args: &args, kwargs: &kwargs, bound: true, bind_params: Some(&bound) };
         crate::services::corps::dispatch(&mut client, &call).await.expect("corpRegistry routes ResignFromCEO").expect("the dissolution commits");
         let row = infinity_storage::dao::corporations::registry::corporation(&db, corp).await.unwrap().unwrap();
         assert!(row.deleted, "the corporation closed");

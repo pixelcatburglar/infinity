@@ -25,7 +25,7 @@ async fn launch_probes_refuses_a_competing_loaded_hold_then_launches() {
     let fixture = create_ship(&db, ship_type, ShipLocation::Space { system }, &[
         ShipItemSpec { type_id: launcher, flag_id: 27, quantity: 1, singleton: true, online: true, attributes: &[] }]).await.unwrap();
     let (ship, module, probe) = (fixture.ship, fixture.items[0], probe_type.type_id);
-    infinity_storage::dao::items::combat::apply_loads(&db, ship, &[(module, 27, probe, 8, 0)]).await.unwrap();
+    assert!(infinity_storage::dao::items::combat::apply_loads(&db, ship, &[(module, 27, probe, 8, 0, None)]).await.unwrap());
     let (mut c, _peer) = crate::services::tests::client(db.clone(), fixture.character).await;
     c.session.apply(vec![("shipid", Value::Int(ship)), ("solarsystemid", Value::Int(system))]);
     c.world.system(system).await.unwrap();
@@ -36,7 +36,7 @@ async fn launch_probes_refuses_a_competing_loaded_hold_then_launches() {
     c.world.with(system, move |s| s.install_condition(ship, crate::services::combat::groups_health::Condition {
         now: stats.max, stats, shield_at: infinity_core::time::filetime_now() }, fit)).await.unwrap();
     let (kwargs, args) = (Value::Dict(vec![]), vec![Value::Int(module), Value::Int(1)]);
-    let call = Call { service: "dogmaIM", method: "LaunchProbes", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+    let call = Call { request: None, service: "dogmaIM", method: "LaunchProbes", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
     // A competing boundary hold makes the probe root refuse with its own busy error.
     let hold = crate::space::system::boarding::quiesce_ship_loaded(&c.world, system, &[ship]).await.unwrap();
     let Err(CallError::User { dict, .. }) = crate::services::exploration::launch_probes(&mut c, &call).await else { panic!("expected busy refusal") };
@@ -80,13 +80,13 @@ async fn launch_probes_rejects_non_scan_launcher_and_charge() {
     ];
     let fixture = create_ship(&db, ship_type, ShipLocation::Space { system }, &specs).await.unwrap();
     let (ship, bubble, scan) = (fixture.ship, fixture.items[0], fixture.items[1]);
-    infinity_storage::dao::items::combat::apply_loads(&db, ship, &[(bubble, 27, warp_probe, 4, 0), (scan, 28, warp_probe, 4, 0)]).await.unwrap();
+    assert!(infinity_storage::dao::items::combat::apply_loads(&db, ship, &[(bubble, 27, warp_probe, 4, 0, None), (scan, 28, warp_probe, 4, 0, None)]).await.unwrap());
     let (mut c, _peer) = crate::services::tests::client(db.clone(), fixture.character).await;
     c.session.apply(vec![("shipid", Value::Int(ship)), ("solarsystemid", Value::Int(system))]);
     c.world.system(system).await.unwrap();
     for (module, flag) in [(bubble, 27), (scan, 28)] {
         let (kwargs, args) = (Value::Dict(vec![]), vec![Value::Int(module), Value::Int(1)]);
-        let call = Call { service: "dogmaIM", method: "LaunchProbes", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+        let call = Call { request: None, service: "dogmaIM", method: "LaunchProbes", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
         crate::services::exploration::launch_probes(&mut c, &call).await.unwrap();
         assert_eq!(infinity_storage::dao::items::charges::loaded(&db, ship, flag).await.unwrap().unwrap().quantity, 4,
             "module {module} must keep every charge");

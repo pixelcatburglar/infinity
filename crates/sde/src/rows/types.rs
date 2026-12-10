@@ -3,6 +3,8 @@ pub struct TypeRow {
     pub type_id: i32,
     pub group_id: Option<i32>,
     pub category_id: Option<i32>,
+    /// Native `isisGroupID`, distinct from the inventory group.
+    pub ship_class: Option<i32>,
     pub name: Option<String>,
     pub lower_name: Option<String>,
     pub mass: Option<f64>,
@@ -11,6 +13,7 @@ pub struct TypeRow {
     pub radius: Option<f64>,
     pub portion_size: Option<i32>,
     pub base_price: Option<f64>,
+    pub meta_level: Option<i64>,
     pub published: Option<bool>,
     pub market_group_id: Option<i32>,
     pub race_id: Option<i32>,

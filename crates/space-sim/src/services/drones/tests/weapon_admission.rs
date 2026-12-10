@@ -18,10 +18,16 @@ async fn catch_scenario(future: impl Future<Output = Result<()>>) -> std::thread
 }
 
 pub(in crate::services) fn drone_type(f: &Fixture) -> Result<i32> {
-    f.sde.types.iter().find(|t| t.published == Some(true) && t.category_id == Some(CATEGORY_DRONE)
+    drone_types(f).next().ok_or_else(|| anyhow!("published turret drone unavailable"))
+}
+
+/// Shared real turret-drone catalogue; callers may select one fitting their
+/// actual hull instead of overriding its bay or bandwidth.
+pub(in crate::services) fn drone_types(f: &Fixture) -> impl Iterator<Item = i32> + '_ {
+    f.sde.types.iter().filter(|t| t.published == Some(true) && t.category_id == Some(CATEGORY_DRONE)
         && t.attribute(ATTR_DRONE_BANDWIDTH_USED).is_some_and(|v| v > 0.0)
         && t.effects().iter().any(|e| registry::resolve(&f.sde, e.effect_id).is_some_and(|e| e.kind == EffectKind::Turret)))
-        .map(|t| t.type_id).ok_or_else(|| anyhow!("published turret drone unavailable"))
+        .map(|t| t.type_id)
 }
 
 pub(in crate::services) async fn launch(f: &mut Fixture, drone: i64) -> Result<()> {

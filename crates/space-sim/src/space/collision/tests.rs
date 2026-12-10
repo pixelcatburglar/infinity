@@ -45,6 +45,65 @@ fn sweep_tangent_miss_and_fast_crossing() {
 }
 
 #[test]
+fn deep_overlap_separation_is_finite_and_bounded() {
+    // Coincident spawn centres, maximum wire radius, and a very light body
+    // cover both enormous penetration and overflow in the uncapped response.
+    for (free, velocity, mass, radius) in [
+        (false, [0.0; 3], f64::MIN_POSITIVE, f32::MAX as f64),
+        (true, [0.0; 3], 1_000_000.0, f32::MAX as f64),
+        (true, [-1000.0, 0.0, 0.0], 1_000_000.0, 1e9),
+    ] {
+        let mut me = sphere(1, [0.0; 3], velocity);
+        let mut other = sphere(2, [0.0; 3], [0.0; 3]);
+        me.radius = radius;
+        other.radius = radius;
+        me.effective_mass = mass;
+        me.time_factor = integration_factor(mass, DESTINY_FRICTION);
+        other.free = free;
+        other.effective_mass *= 100.0;
+        other.time_factor = integration_factor(other.effective_mass, DESTINY_FRICTION);
+        let acceleration = gradient(&me, &[me, other]);
+        assert!(acceleration.iter().all(|a| a.is_finite()), "{acceleration:?}");
+        let magnitude = len(acceleration);
+        assert!(magnitude > 0.0 && magnitude <= 85.0 + 1e-12, "{acceleration:?}");
+        assert!(acceleration[0] > 0.0, "coincident bodies must separate by id");
+        let (position, velocity) = integrate(me.pos, me.vel, acceleration, mass,
+            DESTINY_FRICTION, me.time_factor, 1.0);
+        assert!(position.iter().chain(velocity.iter()).all(|v| v.is_finite()));
+    }
+}
+
+#[test]
+fn swept_collision_response_preserves_native_bits() {
+    let me = sphere(1, [0.0; 3], [100.0, 0.0, 0.0]);
+    for free in [false, true] {
+        let mut other = sphere(2, [50.0, 0.0, 0.0], [0.0; 3]);
+        other.free = free;
+        let s = collide_two_spheres(me.pos, me.endpoint, other.pos, other.endpoint,
+            me.radius + other.radius).unwrap();
+        assert!(s > 0.0 && s < 1.0);
+        let (p, vp) = integrate(me.pos, me.vel, me.acceleration, me.effective_mass,
+            DESTINY_FRICTION, me.time_factor, s);
+        // Equal free masses exchange normal velocity; a fixed body reflects it.
+        let impact_velocity = if free { 0.0 } else { vp[0] - 2.0 * vp[0] };
+        let (_, final_velocity) = integrate(p, [impact_velocity, 0.0, 0.0],
+            me.acceleration, me.effective_mass, DESTINY_FRICTION, me.time_factor, 1.0 - s);
+        // The native scalar inverse-integrator ordering is the bitwise oracle.
+        let numerator = (0.0 - (me.vel[0] * me.time_factor) * DESTINY_FRICTION)
+            + final_velocity[0] * DESTINY_FRICTION;
+        let expected = ((numerator * -1.0) * (1.0 / me.effective_mass))
+            * (1.0 / (me.time_factor - 1.0)) * RESPONSE_SCALE;
+        let actual = gradient(&me, &[me, other]);
+        assert_eq!(actual[0].to_bits(), expected.to_bits());
+        assert_eq!(&actual[1..], &[0.0, 0.0]);
+        if !free {
+            assert!(actual[0].abs() > MAX_OVERLAP_ACCELERATION * RESPONSE_SCALE,
+                "the overlap ceiling must not limit swept impacts");
+        }
+    }
+}
+
+#[test]
 fn broadphase_keeps_boundaries_and_uncertainty() {
     let zero = [0.0; 3];
     assert!(swept_aabb(zero, zero, [2.0, 0.0, 0.0], [2.0, 0.0, 0.0], 2.0));

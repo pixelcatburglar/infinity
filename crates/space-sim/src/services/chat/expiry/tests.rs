@@ -6,7 +6,7 @@ use infinity_core::session::OnlineSession;
 use crate::{services::{chat::authority::RoomConfig, tests::fixture}}; use infinity_service::call::CallError;
 
 fn session(id: i64) -> OnlineSession {
-    OnlineSession { character_id: id, user_id: None, session_id: id, ship_id: None, station_id: None, system_id: None, corporation_id: None, alliance_id: None, faction_id: None, fleet_id: None, role: 0, corporation_role: 0 }
+    OnlineSession { corp_account_key: None, character_id: id, user_id: None, session_id: id, ship_id: None, station_id: None, system_id: None, corporation_id: None, alliance_id: None, faction_id: None, fleet_id: None, role: 0, corporation_role: 0 }
 }
 
 async fn job(db: &Db, room: &str, target: i64, kind: Restriction) -> Option<Job> {
@@ -49,7 +49,7 @@ async fn cleanup(db: &Db, owner: fixture::Fixture, target: fixture::Fixture, roo
 }
 
 async fn public(db: &Db, hub: &Hub, owner: &OnlineSession, room: &str) {
-    authority::configure(db, hub, owner, room, RoomConfig { display_name: format!("Expiry {}", owner.character_id), public: true, moderated: false, members_by_default: false }).await.unwrap();
+    authority::configure(db, hub, owner, room, RoomConfig { display_name: format!("Expiry {}", owner.character_id), public: true, moderated: false, members_by_default: false, password_hash: None }).await.unwrap();
 }
 
 #[tokio::test]
@@ -330,7 +330,7 @@ async fn restored_restricted_admin_cannot_manage_until_lift_or_expiry() {
                 let before = job(&test_db, r, target.character, kind).await.unwrap();
                 let config = authority::room_config(&test_db, &o, r).await.unwrap();
                 let metadata = dao::get(&test_db, r).await.unwrap().unwrap();
-                assert!(authority::configure(&test_db, hub, &t, r, RoomConfig { display_name: format!("Forbidden {}", owner.character), public: false, moderated: true, members_by_default: true }).await.is_err());
+                assert!(authority::configure(&test_db, hub, &t, r, RoomConfig { display_name: format!("Forbidden {}", owner.character), public: false, moderated: true, members_by_default: true, password_hash: None }).await.is_err());
                 assert!(authority::room_config(&test_db, &t, r).await.is_err());
                 assert!(authority::set_subject(&test_db, hub, &t, r, "forbidden").await.is_err());
                 assert!(authority::set_affiliation(&test_db, hub, &t, r, victim.character, "outcast").await.is_err());

@@ -11,9 +11,9 @@ const TEST_RECHARGE_MS: f64 = 1000.0;
 const TEST_RESONANCE: f64 = 1.0;
 
 fn row(type_id: i32, group_id: Option<i32>) -> TypeRow {
-    TypeRow { type_id, group_id, category_id: None, name: None, lower_name: None,
+    TypeRow { type_id, group_id, category_id: None, ship_class: None, name: None, lower_name: None,
         mass: None, capacity: None, volume: None, radius: None, portion_size: None,
-        base_price: None, published: None, market_group_id: None, race_id: None, icon_id: None }
+        base_price: None, meta_level: None, published: None, market_group_id: None, race_id: None, icon_id: None }
 }
 
 fn fixture(base: Sde, groups: &[(i32, Option<i32>)], attributes: &[(i32, Vec<(i32, f64)>)],

@@ -19,7 +19,7 @@ async fn move_probe(c: &mut Client, probe: i64, dest: infinity_core::vector::V3,
     let kwargs = Value::Dict(vec![]);
     let moved = keyval([("destination", pos_value(dest)), ("scanRange", Value::Float(range))]);
     let args = [Value::Dict(vec![(Value::Int(probe), moved)])];
-    let call = Call { service: "scanMgr", method: "RequestScans", args: &args, kwargs: &kwargs, bound: true, bind_params: None };
+    let call = Call { request: None, service: "scanMgr", method: "RequestScans", args: &args, kwargs: &kwargs, bound: true, bind_params: None };
     crate::services::dispatch(c, &call).await
 }
 
@@ -50,7 +50,7 @@ async fn scan_inputs_follow_the_resident_fit() {
         // The empty launcher's virtual charge and the loaded charge node evaluate
         // the same probe attributes; modules and hull split.
         let empty = Fit::load(&scenario_db, sde.clone(), character, ship).await.unwrap();
-        infinity_storage::dao::items::combat::apply_loads(&scenario_db, ship, &[(launcher, 27, 30013, 8, 0)]).await.unwrap();
+        assert!(infinity_storage::dao::items::combat::apply_loads(&scenario_db, ship, &[(launcher, 27, 30013, 8, 0, None)]).await.unwrap());
         let loaded = Fit::load(&scenario_db, sde.clone(), character, ship).await.unwrap();
         for (attr, expect) in [(ATTR_BASE_SENSOR_STRENGTH, 55.44), (1372, 0.081)] {
             assert_eq!(empty.dogma.charge_value(launcher, 30013, attr, SourceScope::All), loaded.dogma.value(Key::Charge(launcher), attr));
@@ -63,15 +63,14 @@ async fn scan_inputs_follow_the_resident_fit() {
         client.world.system(system).await.unwrap();
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
         client.world.register_pilot(character, tx);
-        let mut site = new_site(system, [4e7, 0.0, 0.0], Kind::Signature, STRENGTH_ALL, 1.0, &mut HashSet::new());
-        site.id = character * 100 + 81;
+        let site = new_site(character * 100 + 81, system, [4e7, 0.0, 0.0], Kind::Signature, STRENGTH_ALL, 1.0, &mut HashSet::new());
         let (site_id, site_pos, target) = (site.id, site.pos, site.target.clone());
         let planted = character * 100 + 71;
         {
             let mut st = state();
             st.loaded.insert(system);
             st.sites.insert(site_id, site);
-            st.probes.insert(planted, Probe { char_id: character, system, type_id: 30013, pos: [0.0; 3], expiry: filetime_now() + FILETIME_SECOND * 600, bonuses: ProbeBonuses::default() });
+            st.probes.insert(planted, Probe { char_id: character, system, type_id: 30013, binding_owner: None, pos: [0.0; 3], expiry: filetime_now() + FILETIME_SECOND * 600, bonuses: ProbeBonuses::default() });
         }
         // Missing shipid and no resident fit are both SPACE_REQUIRED, an
         // offline launcher is ScnNoLauncher; refusals move no probe and send
@@ -95,7 +94,7 @@ async fn scan_inputs_follow_the_resident_fit() {
         let kwargs = Value::Dict(vec![]);
         for count in [1_i64, 7] {
             let args = [Value::Int(launcher), Value::Int(count)];
-            let call = Call { service: "dogmaIM", method: "LaunchProbes", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+            let call = Call { request: None, service: "dogmaIM", method: "LaunchProbes", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
             launch_probes(&mut client, &call).await.unwrap();
         }
         let probes: Vec<i64> = client.outbox.iter().filter_map(|packet| {

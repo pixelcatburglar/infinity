@@ -154,6 +154,28 @@ impl Ball {
         self.massive = false;
     }
 
+    /// Retarget an in-flight route only while both the old and new profiles
+    /// still have braking distance ahead. Acceleration, peak speed and the
+    /// original effect stamp stay unchanged; only cruise length changes.
+    /// Consequently neither position nor velocity jumps when a field rises.
+    pub(in crate::space) fn intercept_warp(&mut self, endpoint: infinity_core::vector::V3, stamp: i64) -> bool {
+        if !self.is_warping() || endpoint == self.goto { return false; }
+        let Some(profile) = self.warp.profile.as_ref() else { return false; };
+        let elapsed = (stamp - self.effect_stamp) as f64;
+        if elapsed < 0.0 || elapsed >= profile.accel_duration + profile.cruise_duration { return false; }
+        let direction = norm(sub(self.goto, self.pos));
+        let change = dot(sub(endpoint, self.goto), direction);
+        let cruise_duration = profile.cruise_duration + change / profile.speed;
+        if !cruise_duration.is_finite() || cruise_duration < 0.0
+            || elapsed >= profile.accel_duration + cruise_duration { return false; }
+        let profile = self.warp.profile.as_mut().unwrap();
+        profile.cruise_duration = cruise_duration;
+        profile.cruise_distance += change;
+        self.warp.length += change;
+        self.goto = endpoint;
+        true
+    }
+
     pub(super) fn warp_distance(&self, mut pos: infinity_core::vector::V3, mut vel: infinity_core::vector::V3, t: f64, interpolating: bool) -> (infinity_core::vector::V3, infinity_core::vector::V3, bool) {
         let fallback;
         let p = match &self.warp.profile {

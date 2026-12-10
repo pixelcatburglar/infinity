@@ -38,14 +38,18 @@ async fn retained_packages_and_admission_follow_publication() {
     let registration = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/lua/sovereignty_content.lua"));
     let source = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/lua/content/sovereignty/policy.lua"));
     let data = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/lua/content/sovereignty/data/policy.json"));
+    let shipped_version = serde_json::from_str::<serde_json::Value>(data).unwrap()["version"].as_str().unwrap().to_owned();
+    let registration_version = format!("content_version = \"{shipped_version}\"");
+    let data_version = format!("\"version\": \"{shipped_version}\"");
     let write_version = |version: &str, seconds: &str| {
-        std::fs::write(root.join("sovereignty_content.lua"), registration.replace("content_version = \"1\"", &format!("content_version = \"{version}\""))).unwrap();
+        std::fs::write(root.join("sovereignty_content.lua"), registration.replace(&registration_version, &format!("content_version = \"{version}\""))).unwrap();
         std::fs::write(root.join("content/sovereignty/policy.lua"), source).unwrap();
-        std::fs::write(root.join("content/sovereignty/data/policy.json"), data.replace("\"version\": \"1\"", &format!("\"version\": \"{version}\"")).replace("\"self_destruct_seconds\": 1200", &format!("\"self_destruct_seconds\": {seconds}"))).unwrap();
+        std::fs::write(root.join("content/sovereignty/data/policy.json"), data.replace(&data_version, &format!("\"version\": \"{version}\"")).replace("\"self_destruct_seconds\": 1200", &format!("\"self_destruct_seconds\": {seconds}"))).unwrap();
     };
     write_version(&v1, "1200");
     crate::services::tests::fixture::install_required_killmark_content(&root);
-    let config = LuaConfig { scripts_dir: root.to_string_lossy().into_owned(), ..LuaConfig::default() };
+    let deployment = infinity_config::Config::load(std::mem::size_of::<crate::dao::mining_ledger::progress::ProgressLog>()).unwrap().lua;
+    let config = LuaConfig { scripts_dir: root.to_string_lossy().into_owned(), content_pack_dir: deployment.content_pack_dir, mod_dirs: deployment.mod_dirs, ..LuaConfig::default() };
     let host = Host::new(config.clone(), resources.clone(), Catalogue::load(&resources.db, &config, &resources.sde).await.unwrap()).await.unwrap();
     let old = PinnedPolicy::pin(host.snapshot(), "sovereignty").unwrap();
     let old_row = infinity_storage::dao::lua_content::load(&db, "sovereignty", &v1).await.unwrap().unwrap();
@@ -53,9 +57,9 @@ async fn retained_packages_and_admission_follow_publication() {
     let initial = history(&db, "sovereignty").await;
     assert_eq!(initial.last().unwrap().version, v1);
     assert_eq!(initial.last().unwrap().fingerprint, old_row.fingerprint);
-    assert_eq!(old_row.registration, registration.replace("content_version = \"1\"", &format!("content_version = \"{v1}\"")).as_bytes());
+    assert_eq!(old_row.registration, registration.replace(&registration_version, &format!("content_version = \"{v1}\"")).as_bytes());
     assert_eq!(old_row.source, source.as_bytes());
-    assert_eq!(old_row.data, data.replace("\"version\": \"1\"", &format!("\"version\": \"{v1}\"")).as_bytes());
+    assert_eq!(old_row.data, data.replace(&data_version, &format!("\"version\": \"{v1}\"")).as_bytes());
     let admitted = host.admit(&old).unwrap();
     let input = PolicyInput { now: 100, system: 42, current_system: None, first_appointment: None, last_loss: None, not_before: None, owned_count: 1 };
     let old_result = admitted.policy().evaluate(Rule::SelfDestruct, &input).unwrap();
@@ -105,8 +109,8 @@ async fn retained_packages_and_admission_follow_publication() {
     assert!(host.admit(&candidate_v3).is_err());
     db.execute(&format!("DROP TRIGGER {trigger} ON game.lua_content_activations"), &[]).await.unwrap();
     write_version(&v1, "1200");
-    let candidate = vm::build(&config, &resources, host.catalogue()).unwrap();
-    publish(&resources, &candidate, &config, infinity_core::time::filetime_now()).await.unwrap();
+    let candidate = Arc::new(vm::build(&config, &resources, host.catalogue()).unwrap());
+    publish(&resources, &candidate, host.catalogue(), &[], &config, infinity_core::time::filetime_now()).await.unwrap();
     let after_a = history(&db, "sovereignty").await;
     assert_eq!(after_a.len(), after_b.len() + 1);
     assert_eq!(after_a.last().unwrap().version, v1);
@@ -165,7 +169,7 @@ async fn retained_packages_and_admission_follow_publication() {
         let _guard = policies.reload.lock().await;
         write_version(&v3, "1202");
         let candidate = Arc::new(vm::build(&config, &resources, restarted.catalogue()).unwrap());
-        let appended = publish(&resources, &candidate, &config, infinity_core::time::filetime_now()).await.unwrap();
+        let appended = publish(&resources, &candidate, restarted.catalogue(), &[], &config, infinity_core::time::filetime_now()).await.unwrap();
         assert_eq!(appended.len(), 1);
         assert_eq!((appended[0].namespace.as_str(), appended[0].version.as_str()), ("sovereignty", v3.as_str()));
         assert_eq!(restarted.catalogue().head("sovereignty"), Some(head));
@@ -230,9 +234,10 @@ async fn publication_records_each_namespace_independently() {
     let registration = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/lua/sovereignty_content.lua"));
     let source = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/lua/content/sovereignty/policy.lua"));
     let data = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/lua/content/sovereignty/data/policy.json"));
-    std::fs::write(scripts.join("sovereignty_content.lua"), registration.replace("content_version = \"1\"", &format!("content_version = \"{version}\""))).unwrap();
+    let shipped_version = serde_json::from_str::<serde_json::Value>(data).unwrap()["version"].as_str().unwrap().to_owned();
+    std::fs::write(scripts.join("sovereignty_content.lua"), registration.replace(&format!("content_version = \"{shipped_version}\""), &format!("content_version = \"{version}\""))).unwrap();
     std::fs::write(scripts.join("content/sovereignty/policy.lua"), source).unwrap();
-    std::fs::write(scripts.join("content/sovereignty/data/policy.json"), data.replace("\"version\": \"1\"", &format!("\"version\": \"{version}\""))).unwrap();
+    std::fs::write(scripts.join("content/sovereignty/data/policy.json"), data.replace(&format!("\"version\": \"{shipped_version}\""), &format!("\"version\": \"{version}\""))).unwrap();
     let before = history(&db, "sovereignty").await;
     fixture.host.reload().await.unwrap();
     let after = history(&db, "sovereignty").await;

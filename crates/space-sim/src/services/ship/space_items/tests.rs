@@ -3,7 +3,7 @@ use super::*;
 use marshal::Value;
 use infinity_storage::dao::items::{loading::ItemQuery, space_items::{self, SpaceItem}};
 use crate::tests::catch_scenario;
-pub(super) mod fixture;
+pub(in crate::services::ship) mod fixture;
 use fixture::CargoFixture;
 mod secure;
 
@@ -49,10 +49,20 @@ async fn jettison_batch_manual_cargo_and_create_cooldown() {
 async fn packaged_box_drop_and_whole_cargo_fleet_scoop() {
     let mut b = CargoFixture::new().await;
     let result = catch_scenario(Box::pin(async {
+        let online = b.f.world.online_session(b.f.owner);
+        let (tx, mut notices) = tokio::sync::mpsc::unbounded_channel();
+        b.f.client.notify_tx = tx.clone();
+        crate::space::session_change::test_support::register_elapsed(&b.f.world, b.f.owner, tx);
+        b.f.world.set_online_session(b.f.owner, online);
         let (source,ids) = b.boxes(3,2).await;
         assert_eq!(ids.len(),2);
         assert_ne!(ids[0],ids[1]);
         assert_eq!((b.row(source).await.quantity,b.row(source).await.singleton),(1,false));
+        let source_row = b.row(source).await;
+        let expected = vec![infinity_service::items::item_row(&source_row),
+            infinity_service::items::item_change_dict([(infinity_core::consts::IX_STACK_SIZE, Value::Int(2))]), Value::None];
+        assert!(std::iter::from_fn(|| notices.try_recv().ok()).any(|(event, args)| event == "OnItemChange" && args == expected),
+            "Drop must deliver the split source quantity change, not only the explicit root notice");
         let ship = b.f.ship;
         let child = b.item(b.commodity,2,FLAG_CARGO).await;
         b.inv(ids[0],"Add",&[Value::Int(child),Value::Int(ship)]).await.unwrap();
@@ -65,9 +75,15 @@ async fn packaged_box_drop_and_whole_cargo_fleet_scoop() {
         b.f.set(ship,dogma::ATTR_FLEET_HANGAR_CAPACITY,1e9).await;
         for (id,method,flag) in [(ids[0],"Scoop",FLAG_CARGO),(ids[1],"ScoopToFleetHangar",FLAG_FLEET_HANGAR)] {
             let before = b.root(id).await;
+            while notices.try_recv().is_ok() {}
             assert_eq!(b.ship(method,&[Value::Int(id)]).await.unwrap(),Value::None);
             let row = b.row(id).await;
             assert_eq!((row.location_id,row.flag_id,row.quantity,row.singleton),(ship,flag,1,true));
+            let expected = vec![infinity_service::items::item_row(&row),
+                infinity_service::items::item_change_dict([(infinity_core::consts::IX_LOCATION_ID, Value::Int(b.f.system)),
+                    (infinity_core::consts::IX_FLAG, Value::Int(0))]), Value::None];
+            assert!(std::iter::from_fn(|| notices.try_recv().ok()).any(|(event, args)| event == "OnItemChange" && args == expected),
+                "{method} must deliver its original item movement payload to the acting pilot");
             assert!(b.f.world.ball(b.f.system,id).await.is_none());
             assert!(space_items::get(&b.f.db,id).await.unwrap().is_none());
             assert!(space_items::receipt(&b.f.db,before.deployment_id).await.unwrap().is_some());

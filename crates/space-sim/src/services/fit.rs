@@ -10,12 +10,12 @@
 //! without pilot skills, brain items, controlled drones or active module state.
 //! Skill effects with fittingUsageChance require loading and filtering
 //! that attribute if such a skill appears in the SDE.
-//! Passive skill effects use effective levels, including expert-only grants,
-//! once per skill type. The loader keeps the raw trained, installation and
-//! brain rows it already read, so a live fit can replace its whole character
-//! domain on a committed publish and let real booster and expert deadlines
-//! expire in place without another query. Expired expert grants fall back to
-//! trained levels; selected booster chance effects are never rerolled.
+//! Passive skill effects use clone-capped trained levels and expert-only grants,
+//! once per skill type. Raw training and clone authority stay in the character
+//! domain, so Omega restoration never rewrites trained rows. The loader keeps
+//! the raw installation and brain rows it already read; committed publishes
+//! and real booster, expert and clone-grace deadlines replace this domain
+//! without another query. Selected booster chance effects are never rerolled.
 //! Committed fitting changes merge persisted fields into a current fit without
 //! replacing its projections or runtime activation state. Timed runtime
 //! modifier sources land per `(receiver, collection, source)` scalar and fold
@@ -30,6 +30,9 @@
 //! A running adaptive armor hardener keeps its adapted operand profile as a
 //! transient fit overlay (`infinity_dogma::reactive_armor`); it is cleared by module
 //! removal, offline, inactive or a committed replacement.
+//! Dynamic item raw factors are retained alongside the nodes and evaluated by
+//! the shared item-info policy. Character rebuilds also replace these bases;
+//! unpiloted snapshots use skill level zero and keep independent condition.
 
 
 pub(crate) mod attributes;
@@ -37,6 +40,7 @@ pub(crate) mod cargo;
 pub(crate) mod character;
 pub(crate) mod fighters;
 pub(crate) mod loading;
+mod dynamic_items;
 
 use infinity_service::call::{db_err, CallError};
 use infinity_dogma::{Key, Location, Node};
@@ -62,6 +66,7 @@ pub struct Fit {
     pub(crate) cycle_cargo: crate::space::combat::cargo::Resident,
     module_flags: HashMap<i64, i32>,
     bank_masters: HashMap<i64, i64>,
+    dynamic_items: dynamic_items::Inputs,
 }
 
 impl Fit {
@@ -84,17 +89,27 @@ impl Fit {
 
     /// Snapshot incoming effects from the live system before loading the fit.
     pub(crate) async fn load_in_space(db: &(impl infinity_storage::Executor + ?Sized), world: &crate::space::World, system: i64, char_id: i64, ship: i64) -> Result<Fit, CallError> {
-        let (projections, revision, runtime_sources) = world.with(system, move |s|
+        let (projections, revision, runtime_sources, system_modifiers) = world.with(system, move |s|
             (s.projections_on(ship), s.projection_revision(ship),
-                s.runtime_sources_anchored(ship, s.ball(ship).and_then(|ball| ball.char_id)))).await
+                s.runtime_sources_anchored(ship, s.ball(ship).and_then(|ball| ball.char_id)),
+                s.upgrade_modifiers())).await
             .ok_or_else(|| CallError::Internal(anyhow::anyhow!("system actor stopped")))?;
         let mut fit = Self::load_projected_with_runtime(db, world.sde().clone(), char_id, ship, projections, runtime_sources).await?;
+        fit.dogma.replace_system_modifiers(system_modifiers);
         fit.projection_revision = Some(revision);
         Ok(fit)
     }
 
     /// Revision of the actor snapshot, or None for a non-space fit.
     pub(crate) fn projection_revision(&self) -> Option<u64> { self.projection_revision }
+
+    /// A permanent system source shares the actor's external-input revision
+    /// with projections, so a cold reader cannot authorize a stale warp.
+    pub(crate) fn replace_system_modifiers(&mut self,
+        modifiers: Arc<[infinity_dogma::system::SystemModifier]>, revision: u64) -> bool {
+        self.projection_revision = Some(revision);
+        self.dogma.replace_system_modifiers(modifiers)
+    }
 
     /// Construct an unpiloted space type using the same projection evaluator.
     pub(crate) fn for_space_type(sde: Arc<Sde>, type_id: i32, projections: Vec<super::effects::projection::Projection>) -> Fit {
@@ -106,7 +121,7 @@ impl Fit {
         });
         let mut dogma = infinity_dogma::Evaluator::new(sde, nodes, None);
         Self::insert_projections(&mut dogma, Key::Ship, projections);
-        Fit { dogma, projection_revision: None, drone_projection_revision: None, character: None, character_at: 0, charge_incarnations: HashMap::new(), loaded_seeds: Vec::new(), cycle_cargo: Default::default(), module_flags: HashMap::new(), bank_masters: HashMap::new() }
+        Fit { dogma, projection_revision: None, drone_projection_revision: None, character: None, character_at: 0, charge_incarnations: HashMap::new(), loaded_seeds: Vec::new(), cycle_cargo: Default::default(), module_flags: HashMap::new(), bank_masters: HashMap::new(), dynamic_items: HashMap::new() }
     }
 
     fn insert_projections(dogma: &mut infinity_dogma::Evaluator, receiver: Key, projections: Vec<super::effects::projection::Projection>) {
@@ -169,6 +184,7 @@ impl Fit {
             online: false, active: false, overloaded: false, projected_effect: None, projection_resistance_attribute: None, receiver: None,
             charge_type: None, level: None, overrides, cargo_unlimited: false, charge_values: Vec::new(),
         });
+        self.load_dynamic_items(db, &[(Key::Module(item), item)]).await?;
         infinity_core::poison::lock_or_exit(self.dogma.memo.get_mut()).clear();
         Ok(())
     }
@@ -236,6 +252,7 @@ impl Fit {
         let overrides = infinity_storage::dao::items::dogma::overrides_for(db, &[child]).await.map_err(db_err)?
             .into_iter().map(|r| (r.attribute_id, r.value)).collect();
         fit.dogma.include_drone(child, item.type_id, overrides);
+        fit.load_dynamic_items(db, &[(Key::Drone(child), child)]).await?;
         Self::insert_projections(&mut fit.dogma, Key::Drone(child), child_projections);
         infinity_core::poison::lock_or_exit(fit.dogma.memo.get_mut()).clear();
         Ok(fit)

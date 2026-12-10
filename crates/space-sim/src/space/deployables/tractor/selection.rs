@@ -40,7 +40,7 @@ impl System {
         });
         if loot::has_rights(&caller, b.owner_id, rights.as_ref(), false) { return true; }
         let now = infinity_core::time::filetime_now();
-        let orgs = loot::LootOrgs { owner_corporation: b.corp_id, friendly_fire_legal: *friendly_fire,
+        let orgs = loot::LootOrgs { owner_corporation: b.corp_id, friendly_fire_legal: friendly_fire.effective(now),
             at_war: inputs.wars.iter().any(|war| war.starts_at < now && war.finishes_at.is_none_or(|end| end > now)
                 && loot::war_crosses(war.declared_by, war.against, *corporation, *alliance, b.corp_id, (b.alliance_id > 0).then_some(b.alliance_id))) };
         let security = sde.map.system(self.id).and_then(|system| system.security).unwrap_or(0.0);

@@ -81,7 +81,7 @@ async fn teardown(db: &Db, f: Fixture) {
 async fn request(c: &mut Client, f: Fixture, confirmation: Option<Value>) -> Result<Value, CallError> {
     let args = [Value::Dict(vec![(Value::Int(f.station), Value::list([Value::tuple([Value::Int(f.hull), Value::Int(f.station)])]))])];
     let kwargs = Value::Dict(confirmation.into_iter().map(|v| (Value::str("destroyable"), v)).collect());
-    let call = Call { service: "repackagingSvc", method: "RepackageItems", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+    let call = Call { request: None, service: "repackagingSvc", method: "RepackageItems", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
     super::dispatch(c, &call).await.expect("repackage dispatch")
 }
 

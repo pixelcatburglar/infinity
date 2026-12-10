@@ -8,7 +8,7 @@
 
 use std::collections::{HashMap, HashSet};
 use marshal::{DbRowDescriptor, DbType, Value};
-use infinity_core::{consts::{CARGO_CONTAINER_GROUPS, CATEGORY_SHIP, FLAG_CARGO, FLAG_CORP_DELIVERIES, FLAG_FLEET_HANGAR, FLAG_SHIP_HANGAR, GROUP_SOLAR_SYSTEM, GROUP_STATION, GROUP_WRECK}, messages};
+use infinity_core::{consts::{CARGO_CONTAINER_GROUPS, CATEGORY_SHIP, FLAG_CARGO, FLAG_CAPSULEER_DELIVERIES, FLAG_CORP_DELIVERIES, FLAG_FLEET_HANGAR, FLAG_SHIP_HANGAR, GROUP_SOLAR_SYSTEM, GROUP_STATION, GROUP_WRECK}, messages};
 use {crate::{client::Client}, infinity_storage::dao::items::{charges, deliveries::LineageRow, loading::{Item, ItemQuery}}}; use infinity_service::call::{Call, CallError, CallResult, db_err, notify_error}; use infinity_service::items::load_items;
 use super::reachability::{Endpoint, Reachability};
 
@@ -79,9 +79,9 @@ fn resolve<'a>(c: &Client, root: &Item, rows: &'a [LineageRow]) -> Option<(i64, 
         }
         let ship = ty.category_id == Some(CATEGORY_SHIP);
         if !a.singleton || (ship && a.quantity != 1)
-            || !(ship || ty.group_id.is_some_and(|g| g == GROUP_WRECK || CARGO_CONTAINER_GROUPS.contains(&g))) { return None; }
+            || !(ship || super::site_containers::candidate(&c.sde, a.type_id) || ty.group_id.is_some_and(|g| g == GROUP_WRECK || CARGO_CONTAINER_GROUPS.contains(&g))) { return None; }
         if let Some(station) = c.sde.map.station(a.location_id) {
-            if a.flag_id == FLAG_CORP_DELIVERIES && infinity_service::corporation::is_player_corp(a.owner_id) {
+            if matches!(a.flag_id, FLAG_CORP_DELIVERIES | FLAG_CAPSULEER_DELIVERIES) && infinity_service::corporation::is_player_corp(a.owner_id) {
                 custody = Some((a.owner_id, station.station_id, a.flag_id));
             }
             return Some((station.station_id, station.solar_system_id, custody, chain));
@@ -133,7 +133,7 @@ pub(super) async fn contents(c: &Client, call: &Call<'_>) -> CallResult {
         let mut ids = Vec::with_capacity(items.len() + 1);
         ids.push(id);
         ids.extend(items.iter().map(|item| item.item_id));
-        let reserved: HashSet<_> = infinity_storage::dao::trades::reserved(&c.db, &ids).await.map_err(db_err)?.into_iter().collect();
+        let reserved: HashSet<_> = infinity_storage::dao::items::reservations::reserved(&c.db, &ids).await.map_err(db_err)?.into_iter().collect();
         if reserved.contains(&id) { return Err(refusal()) }
         // Every fallible load and filter is complete; the single actor turn
         // now proves identity, phase, expiry and range, and the admitted open
@@ -147,8 +147,9 @@ pub(super) async fn contents(c: &Client, call: &Call<'_>) -> CallResult {
         return Ok(Value::List(rows));
     }
     let ship = root.category_id == i64::from(CATEGORY_SHIP);
-    if !root.singleton || (ship && root.quantity != 1) || !(ship || root.group_id == i64::from(GROUP_WRECK) || CARGO_CONTAINER_GROUPS.iter().any(|g| i64::from(*g) == root.group_id)) { return Err(refusal()); }
+    if !root.singleton || (ship && root.quantity != 1) || !(ship || super::site_containers::group(root.group_id) || root.group_id == i64::from(GROUP_WRECK) || CARGO_CONTAINER_GROUPS.iter().any(|g| i64::from(*g) == root.group_id)) { return Err(refusal()); }
     let local = c.session.int("stationid") == Some(dockable) || (c.session.int("stationid").is_none() && c.session.int("solarsystemid") == Some(dockable));
+    if super::site_containers::group(root.group_id) && !local { return Err(refusal()); }
     let flags = [FLAG_CARGO, FLAG_FLEET_HANGAR, FLAG_SHIP_HANGAR];
     let endpoints: Vec<_> = flags.iter().map(|&flag| Endpoint { location: id, flag }).collect();
     let checked = if local {
@@ -161,7 +162,7 @@ pub(super) async fn contents(c: &Client, call: &Call<'_>) -> CallResult {
         remote_rows = infinity_storage::dao::items::deliveries::ancestry_many(&c.db, &[id]).await.map_err(db_err)?;
         for row in &remote_rows {
             if super::secure::secure_type(&c.sde, row.ancestor.type_id) {
-                super::secure::check(&c.db, row.ancestor.item_id, row.ancestor.owner_id, me, Some(c.session.sid), super::secure::GENERAL).await?;
+                super::secure::check_open(&c.db, &c.sde, row.ancestor.item_id, row.ancestor.owner_id, me, Some(c.session.sid)).await?;
             }
         }
         &remote_rows
@@ -194,7 +195,7 @@ pub(super) async fn contents(c: &Client, call: &Call<'_>) -> CallResult {
     let mut ids = Vec::with_capacity(items.len() + 1);
     ids.push(id);
     ids.extend(items.iter().map(|item| item.item_id));
-    let reserved: HashSet<_> = infinity_storage::dao::trades::reserved(&c.db, &ids).await.map_err(db_err)?.into_iter().collect();
+    let reserved: HashSet<_> = infinity_storage::dao::items::reservations::reserved(&c.db, &ids).await.map_err(db_err)?.into_iter().collect();
     if reserved.contains(&id) { return Err(refusal()); }
     let mut result: Vec<_> = items.into_iter().filter(|item| {
         !reserved.contains(&item.item_id) && !crate::services::trade::is_trade_container(item.item_id)
@@ -252,7 +253,7 @@ pub(super) async fn validate(c: &Client, call: &Call<'_>) -> CallResult {
     let identity = infinity_service::identity::Identity::from_session(&c.session);
     let reach = Reachability::capture(&identity, &c.db, &c.world, c.session.int("solarsystemid"), &endpoints).await?;
     let checked = reach.inspect_mixed(&c.db, &c.sde, &endpoints, &vec![true; endpoints.len()]).await?;
-    let reserved: HashSet<_> = infinity_storage::dao::trades::reserved(&c.db, &persistent).await.map_err(db_err)?.into_iter().collect();
+    let reserved: HashSet<_> = infinity_storage::dao::items::reservations::reserved(&c.db, &persistent).await.map_err(db_err)?.into_iter().collect();
     let me = c.session.int("charid").ok_or_else(refusal)?;
     let mut resolved = HashMap::new();
     let mut needs_authority = false;
@@ -297,7 +298,7 @@ pub(super) async fn validate(c: &Client, call: &Call<'_>) -> CallResult {
                         && snapshots[&id] == (i64::from(item.type_id), item.owner_id, item.location_id, i64::from(item.flag_id));
                 }
                 if inconsistent.contains(&id) || reserved.contains(&id) || !checked.admitted[persistent_pos[&id]]
-                    || !item.singleton || !CARGO_CONTAINER_GROUPS.iter().any(|g| i64::from(*g) == item.group_id)
+                    || !item.singleton || !(super::site_containers::group(item.group_id) || CARGO_CONTAINER_GROUPS.iter().any(|g| i64::from(*g) == item.group_id))
                     || snapshots[&id] != (i64::from(item.type_id), item.owner_id, item.location_id, i64::from(item.flag_id)) {
                     return false;
                 }

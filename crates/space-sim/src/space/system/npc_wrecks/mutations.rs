@@ -116,6 +116,7 @@ impl System {
     pub(crate) fn mutate_npc_loot(&mut self, identity: &Identity, expected: &NpcWreckIdentity,
         mutation: NpcLootMutation) -> Result<Option<i64>, CallError> {
         let root = expected.root;
+        if self.structure_access_held(root) { return Err(busy()); }
         {
             let Some(entry) = self.npc_wrecks.roots.get(&root) else { return Err(denied()) };
             if entry.claim.is_some() || entry.ball_departed { return Err(busy()) }

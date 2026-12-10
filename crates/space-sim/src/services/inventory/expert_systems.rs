@@ -64,7 +64,7 @@ pub(in crate::services) async fn validate_and_consume<X: Send>(
             return Err(notify_error(messages::expert_systems::ITEM_NOT_OWNED));
         }
     }
-    if !infinity_storage::dao::trades::reserved(ex, &[item.item_id]).await.map_err(db_err)?.is_empty() {
+    if !infinity_storage::dao::items::reservations::reserved(ex, &[item.item_id]).await.map_err(db_err)?.is_empty() {
         return Err(notify_error(messages::trade::TRADE_ITEM_RESERVED));
     }
     let audience = audience.resolve(ex, sde).await?;

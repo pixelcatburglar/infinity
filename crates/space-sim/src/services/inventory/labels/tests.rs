@@ -31,11 +31,11 @@ async fn set_label_uses_guarded_row_and_updates_location() {
         for (scenario, item) in [("ship", ship), ("container", can)] {
             let kwargs = Value::Dict(vec![]);
             let ids = [Value::list([Value::Int(item)])];
-            let before = crate::services::dispatch(&mut client, &infinity_service::call::Call { service: "config", method: "GetMultiLocationsEx", args: &ids, kwargs: &kwargs, bound: false, bind_params: None }).await.unwrap();
+            let before = crate::services::dispatch(&mut client, &infinity_service::call::Call { request: None, service: "config", method: "GetMultiLocationsEx", args: &ids, kwargs: &kwargs, bound: false, bind_params: None }).await.unwrap();
             let before_wire = marshal::dumps(&before);
             client.outbox.clear();
             let args = [Value::Int(item), Value::unicode(name)];
-            let call = infinity_service::call::Call { service: "invbroker", method: "SetLabel", args: &args, kwargs: &kwargs, bound: true, bind_params: None };
+            let call = infinity_service::call::Call { request: None, service: "invbroker", method: "SetLabel", args: &args, kwargs: &kwargs, bound: true, bind_params: None };
             assert_eq!(crate::services::dispatch(&mut client, &call).await.unwrap(), Value::None);
             let persisted = infinity_storage::dao::characters::social::locations(&d, &[item]).await.unwrap().iter().find(|row| row.id == item).and_then(|row| row.name.clone());
             assert_eq!(persisted.as_deref(), Some(name));
@@ -43,7 +43,7 @@ async fn set_label_uses_guarded_row_and_updates_location() {
                 let names = client.world.with(system, move |s| s.ball(item).map(|b| b.slim.iter().filter(|(k, _)| *k == "name").cloned().collect::<Vec<_>>())).await.flatten().expect("installed ship ball");
                 assert_eq!(names.as_slice(), [("name", Value::unicode(name))]);
             }
-            let after = crate::services::dispatch(&mut client, &infinity_service::call::Call { service: "config", method: "GetMultiLocationsEx", args: &ids, kwargs: &kwargs, bound: false, bind_params: None }).await.unwrap();
+            let after = crate::services::dispatch(&mut client, &infinity_service::call::Call { request: None, service: "config", method: "GetMultiLocationsEx", args: &ids, kwargs: &kwargs, bound: false, bind_params: None }).await.unwrap();
             let after_wire = marshal::dumps(&after);
             let located = after.items().unwrap()[1].items().unwrap().iter().find(|row| row.items().unwrap()[0].as_int() == Some(item)).expect("GetMultiLocationsEx returns the item row");
             assert_eq!(located.items().unwrap()[1], Value::unicode(name));
@@ -85,7 +85,7 @@ async fn label_owned_container_inside_foreign_private_hull_is_refused() {
     client.outbox.clear();
     let kwargs = Value::Dict(vec![]);
     let args = [Value::Int(container), Value::unicode("名称")];
-    let call = infinity_service::call::Call { service: "invbroker", method: "SetLabel", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+    let call = infinity_service::call::Call { request: None, service: "invbroker", method: "SetLabel", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
     assert!(crate::services::dispatch(&mut client, &call).await.is_err());
     assert!(client.outbox.is_empty());
     let name_after = infinity_storage::dao::characters::social::locations(&db, &[container]).await.unwrap().pop().unwrap().name;

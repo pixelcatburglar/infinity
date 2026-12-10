@@ -65,6 +65,9 @@ pub(crate) enum Notification {
     Gateway(crate::gateway::notices::GatewayNotice),
     Sovereignty(crate::services::sovereignty::CommittedPublication),
     ShipCosmetics(crate::space::ship_cosmetics::CommittedSkin),
+    SovUpgrades(crate::services::sov_upgrades::model::UpgradeEffectsSnapshot),
+    PersistentDebris { world: std::sync::Arc<World>, system:i64, root:i64 },
+    MercenaryDen(infinity_storage::dao::mercenary_dens::Row,std::sync::Arc<crate::lua::content::mercenary_dens::Policy>),
 }
 
 impl<E> Outbox<E> {
@@ -84,6 +87,15 @@ impl<E> Outbox<E> {
         self.entries.push(Entry::Notification(Notification::ShipCosmetics(change)));
     }
     pub(crate) fn sovereignty(&mut self, publication: crate::services::sovereignty::CommittedPublication) { self.entries.push(Entry::Notification(Notification::Sovereignty(publication))); }
+    pub(crate) fn sov_upgrades(&mut self, snapshot: crate::services::sov_upgrades::model::UpgradeEffectsSnapshot) {
+        self.entries.push(Entry::Notification(Notification::SovUpgrades(snapshot)));
+    }
+    pub(crate) fn persistent_debris(&mut self, world:std::sync::Arc<World>,system:i64,root:i64) {
+        self.entries.push(Entry::Notification(Notification::PersistentDebris{world,system,root}));
+    }
+    pub(crate) fn mercenary_den(&mut self,row:infinity_storage::dao::mercenary_dens::Row,policy:std::sync::Arc<crate::lua::content::mercenary_dens::Policy>) {
+        self.entries.push(Entry::Notification(Notification::MercenaryDen(row,policy)));
+    }
     pub fn event(&mut self, event: GameEvent) {
         self.entries.push(Entry::Event { event, occurred_at: infinity_core::time::filetime_now(), source_key: None, source_ordinal: None });
     }
@@ -187,9 +199,23 @@ fn subject(event: &GameEvent) -> Option<i64> {
         | GameEvent::ManufacturingDelivered { char_id, .. } | GameEvent::SignatureResolved { char_id, .. }
         | GameEvent::WreckSalvaged { char_id, .. } | GameEvent::ContainerHacked { char_id, .. }
         | GameEvent::LoyaltyPointsEarned { char_id, .. } | GameEvent::DailyGoalCompleted { char_id, .. }
+        | GameEvent::AbyssalRunCompleted { char_id, .. }
         | GameEvent::EverMarksEarned { char_id, .. } => Some(*char_id),
+        GameEvent::WarpCompleted { .. } | GameEvent::ModuleFitted { .. }
+        | GameEvent::ChargesLoaded { .. } | GameEvent::ShipBoarded { .. }
+        | GameEvent::AgentConversationStarted { .. } | GameEvent::AgentMissionRequested { .. }
+        | GameEvent::ConversationInvited { .. } | GameEvent::SkillTrainingStarted { .. }
+        | GameEvent::SkillInjected { .. } | GameEvent::CorporationJoined { .. }
+        | GameEvent::MailSent { .. } | GameEvent::ContactAdded { .. }
+        | GameEvent::ItemsReprocessed { .. } | GameEvent::StargateJumped { .. }
+        | GameEvent::WormholeEntered { .. } | GameEvent::DistributionSiteEntered { .. }
+        | GameEvent::MiningCyclesCompleted { .. } | GameEvent::MiningLaserActivated { .. } => crate::lua::events::operations::subject(event),
+        GameEvent::IndustryJobCompleted { .. } | GameEvent::EpicArcCompleted { .. }
+        | GameEvent::ExplorationSiteEntered { .. } => crate::lua::events::operations::subject(event),
+        GameEvent::ExplorationSiteCompleted { .. } => None,
+        GameEvent::DuelAccepted { challenger_id, .. } => Some(*challenger_id),
         GameEvent::WalletChanged { .. } | GameEvent::MarketOrderFilled { .. } => None,
-        GameEvent::DamageApplied { .. } | GameEvent::RemoteRepairApplied { .. }
+        GameEvent::CombatActionsApplied { .. } | GameEvent::DamageApplied { .. } | GameEvent::RemoteRepairApplied { .. }
         | GameEvent::WarpScrambleApplied { .. } | GameEvent::NpcDestroyed { .. }
         | GameEvent::LossSettled { .. } | GameEvent::PlayerKillCredited { .. }
         | GameEvent::CrimeAccepted { .. } => crate::lua::events::combat::subject(event),
@@ -216,9 +242,9 @@ impl<E: Prepare> Prepare for Outbox<E> {
                             None => (invocation, current.to_string()),
                         };
                         *source_key = Some(key.clone());
-                        let (event_time, fact_context, origin) = match event.resource_metadata().or_else(|| crate::lua::events::combat::metadata(event)).or_else(|| crate::lua::events::goals::metadata(event)) {
+                        let (event_time, fact_context, origin) = match event.resource_metadata().or_else(|| crate::lua::events::combat::metadata(event)).or_else(|| crate::lua::events::goals::metadata(event)).or_else(|| crate::lua::events::movement::metadata(event)).or_else(|| crate::lua::events::achievements::metadata(event)) {
                             Some((time, fact)) => (time, serde_json::to_string(fact).map_err(|e| PrepareError::Progress(e.into()))?, fact.origin.as_str()),
-                            None => (*occurred_at, DEFAULT_CONTEXT.to_owned(), DEFAULT_ORIGIN),
+                            None => (crate::lua::events::operations::occurred_at(event).unwrap_or(*occurred_at), DEFAULT_CONTEXT.to_owned(), DEFAULT_ORIGIN),
                         };
                         context.stage(crate::dao::progress::JournalEvent {
                             source_namespace: namespace, source_key: key, schema_version: crate::progress::codec::SCHEMA_VERSION,
@@ -273,6 +299,23 @@ impl Notification {
             Self::Gateway(notice) => world.notice_hub().dispatch(notice, |id| world.online_session(id)),
             Self::Sovereignty(publication) => crate::space::sovereignty::publish(world, publication),
             Self::ShipCosmetics(change) => crate::space::ship_cosmetics::publish(world, change),
+            Self::SovUpgrades(snapshot) => {
+                crate::space::upgrade_effects::queue(world, snapshot);
+                crate::scheduler::wake();
+            }
+            Self::MercenaryDen(row,policy) => {
+                world.post(row.system_id,move |s| {
+                    if s.mercenary_den(row.item_id).is_some() {s.set_mercenary_den_policy(row.item_id,policy);s.update_mercenary_den(row);}
+                });
+            }
+            Self::PersistentDebris{world,system,root} => {
+                let publication=world.clone();
+                world.post(system,move |s|s.defer(async move {
+                    if let Err(error)=publication.publish_persistent_debris(root).await {
+                        tracing::warn!(root,%error,"committed debris publication failed");
+                    }
+                }));
+            }
         }
         Ok(())
     }
@@ -323,4 +366,4 @@ pub fn dispatch_client<T>(value: T, outbox: Outbox, client: &mut Client) -> Resu
     Ok(value)
 }
 
-#[cfg(all(test, any(feature = "tests-combat", feature = "tests-content", feature = "tests-economy", feature = "tests-effects", feature = "tests-lua", feature = "tests-runtime", feature = "tests-services", feature = "tests-ships", feature = "tests-skills", feature = "tests-slash", feature = "tests-social", feature = "tests-space", feature = "tests-storage")))] pub(crate) mod tests;
+#[cfg(all(test, any(feature = "tests-combat", feature = "tests-content", feature = "tests-economy", feature = "tests-effects", feature = "tests-inventory", feature = "tests-lua", feature = "tests-runtime", feature = "tests-services", feature = "tests-ships", feature = "tests-skills", feature = "tests-slash", feature = "tests-social", feature = "tests-space", feature = "tests-storage")))] pub(crate) mod tests;

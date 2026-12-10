@@ -175,7 +175,7 @@ async fn departure_source_scenario(departure: Departure) {
             let container: i64 = f.db.query_one(sql, &[&container_type, &owner, &source_ship, &FLAG_CARGO, &1_i64, &true]).await.unwrap().get("item_id");
             let stack: i64 = f.db.query_one(sql, &[&charge_type, &owner, &container, &FLAG_CARGO, &5_i64, &false]).await.unwrap().get("item_id");
             let module: i64 = f.db.query_one(sql, &[&module_type, &victim, &victim_ship, &FLAG_FITTING_FIRST, &1_i64, &true]).await.unwrap().get("item_id");
-            let reload = infinity_storage::dao::items::pending_reloads::insert(&f.db, victim, victim_ship, module, FLAG_FITTING_FIRST, charge_type, 1, FLAG_CARGO, container).await.unwrap();
+            let reload = infinity_storage::dao::items::pending_reloads::insert(&f.db, victim, victim_ship, module, FLAG_FITTING_FIRST, charge_type, 1, FLAG_CARGO, container, None).await.unwrap();
             Some((container, container_type, stack, charge_type, reload))
         } else { None };
         f.client.session.apply(vec![("userid", marshal::Value::Int(f.account)), ("corpid", marshal::Value::Int(corps[0])), ("solarsystemid2", marshal::Value::Int(f.system))]);
@@ -195,7 +195,7 @@ async fn departure_source_scenario(departure: Departure) {
             crate::services::skills::gm::apply(&mut f.client, owner, infinity_social::skills::gm::Change::Set(levels)).await.unwrap();
             crate::space::session_change::test_support::wait_for_ship_change().await;
             crate::services::ship::transition_fixture::board_call(&mut f.client, replacement, marshal::Value::Int(source_ship)).await.unwrap();
-            let call = infinity_service::call::Call { service: "ship", method: "Undock", args: &[], kwargs: &marshal::Value::None, bound: false, bind_params: None };
+            let call = infinity_service::call::Call { request: None, service: "ship", method: "Undock", args: &[], kwargs: &marshal::Value::None, bound: false, bind_params: None };
             crate::services::dispatch(&mut f.client, &call).await.unwrap();
             assert_eq!(infinity_storage::dao::characters::selection::ship_id(&f.db, owner).await.unwrap(), Some(replacement));
             assert_eq!(f.world.with(f.system, move |s| s.pilot_ball(owner).map(|ball| ball.id)).await.flatten(), Some(replacement));
@@ -316,7 +316,7 @@ async fn departure_source_scenario(departure: Departure) {
                 f.world.observe(f.system, f.client.login.client_id, source_ship, f.client.destiny_tx.clone()).await.unwrap();
                 let params = marshal::Value::tuple([marshal::Value::Int(f.system), marshal::Value::Int(infinity_core::consts::GROUP_SOLAR_SYSTEM)]);
                 let args = [marshal::Value::Int(host)];
-                let call = infinity_service::call::Call { service: "ship", method: "StoreVessel", args: &args, kwargs: &marshal::Value::None, bound: true, bind_params: Some(&params) };
+                let call = infinity_service::call::Call { request: None, service: "ship", method: "StoreVessel", args: &args, kwargs: &marshal::Value::None, bound: true, bind_params: Some(&params) };
                 crate::services::dispatch(&mut f.client, &call).await.unwrap();
                 let replacement = f.client.session.int("shipid").unwrap();
                 assert_ne!(replacement, source_ship);
@@ -352,7 +352,7 @@ async fn departure_source_scenario(departure: Departure) {
                 let levels = infinity_social::skills::requirements::requirements(&f.sde, kind).filter(|&(_, level)| level > 0).collect();
                 crate::services::skills::gm::apply(&mut other, guest_owner, infinity_social::skills::gm::Change::Set(levels)).await.unwrap();
                 let args = [marshal::Value::Int(host), marshal::Value::Int(source_ship)];
-                let call = infinity_service::call::Call { service: "ship", method: "BoardStoredShip", args: &args, kwargs: &marshal::Value::None, bound: true, bind_params: Some(&params) };
+                let call = infinity_service::call::Call { request: None, service: "ship", method: "BoardStoredShip", args: &args, kwargs: &marshal::Value::None, bound: true, bind_params: Some(&params) };
                 if matches!(departure, Departure::AwardBeforeGuestTransfer | Departure::GuestTransferBeforeAward) {
                     let (db, world, system) = (f.db.clone(), f.world.clone(), f.system);
                     let operation = async { crate::services::dispatch(&mut other, &call).await.map(|_| ()) };
@@ -452,7 +452,7 @@ async fn departure_source_scenario(departure: Departure) {
                 crate::space::session_change::test_support::wait_for_ship_change().await;
                 crate::services::ship::transition_fixture::board_call(&mut f.client, restored, marshal::Value::Int(capsule)).await.unwrap();
                 assert_eq!(infinity_storage::dao::characters::selection::ship_id(&f.db, owner).await.unwrap(), Some(restored));
-                let call = infinity_service::call::Call { service: "ship", method: "Undock", args: &[], kwargs: &marshal::Value::None, bound: false, bind_params: None };
+                let call = infinity_service::call::Call { request: None, service: "ship", method: "Undock", args: &[], kwargs: &marshal::Value::None, bound: false, bind_params: None };
                 crate::services::dispatch(&mut f.client, &call).await.unwrap();
                 if destination_system != f.system {
                     crate::services::ship::transition_fixture::transfer(&mut f.client, f.system, [0.0; 3]).await.unwrap();
@@ -513,7 +513,7 @@ async fn departure_source_scenario(departure: Departure) {
                 crate::space::SceneDelivery::Notify { .. } => false,
             }));
             let args = [marshal::Value::Int(source_ship)];
-            let call = infinity_service::call::Call { service: "shipKillCounter", method: "GetItemKillCountPlayer", args: &args, kwargs: &marshal::Value::None, bound: false, bind_params: None };
+            let call = infinity_service::call::Call { request: None, service: "shipKillCounter", method: "GetItemKillCountPlayer", args: &args, kwargs: &marshal::Value::None, bound: false, bind_params: None };
             let wire = marshal::dumps(&crate::services::dispatch(&mut f.client, &call).await.unwrap());
             assert_eq!((wire[5], marshal::loads(&wire).unwrap().as_int()), (marshal::tag::LONG, Some((1_i64 << 40) + 1)));
             let destination = f.sde.map.systems().find(|s| s.solar_system_id != f.system && s.constellation_id.is_some() && s.region_id.is_some()).unwrap().solar_system_id;
@@ -551,7 +551,7 @@ async fn departure_source_scenario(departure: Departure) {
             crate::services::skills::gm::apply(&mut f.client, owner, infinity_social::skills::gm::Change::Set(levels)).await.unwrap();
             crate::space::session_change::test_support::wait_for_ship_change().await;
             crate::services::ship::transition_fixture::board_call(&mut f.client, source_ship, marshal::Value::Int(replacement)).await.unwrap();
-            let call = infinity_service::call::Call { service: "ship", method: "Undock", args: &[], kwargs: &marshal::Value::None, bound: true, bind_params: None };
+            let call = infinity_service::call::Call { request: None, service: "ship", method: "Undock", args: &[], kwargs: &marshal::Value::None, bound: true, bind_params: None };
             crate::services::dispatch(&mut f.client, &call).await.unwrap();
             assert_eq!(f.client.session.int("shipid"), Some(source_ship));
             let facts = f.world.with(f.system, move |s| s.prepare_combat_source(source_ship, None, None, None,
@@ -703,12 +703,12 @@ async fn purchase_and_withdraw(f: &mut Fixture, owner: i64, group: infinity_stor
     f.db.execute("UPDATE game.characters SET balance=1000000000000 WHERE character_id=$1", &[&owner]).await.unwrap();
     let wanted = marshal::Value::Dict(vec![(marshal::Value::Int(group.get()), marshal::Value::list([marshal::Value::Int(member.get())]))]);
     let args = [wanted];
-    let call = infinity_service::call::Call { service: "repairableShipMgr", method: "CallDeliveryPurchased", args: &args, kwargs: &marshal::Value::None, bound: false, bind_params: None };
+    let call = infinity_service::call::Call { request: None, service: "repairableShipMgr", method: "CallDeliveryPurchased", args: &args, kwargs: &marshal::Value::None, bound: false, bind_params: None };
     assert_eq!(crate::services::dispatch(&mut f.client, &call).await.unwrap(), marshal::Value::None);
     let delivered = infinity_core::time::filetime_now() - 2;
     f.db.execute("UPDATE game.repairable_recovery_items SET repair_completed_at=$2,paid_at=$2,delivery_completed_at=$3,withdraw_expires_at=$4 WHERE member_id=$1",
         &[&member.get(), &(delivered - 1), &delivered, &(delivered + infinity_core::consts::FILETIME_DAY)]).await.unwrap();
-    let call = infinity_service::call::Call { service: "repairableShipMgr", method: "CallItemsWithdrawalRequested", args: &args, kwargs: &marshal::Value::None, bound: false, bind_params: None };
+    let call = infinity_service::call::Call { request: None, service: "repairableShipMgr", method: "CallItemsWithdrawalRequested", args: &args, kwargs: &marshal::Value::None, bound: false, bind_params: None };
     assert_eq!(crate::services::dispatch(&mut f.client, &call).await.unwrap(), marshal::Value::None);
     infinity_storage::dao::repairable_ship::get_member(&f.db, member).await.unwrap().unwrap().withdrawn_item.unwrap().get()
 }
@@ -716,6 +716,6 @@ async fn purchase_and_withdraw(f: &mut Fixture, owner: i64, group: infinity_stor
 async fn repackage(client: &mut crate::client::Client, ship: i64, station: i64) -> Result<(), CallError> {
     let args = [marshal::Value::Dict(vec![(marshal::Value::Int(station), marshal::Value::list([marshal::Value::tuple([marshal::Value::Int(ship), marshal::Value::Int(station)])]))])];
     let kwargs = marshal::Value::Dict(vec![(marshal::Value::str("destroyable"), marshal::Value::Bool(true))]);
-    let call = infinity_service::call::Call { service: "repackagingSvc", method: "RepackageItems", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+    let call = infinity_service::call::Call { request: None, service: "repackagingSvc", method: "RepackageItems", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
     crate::services::fitting::dispatch(client, &call).await.expect("repackage dispatch").map(|_| ())
 }

@@ -17,7 +17,7 @@ async fn large_personal_owner_receives_industry_notifications() {
         optional_type: None, cost: 0.0, probability: 1.0, time: 0, start: 0, end: 0, completed: None, completed_by: None,
         status: INDUSTRY_JOB_STATUS_READY, input_location: 5, input_flag: infinity_core::consts::FLAG_HANGAR, output_location: 6,
         output_flag: infinity_core::consts::FLAG_HANGAR, wallet_owner: character, wallet_account_key: infinity_core::consts::ACCOUNT_CASH,
-        blueprint_location: 7, blueprint_flag: infinity_core::consts::FLAG_HANGAR };
+        blueprint_location: 7, blueprint_flag: infinity_core::consts::FLAG_HANGAR, soul_bound_owner: None };
     let result: Result<(), CallError> = db.transaction(|tx, _: &mut ()| { let job = job.clone(); Box::pin(async move {
         crate::services::tests::fixture::create_with_character_id(tx, character, location).await?;
         let mut outbox = Outbox::<()>::default();

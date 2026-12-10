@@ -8,6 +8,8 @@ pub(super) async fn dispatch(c: &mut Client, call: &Call<'_>) -> Option<CallResu
     let my_corp = c.session.int("corpid").unwrap_or(0);
     let arg_int = |i: usize| call.args.get(i).and_then(|v| v.as_int());
     Some(Ok(match (call.service, call.method) {
+        ("corpmgr", "GetAggressionSettings") => return Some(infinity_social::corps::aggression::read(&c.db, &c.sde, arg_int(0).unwrap_or(0)).await),
+        ("corpmgr", "GetAggressionSettingsForCorps") => return Some(infinity_social::corps::aggression::read_many(&c.db, &c.sde, call.args.first()).await),
         ("corpmgr", "AuditMember") => return Some(infinity_social::corps::audit::member_history(&c.db, c.session.int("charid").unwrap_or(0), call).await),
         ("corpmgr", "GetCorporations") => return Some(corporation(c, arg_int(0).unwrap_or(my_corp)).await),
         ("corpmgr", "GetAssetInventory") => {

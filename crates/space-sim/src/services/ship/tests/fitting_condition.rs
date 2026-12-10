@@ -45,7 +45,7 @@ async fn inspect(client: &mut Client, ship: i64, system: i64, live: bool, maxima
         "{stage}: raw saved={saved:?}, updated_at={saved_at}, minimum={minimum_shield}, effective={:?}, maxima={maxima:?}, live={live}", current.0);
     close(current.0.1, damages[0]); close(current.0.2, damages[1]);
     let kwargs = Value::Dict(vec![]);
-    let call = Call { service: "dogmaIM", method: "ShipGetInfo", args: &[], kwargs: &kwargs, bound: false, bind_params: None };
+    let call = Call { request: None, service: "dogmaIM", method: "ShipGetInfo", args: &[], kwargs: &kwargs, bound: false, bind_params: None };
     let Value::Dict(info) = phase!("ship information", crate::services::dogma::dispatch(client, &call)).unwrap() else { panic!("ship information") };
     let (_, Value::Instance(_, fields)) = info.iter().find(|(key, _)| *key == Value::Int(ship)).expect("ship information row") else { panic!("ship information instance") };
     let Some(Value::Dict(attrs)) = fields.get("attributes") else { panic!("ship attributes") };

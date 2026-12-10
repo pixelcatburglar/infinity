@@ -165,7 +165,7 @@ async fn moderated_messages_subject_rollback_and_manager_destroy() {
         let c = dao::create_player(&test_db, owner.id, &format!("Moderated{}", owner.id)).await.unwrap();
         let other = dao::create_player(&test_db, owner.id, &format!("Duplicate{}", owner.id)).await.unwrap();
         let session = world.online_session(owner.id).unwrap();
-        authority::configure(&test_db, &hub, &session, &c.name, RoomConfig { display_name: c.display_name.clone(), public: true, moderated: true, members_by_default: false }).await.unwrap();
+        authority::configure(&test_db, &hub, &session, &c.name, RoomConfig { display_name: c.display_name.clone(), public: true, moderated: true, members_by_default: false, password_hash: None }).await.unwrap();
         let room = format!("{}@conference.chat.test", c.name);
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap(); let mut tasks = Tasks(Vec::new());
         let mut os = open(&listener, &hub, &mut tasks, owner.id).await; let mut gs = open(&listener, &hub, &mut tasks, guest.id).await; let mut xs = open(&listener, &hub, &mut tasks, outsider.id).await;
@@ -255,7 +255,7 @@ async fn schema_identity_constraints_and_transaction_rollback() {
 async fn set_motd(c: &mut crate::client::Client, room: &str, value: &str) -> Result<Value, infinity_service::call::CallError> {
     let args = [Value::unicode(room), Value::unicode(value)];
     let kwargs = Value::Dict(vec![]);
-    crate::services::dispatch(c, &infinity_service::call::Call { service: "XmppChatMgr", method: "SetMotd", args: &args, kwargs: &kwargs, bound: false, bind_params: None }).await
+    crate::services::dispatch(c, &infinity_service::call::Call { request: None, service: "XmppChatMgr", method: "SetMotd", args: &args, kwargs: &kwargs, bound: false, bind_params: None }).await
 }
 
 #[tokio::test]

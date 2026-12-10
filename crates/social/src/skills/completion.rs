@@ -3,6 +3,7 @@
 //! Persists game.skills, game.skill_queue, game.items, skill history and game.jobs;
 //! One job per character tracks deadlines; only effective skill or brain changes
 //! reconcile fitted resources. Queue rows are reused for deadlines and notices.
+//! Settlement also journals queued intervals that really started before the cutoff.
 //! Legacy boosters without expiry have no scheduled deadline.
 use super::{timeline, view::incremental_skill_info}; use infinity_service::call::{db_err, CallError};
 use infinity_core::{consts::{IX_LOCATION_ID, LOCATION_JUNKYARD}};
@@ -134,7 +135,11 @@ pub(super) async fn apply_plan_tx(tx: &(impl Executor + ?Sized), outbox: &mut im
                     }
                 }
             }
+            timeline::Event::CloneExpiry => { result.expert_skills.extend(plan.skills.iter().map(|skill| skill.type_id)); }
         }
+    }
+    for &(type_id, level, start) in &plan.training_starts {
+        outbox.skill_training_started(char_id, type_id, level, start);
     }
     Ok(result)
 }
@@ -161,8 +166,8 @@ pub(super) async fn finish_queue_tx<O: SkillEffects>(tx: &(impl Executor + ?Size
         let mut removed = Vec::new();
         for &type_id in &types {
             let entry = snapshot.get(type_id);
-            let trained = entry.and_then(|entry| entry.trained.as_ref());
-            let info = incremental_skill_info(sde, type_id, trained.map(|skill| skill.level), trained.map(|skill| skill.skill_points), entry.and_then(|entry| entry.virtual_level), now);
+            let (level, points) = entry.map(|entry| super::view::trained_contribution(sde, type_id, entry, None)).unwrap_or((None, None));
+            let info = incremental_skill_info(sde, type_id, level, points, entry.and_then(|entry| entry.virtual_level), now);
             let pair = (Value::Int(i64::from(type_id)), info);
             if entry.is_some() { changed.push(pair); } else { removed.push(pair); }
         }

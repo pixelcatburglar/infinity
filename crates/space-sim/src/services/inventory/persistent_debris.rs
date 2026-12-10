@@ -55,5 +55,36 @@ pub(crate) fn handle(db: Db, world: Arc<World>, job: Job) -> Pin<Box<dyn Future<
     })
 }
 
+/// Real source identity, shared by structure loss and authorized stock theft.
+pub(crate) struct DropSource {pub item:i64,pub corporation:i64,pub system:i64,pub type_id:i32}
+/// Persist a pickup root and its expiry in the source asset transaction.
+pub(crate) async fn create_drop(ex:&(impl infinity_storage::Executor+?Sized),sde:&infinity_sde::Sde,source:DropSource,position:[f64;3],now:i64,amounts:&[(i64,i64)],wreck:bool,killmail:Option<i64>)->Result<i64,CallError> {
+    let rights=infinity_storage::dao::items::loot_rights::LootRights{owner:source.corporation,corporation:Some(source.corporation),fleet:None,abandoned:!wreck};
+    create_owned_drop(ex,sde,source,position,now,amounts,wreck,killmail,rights,None).await
+}
+/// Personal asset loss uses the same durable debris mechanism, with the actual
+/// character as owner and its corporation only as a loot-rights affiliation.
+pub(crate) async fn create_personal_drop(ex:&(impl infinity_storage::Executor+?Sized),sde:&infinity_sde::Sde,source:DropSource,owner:i64,position:[f64;3],now:i64,amounts:&[(i64,i64)],killmail:i64,wreck_type:i32)->Result<i64,CallError> {
+    let rights=infinity_storage::dao::items::loot_rights::LootRights{owner,corporation:Some(source.corporation),fleet:None,abandoned:false};
+    create_owned_drop(ex,sde,source,position,now,amounts,true,Some(killmail),rights,Some(wreck_type)).await
+}
+async fn create_owned_drop(ex:&(impl infinity_storage::Executor+?Sized),sde:&infinity_sde::Sde,source:DropSource,position:[f64;3],now:i64,amounts:&[(i64,i64)],wreck:bool,killmail:Option<i64>,rights:infinity_storage::dao::items::loot_rights::LootRights,wreck_type:Option<i32>)->Result<i64,CallError> {
+    use infinity_storage::dao::items::{creation,transfers,loot_rights,persistent_debris::{self,DebrisMeta,DebrisKind}};
+    let refused=||infinity_service::call::notify_error(infinity_core::messages::INSUFFICIENT_ROLE_FOR_OPERATION);
+    let pin=crate::lua::content_policy("ship_loss")?;
+    let lifetime=pin.ship_loss().ok_or_else(refused)?.debris_lifetime_seconds();
+    let type_id=if let Some(type_id)=wreck_type {type_id} else if wreck {
+        let ty=sde.types.get(source.type_id).ok_or_else(refused)?;
+        sde.wrecks.get(source.type_id,ty.group_id.ok_or_else(refused)?,ty.race_id.unwrap_or(0)).ok_or_else(refused)?
+    }else{infinity_core::consts::TYPE_CARGO_CONTAINER};
+    let root=creation::positioned(ex,type_id,rights.owner,source.system,position).await.map_err(db_err)?;
+    loot_rights::insert(ex,root,&rights).await.map_err(db_err)?;
+    for &(type_id,quantity) in amounts {if quantity>0 {transfers::insert(ex,i32::try_from(type_id).map_err(db_err)?,rights.owner,root,0,quantity).await.map_err(db_err)?;}}
+    let deadline=now+lifetime*infinity_core::consts::FILETIME_SECOND;
+    persistent_debris::insert(ex,&DebrisMeta{root,source_ship_id:if wreck{source.item}else{root},killmail_id:killmail,kind:if wreck{DebrisKind::Wreck}else{DebrisKind::ResidualCan},created_at:now,expires_at:deadline}).await.map_err(db_err)?;
+    crate::scheduler::schedule(ex,&job(root,deadline)).await.map_err(db_err)?;
+    Ok(root)
+}
+
 #[cfg(all(test, feature = "tests-inventory"))]
 mod tests;

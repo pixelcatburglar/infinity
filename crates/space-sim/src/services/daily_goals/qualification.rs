@@ -13,7 +13,7 @@ pub(crate) async fn changed(world: &Arc<World>, user: i64, at: i64) -> Result<()
         if user <= 0 || session.user_id != Some(user) { continue; }
         let outcome = assignment::ensure_at(&resources, user, character, at, true).await?;
         if outcome.current.is_some() { continue; }
-        if outcome.day.is_none() || outcome.month.is_none() { return Err(Error::Unavailable); }
+        if resources.config.enabled && (outcome.day.is_none() || outcome.month.is_none()) { return Err(Error::Unavailable); }
         let views = queries::load_current_authorized(&resources, user, character, at, &outcome.bounds, outcome.pins).await?;
         let mut outbox = Outbox::default();
         outbox.notify_gateway(wire::current_notice(character, &views)?);

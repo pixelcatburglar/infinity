@@ -67,9 +67,9 @@ async fn strip_returns_modules_and_charges_keeps_rigs_cargo_and_hull_state() {
         let cargo = insert_hangar(&f, module_type, 1, true).await;
         // Move a spare module into the ship's hold so the strip must leave it.
         f.db.execute("UPDATE game.items SET location_id = $2, flag_id = $3 WHERE item_id = $1", &[&cargo, &active, &FLAG_CARGO]).await.expect("cargo in hold");
-        infinity_storage::dao::items::combat::apply_loads(&f.db, active, &[(master, FLAG_HI_SLOT_FIRST, charge_type, 7, 0)]).await.expect("loaded charge");
+        assert!(infinity_storage::dao::items::combat::apply_loads(&f.db, active, &[(master, FLAG_HI_SLOT_FIRST, charge_type, 7, 0, None)]).await.expect("loaded charge"));
         // One pending reload refund sourced from the station hangar returns there.
-        infinity_storage::dao::items::pending_reloads::insert(&f.db, f.owner, active, master, FLAG_HI_SLOT_FIRST, charge_type, 3, FLAG_HANGAR, f.station).await.expect("pending reload");
+        infinity_storage::dao::items::pending_reloads::insert(&f.db, f.owner, active, master, FLAG_HI_SLOT_FIRST, charge_type, 3, FLAG_HANGAR, f.station, None).await.expect("pending reload");
         infinity_storage::dao::insurance::insure(&f.db, active, f.owner, ship_type, 0.7, infinity_core::time::filetime_now(), infinity_core::time::filetime_now() + 1).await.expect("insurance");
         // Real hull damage on the assembled hull.
         assert!(infinity_storage::dao::items::dogma::set_override(&f.db, active, ATTR_HULL_DAMAGE, 123.0).await.expect("hull damage"));

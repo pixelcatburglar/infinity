@@ -6,6 +6,8 @@
 //! Bank identity and heat admission share the membership-fence actor turn.
 //! Effective activation facts are captured once after decloaking; deferred
 //! refusals retain their original stage and dynamic checks stay asynchronous.
+//! Defender launchers ignore a caller-supplied target, acquire their threat
+//! inside the paid cycle and share tracked reactivation admission.
 use super::{ActivationOwner, Cycle, Module, NativeCombatGeneration, stop_generation, subject,
     scripted_effect, MIN_MODULE_DURATION_MS, UE_TYPEID};
 use super::super::behaviors::{Activation, on_activate};
@@ -143,9 +145,9 @@ pub(in crate::services::effects) async fn admit_activation(
     };
     if probe_launcher { effect.kind = EffectKind::ProbeLaunch; }
     let kind = effect.kind;
-    let target = if matches!(kind, EffectKind::BurstJammer | EffectKind::CommandBurst { .. }) || super::super::active_cycle::ship_mode(i64::from(id)) || super::super::cyno::effect(i64::from(id)) || super::super::bridge::effect(i64::from(id)) { None } else { target };
+    let tracked = super::super::active_cycle::tracked(sde, module.type_id, i64::from(id));
+    let target = if matches!(kind, EffectKind::BurstJammer | EffectKind::CommandBurst { .. }) || tracked && kind == EffectKind::Missile || super::super::active_cycle::ship_mode(i64::from(id)) || super::super::cyno::effect(i64::from(id)) || super::super::bridge::effect(i64::from(id)) { None } else { target };
     let duration_bounded = super::super::active_cycle::duration_bounded(i64::from(id));
-    let tracked = super::super::active_cycle::tracked(i64::from(id));
     if !registry::activation_in_scope(cx.world.sde(), module.type_id, kind) || !effect.manually_activatable() {
         return Err(unsupported::refusal(Some(id), effect_name, module.type_id));
     }
@@ -261,7 +263,7 @@ pub(in crate::services::effects) async fn admit_activation(
     // Disruptive lances are one-shot even through dogmaIM. The other bounded
     // consumers honour effective disallowRepeatingActivation; ship modes keep
     // the generic repeat scheduler.
-    let repeat = if super::super::bridge::effect(i64::from(id)) { 1 } else if id == infinity_core::consts::dogma::disruptive_lance::EFFECT_DEBUFF_LANCE || ((duration_bounded || super::super::cyno::effect(i64::from(id)) || matches!(kind, EffectKind::ProbeLaunch | EffectKind::SuperWeapon)) && disallow_repeat) { 0 } else { repeat };
+    let repeat = if super::super::bridge::effect(i64::from(id)) { 1 } else if id == infinity_core::consts::dogma::disruptive_lance::EFFECT_DEBUFF_LANCE || ((duration_bounded || tracked && kind == EffectKind::Missile || super::super::cyno::effect(i64::from(id)) || matches!(kind, EffectKind::ProbeLaunch | EffectKind::SuperWeapon)) && disallow_repeat) { 0 } else { repeat };
     let probes = if kind == EffectKind::ProbeLaunch {
         Some(crate::lua::content_policy(crate::lua::content::fields_deployables::NAMESPACE)
             .and_then(|pin| pin.fields_deployables().cloned().ok_or_else(|| CallError::Internal(anyhow::anyhow!("probe launch without pinned definitions"))))?)
@@ -314,6 +316,9 @@ pub(in crate::services::effects) async fn admit_activation(
         st.activation_generation.insert(item_id, stop.clone());
         if tracked { super::super::active_cycle::register(&mut st, item_id, cx.ship_id, presented_effect, &stop); }
     }
+    cx.world.abort_safe_logoff(cx.char_id, if kind == EffectKind::Cloak {
+        crate::space::safe_logoff::Reason::Cloak
+    } else { crate::space::safe_logoff::Reason::Module });
     let ship = cx.ship_id;
     cx.world.post(cx.system_id, move |s| {
         s.drop_jump_cloak(ship);

@@ -18,6 +18,8 @@ const CENTS_PER_ISK: i64 = 100;
 /// Client notificationconst bounty payout and bounty group.
 const PAYOUT_NOTIFICATION: i32 = 111;
 const BOUNTY_GROUP: i32 = 10;
+/// Client appConst.refBountyPrize.
+const REF_BOUNTY_PRIZE: i32 = 17;
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Payload {
@@ -71,7 +73,12 @@ pub async fn payout_in(
         debited.push(pool.target_id);
     }
     let amount = cents as f64 / CENTS_PER_ISK as f64;
-    wallets::credit(tx, outbox, payload.final_char, infinity_core::isk::IskAmount::from_cents(i128::from(cents)).ok_or(infinity_core::isk::AmountError)?).await?;
+    wallets::journal::credit(tx, outbox, wallets::ownership::FinancialOwner::cash(payload.final_char), infinity_core::isk::IskAmount::from_cents(i128::from(cents)).ok_or(infinity_core::isk::AmountError)?, &infinity_storage::dao::wallets::journal::Entry {
+        actor_id: payload.final_char, entry_type_id: REF_BOUNTY_PRIZE,
+        owner_id1: infinity_core::consts::OWNER_DED, owner_id2: payload.final_char,
+        reference_id: payload.victim, created_at: now, description: "Player bounty prize",
+        market_transaction_id: None, order_id: None, side: 1,
+    }).await?;
     outbox.notify_pilot(payload.final_char, "OnBountyAddedToPayout", vec![Value::dict([
         ("amount", Value::Float(amount)), ("payoutTime", Value::Int(now)),
         ("enemyTypeID", Value::Int(payload.ship_type as i64)), ("isModified", Value::Bool(false)),

@@ -51,7 +51,9 @@ async fn clean_queue(tx: &(impl SkillExecutor + ?Sized), sde: &Arc<Sde>, char_id
                 }
             }
             for (position, row) in rows.iter_mut().enumerate() { row.position = position as i32; }
-            let attrs = super::runtime::attributes(tx, sde, char_id, now, None).await?;
+            let mut attrs = super::runtime::attributes(tx, sde, char_id, now, None).await?;
+            let state = infinity_service::skills::clone_state(tx, char_id).await?;
+            super::alpha::scale_attributes(&mut attrs, state, now);
             super::training::schedule_queue(sde, &mut rows, &attrs, Some(now))?;
         }
         queue::clear(tx, char_id).await.map_err(db_err)?;

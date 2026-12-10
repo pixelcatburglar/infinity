@@ -6,7 +6,7 @@ use infinity_storage::dao::items::{creation, dogma, pending_reloads};
 async fn rpc(c: &mut Client, request: Value) -> CallResult {
     let args = [request, Value::Bool(false)];
     let kwargs = Value::None;
-    crate::services::dispatch(c, &Call { service: "contractProxy", method: "CreateContract", args: &args, kwargs: &kwargs, bound: false, bind_params: None }).await
+    crate::services::dispatch(c, &Call { request: None, service: "contractProxy", method: "CreateContract", args: &args, kwargs: &kwargs, bound: false, bind_params: None }).await
 }
 async fn contract_items(db: &Db, owner: i64) -> Vec<(i64, Option<i64>, i64, i64, bool)> {
     let contracts = infinity_storage::dao::contracts::query::list(db, infinity_storage::dao::contracts::query::Filter::Issuer(owner, STATUS_OUTSTANDING)).await.unwrap();
@@ -63,7 +63,7 @@ async fn mixed_descendants_refuse_personal_corporate_and_multigroup_escrow() {
             let child = creation::rookie_ship(&db, kind, owner, root, FLAG_HANGAR).await.unwrap();
             let guest = creation::rookie_ship(&db, kind, corp.ceo.character, child, FLAG_HANGAR).await.unwrap();
             assert!(dogma::set_override(&db, guest, infinity_core::consts::dogma::ATTR_DAMAGE_MULTIPLIER, 1.0).await.unwrap());
-            let reload = pending_reloads::insert(&db, corp.ceo.character, guest, guest, FLAG_HANGAR, kind, 1, FLAG_HANGAR, child).await.unwrap();
+            let reload = pending_reloads::insert(&db, corp.ceo.character, guest, guest, FLAG_HANGAR, kind, 1, FLAG_HANGAR, child, None).await.unwrap();
             let ids = [good, good_child, root, child, guest];
             let before = f::fingerprint(&db, corp).await;
             let contract_items_before = contract_items(&db, owner).await;

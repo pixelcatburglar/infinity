@@ -61,7 +61,7 @@ pub(crate) fn charged_owner_fit(sde: std::sync::Arc<infinity_sde::Sde>, ship: i6
     });
     fit.charge_incarnations.insert(2, incarnation);
     fit.loaded_seeds.push(crate::space::combat::loaded::LoadedSeed {
-        module: 2, flag: 27, type_id: Some(charge), quantity, pending: false,
+        module: 2, flag: 27, type_id: Some(charge), quantity, pending: false, binding_owner: None,
     });
     fit
 }
@@ -263,7 +263,7 @@ fn generic_patch_never_covers_loaded_quantity() {
     let mut current = fit();
     module(&mut current, 2, true, vec![]);
     current.set_loaded_seed(crate::space::combat::loaded::LoadedSeed {
-        module: 2, flag: 27, type_id: Some(9), quantity: 8, pending: false });
+        module: 2, flag: 27, type_id: Some(9), quantity: 8, pending: false, binding_owner: None });
     let patch = CommittedFitting::overridden_attributes(vec![
         (Key::Charge(2), ATTR_QUANTITY, Some(50.0)),
         (Key::Charge(2), ATTR_RADIUS, Some(50.0)),

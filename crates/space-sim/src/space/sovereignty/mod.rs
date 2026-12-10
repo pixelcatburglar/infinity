@@ -8,7 +8,7 @@ pub(crate) mod links;
 pub mod indices;
 
 use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
-use {infinity_storage::dao::sovereignty::{capture, policy::{self, PolicyRow}, sources::SourceChange, structures, systems}, crate::{dao::sovereignty::development, services::sovereignty::{CommittedPublication, HubPublication, indices::model::{DevelopmentPublication, DevelopmentView, IndexCapability, IndexUnavailable}}, space::{System, World, actor::Job}}};
+use {infinity_storage::dao::sovereignty::{capture, policy::{self, PolicyRow}, sources::SourceChange, structures, systems, campaigns::CampaignRow}, crate::{dao::sovereignty::development, services::sovereignty::{CommittedPublication, HubPublication, NodePublication, indices::model::{DevelopmentPublication, DevelopmentView, IndexCapability, IndexUnavailable}}, space::{System, World, actor::Job}}};
 use anyhow::{ensure, Context};
 
 pub(super) struct State {
@@ -27,13 +27,17 @@ pub(super) struct State {
     pub(super) development: Option<crate::services::sovereignty::indices::model::DevelopmentPublication>,
     /// Last projected development view announced to this system's pilots.
     pub(super) development_view: Option<DevelopmentView>,
+    pub(super) nodes: std::collections::HashMap<i64, NodePublication>,
+    retired_nodes: std::collections::HashSet<i64>,
+    pub(super) campaigns: Vec<CampaignRow>,
+    pub(super) windows: Vec<infinity_storage::dao::sovereignty::windows::WindowRow>,
 }
 impl Default for State {
     fn default() -> Self {
         Self { version: None, hub: None, alliance: None, corporation: None, links: Default::default(),
             policies: Vec::new(), readiness: None, committed: None,
             capability: IndexCapability::Unavailable(IndexUnavailable::NeverActivated),
-            development: None, development_view: None }
+            development: None, development_view: None, windows: Vec::new(), nodes: Default::default(), retired_nodes: Default::default(), campaigns: Vec::new() }
     }
 }
 
@@ -63,8 +67,12 @@ pub(super) async fn cold(world: &World, id: i64) -> anyhow::Result<(Option<HubPu
             }
         }
     }
-    let cold = indices::Cold { capability, development: indices_development };
     let system = systems::read(&world.db, id).await?;
+    let epoch = system.as_ref().map_or(0, |row| row.ownership_epoch);
+    let windows = infinity_storage::dao::sovereignty::windows::read(&world.db, id, epoch, infinity_core::time::filetime_now()).await?;
+    let nodes = crate::services::sovereignty::campaigns::in_system(&world.db, id).await.map_err(|error| anyhow::anyhow!("command node cold load: {error:?}"))?;
+    let campaigns = infinity_storage::dao::sovereignty::campaigns::for_source(&world.db, id).await?;
+    let cold = indices::Cold { capability, development: indices_development, windows, nodes, campaigns };
     let structure = structures::for_system(&world.db, id).await?;
     let target = capture::for_system(&world.db, id).await?;
     let Some(system) = system else {
@@ -98,7 +106,10 @@ pub(super) fn initialize(system: &mut System, snapshot: Option<HubPublication>, 
     system.sovereignty.policies = policies;
     system.sovereignty.capability = indices.capability;
     system.sovereignty.development = indices.development;
+    system.sovereignty.windows = indices.windows;
+    system.sovereignty.campaigns = indices.campaigns;
     if let Some(snapshot) = snapshot { apply(system, snapshot, true, &[])?; }
+    for node in indices.nodes { apply_node(system, node, true)?; }
     if system.sovereignty.development_view.is_none() {
         if let Ok(indices::Projection::Ready(view)) = indices::projected(system, infinity_core::time::filetime_now()) {
             system.sovereignty.development_view = Some(view);
@@ -151,21 +162,81 @@ fn apply(system: &mut System, snapshot: HubPublication, cold: bool, policies: &[
     if let Ok(indices::Projection::Ready(view)) = &projection {
         system.sovereignty.development_view = Some(view.clone());
     }
-    if !cold { notify(&system.registry, &snapshot, structure_rows(&snapshot, &system.sovereignty.policies, projection), ownership_changed, alliance_changed); }
+    if !cold { notify(&system.registry, &snapshot, structure_rows(&snapshot, &system.sovereignty.policies, projection, &system.sovereignty.windows, &system.sovereignty.campaigns), ownership_changed, alliance_changed); }
     system.sovereignty.version = Some(version);
     system.sovereignty.hub = next;
-    links::install(system, snapshot.capture);
+    let capture = snapshot.capture.map(|mut row| {
+        if cold { row.score_sim_time = infinity_core::time::filetime_from_unix_ms(system.now_ms()); row.rate = 0.0; row.scoring_team = None; row.blocked = false; }
+        row
+    });
+    links::install(system, capture);
     Ok(())
+}
+
+/// Publish a persisted command node through ordinary AddBalls/RemoveBalls actions.
+fn apply_node(system: &mut System, mut publication: NodePublication, cold: bool) -> anyhow::Result<()> {
+    let id = publication.node.item_id;
+    if system.sovereignty.retired_nodes.contains(&id) { return Ok(()); }
+    ensure!(publication.node.system_id == system.id, "wrong command node system");
+    if system.sovereignty.nodes.get(&id).is_some_and(|old| old.campaign.ownership_epoch > publication.campaign.ownership_epoch
+        || (old.campaign.ownership_epoch == publication.campaign.ownership_epoch && (old.capture.revision >= publication.capture.revision && old.campaign.revision >= publication.campaign.revision))) { return Ok(()); }
+    if cold {
+        publication.capture.score_sim_time = infinity_core::time::filetime_from_unix_ms(system.now_ms());
+        publication.capture.rate = 0.0;
+        publication.capture.scoring_team = None;
+        publication.capture.blocked = false;
+    }
+    let ball = entity::node(system.sde().context("missing system SDE")?, &publication, system.now_ms())?;
+    if system.sovereignty.nodes.contains_key(&id) {
+        system.command(id, move |current, stamp, _| {
+            current.slim = ball.slim;
+            vec![crate::space::event(stamp, "OnSlimItemChange", vec![marshal::Value::Int(id), current.slim_item()])]
+        });
+    } else {
+        ensure!(!system.contains(id), "command node collides with existing ball");
+        if cold { system.insert(ball); } else { system.add_ship(ball); }
+    }
+    links::install_target(system, publication.capture.clone(), publication.campaign.source_revision, Some(publication.campaign.adm));
+    system.sovereignty.nodes.insert(id, publication);
+    Ok(())
+}
+
+fn remove_node(system: &mut System, item: i64) {
+    system.sovereignty.retired_nodes.insert(item);
+    if system.sovereignty.nodes.remove(&item).is_some() {
+        links::retire_target(system, item);
+        system.remove_ball(item);
+    }
+}
+
+fn apply_campaign(system: &mut System, campaign: CampaignRow) {
+    if campaign.source_system_id == system.id {
+        if let Some(old) = system.sovereignty.campaigns.iter_mut().find(|old| old.campaign_id == campaign.campaign_id) {
+            if old.revision > campaign.revision { return; }
+            *old = campaign.clone();
+        } else { system.sovereignty.campaigns.push(campaign.clone()); }
+    }
+    let mut removed = Vec::new();
+    let mut rebound = Vec::new();
+    for (&id, node) in &mut system.sovereignty.nodes {
+        if node.node.campaign_id != campaign.campaign_id || node.campaign.revision > campaign.revision { continue; }
+        if campaign.state != 1 { removed.push(id); continue; }
+        node.campaign = campaign.clone();
+        rebound.push(id);
+    }
+    for id in removed { remove_node(system, id); }
+    for id in rebound { links::rebind(system, id, campaign.source_revision); }
+    if campaign.source_system_id == system.id { window_changed(system); }
 }
 
 /// Encode the structure rows for one publication. A whole-unavailable
 /// capability sends the real base fields without a multiplier; a pending
 /// refresh or broken projection sends no fabricated rows.
-fn structure_rows(snapshot: &HubPublication, policies: &[PolicyRow], projection: Result<indices::Projection, infinity_service::call::CallError>) -> Option<Vec<marshal::Value>> {
+fn structure_rows(snapshot: &HubPublication, policies: &[PolicyRow], projection: Result<indices::Projection, infinity_service::call::CallError>, windows: &[infinity_storage::dao::sovereignty::windows::WindowRow], campaigns: &[CampaignRow]) -> Option<Vec<marshal::Value>> {
     let hubs = snapshot.hub.as_ref().map(std::slice::from_ref).unwrap_or(&[]);
     let encoded = match projection {
-        Ok(indices::Projection::Ready(view)) => crate::services::sovereignty::wire::structures(hubs, policies, Some(std::slice::from_ref(&view))),
-        Ok(indices::Projection::Unavailable) => crate::services::sovereignty::wire::structures(hubs, policies, None),
+        Ok(indices::Projection::Ready(view)) => crate::services::sovereignty::wire::structures(hubs, policies, Some(std::slice::from_ref(&view)), windows, campaigns),
+        Ok(indices::Projection::Unavailable) => crate::services::sovereignty::wire::structures(hubs, policies, None, windows, campaigns),
         Ok(indices::Projection::Pending) => {
             tracing::debug!(target: "infinity_server::space::sovereignty", system = snapshot.system.system_id, "development structure update awaits policy replay");
             return None;
@@ -181,6 +252,14 @@ fn structure_rows(snapshot: &HubPublication, policies: &[PolicyRow], projection:
             tracing::warn!(target: "infinity_server::space::sovereignty", system = snapshot.system.system_id, ?error, "sovereignty structure projection failed");
             None
         }
+    }
+}
+
+fn window_changed(system: &System) {
+    if let Some(snapshot) = system.sovereignty.committed.as_ref() {
+        let projection = indices::projected(system, infinity_core::time::filetime_now());
+        let rows = structure_rows(snapshot, &system.sovereignty.policies, projection, &system.sovereignty.windows, &system.sovereignty.campaigns);
+        notify(&system.registry, snapshot, rows, false, false);
     }
 }
 fn notify(registry: &crate::space::Pilots, snapshot: &HubPublication, rows: Option<Vec<marshal::Value>>, ownership_changed: bool, alliance_changed: bool) {
@@ -227,6 +306,10 @@ async fn broadcast_unloaded(world: Arc<World>, committed: HubPublication) {
     let hubs = snapshot.hub.as_ref().map(std::slice::from_ref).unwrap_or(&[]);
     let projected = crate::services::sovereignty::queries::development_views(&world.db, &world.sde, std::slice::from_ref(&id), infinity_core::time::filetime_now()).await;
     let after = development::observations(&world.db, &[id]).await;
+    let windows = match infinity_storage::dao::sovereignty::windows::read(&world.db, id, snapshot.system.ownership_epoch, infinity_core::time::filetime_now()).await {
+        Ok(rows) => rows,
+        Err(error) => { tracing::warn!(target: "infinity_server::space::sovereignty", system = id, %error, "vulnerability snapshot unavailable"); return; }
+    };
     let coherent = match (&before, &after) {
         (Ok(before), Ok(after)) if before.len() == 1 && before == after => {
             let observation = &before[0];
@@ -237,11 +320,15 @@ async fn broadcast_unloaded(world: Arc<World>, committed: HubPublication) {
         }
         _ => false,
     };
+    let campaigns = match infinity_storage::dao::sovereignty::campaigns::for_source(&world.db, id).await {
+        Ok(rows) => rows,
+        Err(error) => { tracing::warn!(target: "infinity_server::space::sovereignty", system = id, %error, "campaign snapshot unavailable"); return; }
+    };
     let rows = if !coherent {
         tracing::warn!(target: "infinity_server::space::sovereignty", system = id, "sovereignty broadcast snapshot changed during projection");
         None
     } else {
-        match projected.and_then(|development| crate::services::sovereignty::wire::structures(hubs, &policies, development.as_deref())) {
+        match projected.and_then(|development| crate::services::sovereignty::wire::structures(hubs, &policies, development.as_deref(), &windows, &campaigns)) {
             Ok(rows) => Some(rows),
             Err(error) => {
                 tracing::warn!(target: "infinity_server::space::sovereignty", system = id, ?error, "sovereignty structure projection failed");
@@ -253,6 +340,25 @@ async fn broadcast_unloaded(world: Arc<World>, committed: HubPublication) {
 }
 
 pub(crate) fn publish(world: &World, publication: CommittedPublication) {
+    crate::scheduler::wake();
+    for (system_id, item) in publication.removed_nodes {
+        world.post(system_id, move |system| remove_node(system, item));
+    }
+    for campaign in publication.campaigns {
+        let handles: Vec<_> = infinity_core::poison::lock_or_exit(world.systems.lock()).iter()
+            .filter(|(id, _)| **id == campaign.source_system_id
+                || world.sde.map.system(**id).is_some_and(|system| system.constellation_id == Some(campaign.constellation_id)))
+            .map(|(_, handle)| handle.clone()).collect();
+        for handle in handles {
+            let campaign = campaign.clone();
+            let _ = handle.send(Job::new(move |system| apply_campaign(system, campaign)));
+        }
+    }
+    for node in publication.nodes {
+        world.post(node.node.system_id, move |system| {
+            if let Err(error) = apply_node(system, node, false) { tracing::error!(target: "infinity_server::space::sovereignty", %error, "invalid command node publication"); }
+        });
+    }
     if !publication.sources.is_empty() {
         let changes: Arc<[SourceChange]> = publication.sources.into();
         let handles: Vec<_> = infinity_core::poison::lock_or_exit(world.systems.lock()).values().cloned().collect();
@@ -296,6 +402,22 @@ pub(crate) fn publish(world: &World, publication: CommittedPublication) {
         let policies = policies.clone();
         world.post(snapshot.system.system_id, move |system| {
             if let Err(error) = apply(system, snapshot, false, &policies) { tracing::error!(target: "infinity_server::space::sovereignty", %error, "invalid committed sovereignty publication"); }
+        });
+    }
+    // A claim's initial window carries the new Hub epoch. Queue ownership first
+    // so this same committed batch cannot discard its own window as stale.
+    for window in publication.windows {
+        world.post(window.system_id, move |system| {
+            if system.sovereignty.version.is_none_or(|(epoch, _)| epoch != window.ownership_epoch) { return; }
+            if let Some(old) = system.sovereignty.windows.iter_mut().find(|old| old.ownership_epoch == window.ownership_epoch && old.day == window.day) {
+                // Bounds are immutable; a recovered day cannot reopen on a delayed publication.
+                if old.state != 2 || window.state == 2 { old.state = window.state; }
+            } else {
+                let now = infinity_core::time::filetime_now();
+                system.sovereignty.windows.retain(|old| old.ownership_epoch == window.ownership_epoch && (old.state == 1 || old.ends_at >= now));
+                system.sovereignty.windows.push(window);
+            }
+            window_changed(system);
         });
     }
     // Committed index facts never load an actor; they project inside the loop.

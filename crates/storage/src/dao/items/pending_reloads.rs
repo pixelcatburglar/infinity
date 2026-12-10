@@ -16,6 +16,7 @@ pub struct PendingReload {
     pub quantity: i64,
     pub source_flag: i32,
     pub source_location_id: i64,
+    pub binding_owner: Option<i64>,
 }
 
 impl PendingReload {
@@ -30,6 +31,7 @@ impl PendingReload {
             quantity: row.get("quantity"),
             source_flag: row.get("source_flag"),
             source_location_id: row.get("source_location_id"),
+            binding_owner: row.get("binding_owner"),
         }
     }
 }
@@ -54,17 +56,18 @@ pub async fn insert(
     quantity: i64,
     source_flag: i32,
     source_location_id: i64,
+    binding_owner: Option<i64>,
 ) -> Result<i64, Error> {
     Ok(ReloadId::from_row(&ex.query_one(
-        "INSERT INTO game.pending_reloads (owner_id, ship_id, module_id, flag_id, type_id, quantity, source_flag, source_location_id)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING reload_id",
-        &[&owner, &ship, &module, &flag, &type_id, &quantity, &source_flag, &source_location_id],
+        "INSERT INTO game.pending_reloads (owner_id, ship_id, module_id, flag_id, type_id, quantity, source_flag, source_location_id, binding_owner)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING reload_id",
+        &[&owner, &ship, &module, &flag, &type_id, &quantity, &source_flag, &source_location_id, &binding_owner],
     ).await?).reload_id)
 }
 
 pub async fn all(ex: &(impl Executor + ?Sized)) -> Result<Vec<PendingReload>, Error> {
     Ok(ex.query(
-        "SELECT reload_id, owner_id, ship_id, module_id, flag_id, type_id, quantity, source_flag, source_location_id
+        "SELECT reload_id, owner_id, ship_id, module_id, flag_id, type_id, quantity, source_flag, source_location_id, binding_owner
          FROM game.pending_reloads ORDER BY reload_id",
         &[],
     ).await?.iter().map(PendingReload::from_row).collect())
@@ -72,7 +75,7 @@ pub async fn all(ex: &(impl Executor + ?Sized)) -> Result<Vec<PendingReload>, Er
 
 pub async fn for_flags(ex: &(impl Executor + ?Sized), ship: i64, flags: &[i32]) -> Result<Vec<PendingReload>, Error> {
     Ok(ex.query(
-        "SELECT reload_id, owner_id, ship_id, module_id, flag_id, type_id, quantity, source_flag, source_location_id
+        "SELECT reload_id, owner_id, ship_id, module_id, flag_id, type_id, quantity, source_flag, source_location_id, binding_owner
          FROM game.pending_reloads WHERE ship_id = $1 AND flag_id = ANY($2) ORDER BY reload_id",
         &[&ship, &flags],
     ).await?.iter().map(PendingReload::from_row).collect())
@@ -80,7 +83,7 @@ pub async fn for_flags(ex: &(impl Executor + ?Sized), ship: i64, flags: &[i32]) 
 
 pub async fn for_ship(ex: &(impl Executor + ?Sized), ship: i64) -> Result<Vec<PendingReload>, Error> {
     Ok(ex.query(
-        "SELECT reload_id, owner_id, ship_id, module_id, flag_id, type_id, quantity, source_flag, source_location_id
+        "SELECT reload_id, owner_id, ship_id, module_id, flag_id, type_id, quantity, source_flag, source_location_id, binding_owner
          FROM game.pending_reloads WHERE ship_id = $1 ORDER BY reload_id",
         &[&ship],
     ).await?.iter().map(PendingReload::from_row).collect())
@@ -88,7 +91,7 @@ pub async fn for_ship(ex: &(impl Executor + ?Sized), ship: i64) -> Result<Vec<Pe
 
 pub async fn for_source(ex: &(impl Executor + ?Sized), location: i64) -> Result<Vec<PendingReload>, Error> {
     Ok(ex.query(
-        "SELECT reload_id, owner_id, ship_id, module_id, flag_id, type_id, quantity, source_flag, source_location_id
+        "SELECT reload_id, owner_id, ship_id, module_id, flag_id, type_id, quantity, source_flag, source_location_id, binding_owner
          FROM game.pending_reloads WHERE source_location_id = $1 ORDER BY reload_id",
         &[&location],
     ).await?.iter().map(PendingReload::from_row).collect())
@@ -98,7 +101,7 @@ pub async fn for_source(ex: &(impl Executor + ?Sized), location: i64) -> Result<
 pub async fn lock_ids(ex: &(impl Executor + ?Sized), ids: &[i64]) -> Result<Vec<PendingReload>, Error> {
     if ids.is_empty() { return Ok(Vec::new()); }
     Ok(ex.query(
-        "SELECT reload_id, owner_id, ship_id, module_id, flag_id, type_id, quantity, source_flag, source_location_id
+        "SELECT reload_id, owner_id, ship_id, module_id, flag_id, type_id, quantity, source_flag, source_location_id, binding_owner
          FROM game.pending_reloads WHERE reload_id = ANY($1) ORDER BY reload_id FOR UPDATE",
         &[&ids],
     ).await?.iter().map(PendingReload::from_row).collect())
@@ -107,7 +110,7 @@ pub async fn lock_ids(ex: &(impl Executor + ?Sized), ids: &[i64]) -> Result<Vec<
 /// Reservations whose weapon or original source intersects an item closure.
 pub async fn intersecting(ex: &(impl Executor + ?Sized), ids: &[i64]) -> Result<Vec<PendingReload>, Error> {
     Ok(ex.query(
-        "SELECT reload_id, owner_id, ship_id, module_id, flag_id, type_id, quantity, source_flag, source_location_id
+        "SELECT reload_id, owner_id, ship_id, module_id, flag_id, type_id, quantity, source_flag, source_location_id, binding_owner
          FROM game.pending_reloads WHERE ship_id = ANY($1) OR source_location_id = ANY($1) ORDER BY reload_id",
         &[&ids],
     ).await?.iter().map(PendingReload::from_row).collect())
@@ -116,7 +119,7 @@ pub async fn intersecting(ex: &(impl Executor + ?Sized), ids: &[i64]) -> Result<
 pub async fn take(ex: &(impl Executor + ?Sized), reload_id: i64) -> Result<Option<PendingReload>, Error> {
     Ok(ex.query_opt(
         "DELETE FROM game.pending_reloads WHERE reload_id = $1
-         RETURNING reload_id, owner_id, ship_id, module_id, flag_id, type_id, quantity, source_flag, source_location_id",
+         RETURNING reload_id, owner_id, ship_id, module_id, flag_id, type_id, quantity, source_flag, source_location_id, binding_owner",
         &[&reload_id],
     ).await?.as_ref().map(PendingReload::from_row))
 }

@@ -8,6 +8,15 @@ use infinity_service::call::Call;
 use infinity_core::consts::{FLAG_CARGO, GROUP_SOLAR_SYSTEM, dogma::{ATTR_REQUIRED_SKILLS, ATTR_REQUIRED_SKILL_LEVELS}};
 use std::{path::PathBuf, time::Duration};
 use crate::space::SceneDelivery;
+
+pub(in crate::services::exploration) async fn site_completions(db: &Db, site: i64) -> Vec<crate::lua::events::GameEvent> {
+    db.query("SELECT schema_version, payload::text AS payload FROM game.progress_events
+        WHERE kind='ExplorationSiteCompleted' ORDER BY recorded_at, ordinal", &[]).await.unwrap().iter().filter_map(|row| {
+            let event = crate::progress::codec::decode(row.get("schema_version"), "ExplorationSiteCompleted", &row.get::<_, String>("payload")).unwrap();
+            matches!(&event, crate::lua::events::GameEvent::ExplorationSiteCompleted { site_id, .. } if *site_id == site).then_some(event)
+        }).collect()
+}
+
 fn set_state_bag(rx: &mut tokio::sync::mpsc::UnboundedReceiver<SceneDelivery>) -> Value {
     while let Ok(SceneDelivery::Destiny(events)) = rx.try_recv() {
         for event in &events.events() {
@@ -22,7 +31,7 @@ fn set_state_bag(rx: &mut tokio::sync::mpsc::UnboundedReceiver<SceneDelivery>) -
     panic!("initial SetState not delivered");
 }
 
-async fn install_pilot(f: &Fixture, pos: V3) {
+pub(in crate::services::exploration) async fn install_pilot(f: &Fixture, pos: V3) {
     let row = f.db.query_one("SELECT type_id FROM game.items WHERE item_id=$1", &[&f.ship]).await.unwrap();
     let ship_type: i32 = row.get("type_id");
     let returning = infinity_storage::dao::items::space_ships::FreeShip {
@@ -33,7 +42,7 @@ async fn install_pilot(f: &Fixture, pos: V3) {
     crate::services::tests::fixture::bind_cold(&f.world, f.system, ship_type, &[(f.owner, f.ship)]).await;
 }
 
-async fn fixture() -> (Fixture, PathBuf) {
+pub(in crate::services::exploration) async fn fixture() -> (Fixture, PathBuf) {
     crate::tests::init_config();
     let _ = tracing_subscriber::fmt().with_env_filter("infinity_server=info,infinity_server::space::unload=debug").with_test_writer().try_init();
     let db = Db::connect(&crate::tests::database::test_database()).await.unwrap();
@@ -73,8 +82,9 @@ async fn generated(f: &Fixture) -> Site {
     let info = system_info(&f.sde, f.system).unwrap();
     let hull = f.world.ball(f.system, f.ship).await.unwrap().type_id;
     let mut taken = system_sites(f.system).into_iter().map(|site| site.target).collect();
-    let mut site = (0..512).find_map(|_| {
-        let site = combat_site(&f.sde, f.system, &info, Kind::Signature, &mut taken).unwrap()?;
+    let id = infinity_storage::dao::exploration::next_site_id(&f.db).await.unwrap();
+    let site = (0..512).find_map(|_| {
+        let site = combat_site(id, &f.sde, f.system, &info, Kind::Signature, &mut taken).unwrap()?;
         let definition = dungeons::definition(&site).unwrap();
         let entry = definition.room(definition.entry).unwrap();
         let first = entry.gates.iter().find(|gate| gate.allowed_types.is_empty() || gate.allowed_types.contains(&hull))
@@ -85,14 +95,13 @@ async fn generated(f: &Fixture) -> Site {
             && definition.waves.iter().any(|wave| wave.room != first.id)
             && first.gates.iter().any(|gate| gate.allowed_types.is_empty() || gate.allowed_types.contains(&hull))).then_some(site)
     }).expect("real generated entry pocket and two combat rooms with stable sentry survivors");
-    site.id = infinity_storage::dao::exploration::next_site_id(&f.db).await.unwrap();
     save_site(&f.db, &site).await.unwrap();
     state().sites.insert(site.id, site.clone());
     dungeons::install_regions(&f.world, &site).await.unwrap();
     site
 }
 
-async fn park(f: &Fixture, position: V3) {
+pub(in crate::services::exploration) async fn park(f: &Fixture, position: V3) {
     let ship = f.ship;
     f.world.with(f.system, move |actor| actor.command(ship, move |ball, _, _| {
         ball.mode = crate::space::MODE_STOP;
@@ -107,11 +116,11 @@ async fn park(f: &Fixture, position: V3) {
     assert!(f.world.after(f.system, 1_000).await);
 }
 
-async fn warp(f: &mut Fixture, site: &Site) -> tokio::sync::mpsc::UnboundedReceiver<crate::space::SceneDelivery> {
+pub(in crate::services::exploration) async fn warp(f: &mut Fixture, site: &Site) -> tokio::sync::mpsc::UnboundedReceiver<crate::space::SceneDelivery> {
     let role = f.client.login.role;
     f.client.login.role |= infinity_core::consts::ROLE_QA;
     let args = [Value::tuple([Value::str(&site.target)])];
-    super::super::dispatch(&mut f.client, &Call {
+    super::super::dispatch(&mut f.client, &Call { request: None,
         service: "scanMgr", method: "QAScanSites", args: &args, kwargs: &Value::Dict(Vec::new()), bound: false, bind_params: None,
     }).await.unwrap().unwrap();
     f.client.login.role = role;
@@ -163,7 +172,7 @@ async fn gate(f: &mut Fixture, site: &Site, room: i64) -> i64 {
     let ball = f.world.ball(f.system, id).await.unwrap();
     park(f, [ball.pos[0] + f64::from(ball.radius) + 100.0, ball.pos[1], ball.pos[2]]).await;
     let args = [Value::Int(id)];
-    let call = Call { service: "keeper", method: "ActivateAccelerationGate", args: &args, kwargs: &Value::None, bound: false, bind_params: None };
+    let call = Call { request: None, service: "keeper", method: "ActivateAccelerationGate", args: &args, kwargs: &Value::None, bound: false, bind_params: None };
     super::super::dispatch(&mut f.client, &call).await.unwrap().unwrap();
     tokio::time::timeout(Duration::from_secs(90), async {
         loop {
@@ -174,7 +183,7 @@ async fn gate(f: &mut Fixture, site: &Site, room: i64) -> i64 {
     destination
 }
 
-async fn cleanup(f: &Fixture, system: i64, baseline: &HashSet<i64>) {
+pub(in crate::services::exploration) async fn cleanup(f: &Fixture, system: i64, baseline: &HashSet<i64>) {
     f.world.system(system).await.unwrap();
     let _settlement = infinity_economy::market::lock().await;
     for row in infinity_storage::dao::exploration::sites(&f.db, system).await.unwrap().into_iter().filter(|row| !baseline.contains(&row.id)) {
@@ -214,7 +223,7 @@ async fn generated_warp_gate_and_native_59630_drop_use_final_room_point() {
         }
         let source: i64 = f.db.query_one("INSERT INTO game.items (type_id,owner_id,location_id,flag_id,quantity,singleton) VALUES (59630,$1,$2,$3,1,false) RETURNING item_id",
             &[&f.owner, &f.ship, &FLAG_CARGO]).await.unwrap().get("item_id");
-        let create = Call { service: "fleetObjectHandler", method: "CreateFleet", args: &[], kwargs: &Value::None, bound: false, bind_params: None };
+        let create = Call { request: None, service: "fleetObjectHandler", method: "CreateFleet", args: &[], kwargs: &Value::None, bound: false, bind_params: None };
         crate::services::fleets::dispatch(&mut f.client, &create).await.unwrap().unwrap();
         let fleet = f.client.bound.values().find_map(|(service, value)| (service == "fleetObjectHandler").then(|| value.as_int()).flatten()).unwrap();
         let bound = Value::Int(fleet);
@@ -248,7 +257,7 @@ async fn generated_warp_gate_and_native_59630_drop_use_final_room_point() {
         assert!(f.world.with(f.system, move |actor| actor.dungeon_restricts_deployment(point)).await.unwrap());
         let params = Value::tuple([Value::Int(f.system), Value::Int(i64::from(GROUP_SOLAR_SYSTEM))]);
         let args = [Value::list([Value::tuple([Value::Int(source), Value::Int(1)])]), Value::None, Value::Int(0)];
-        let answer = crate::services::ship::dispatch(&mut f.client, &Call { service: "ship", method: "Drop", args: &args, kwargs: &Value::None, bound: true, bind_params: Some(&params) }).await.unwrap();
+        let answer = crate::services::ship::dispatch(&mut f.client, &Call { request: None, service: "ship", method: "Drop", args: &args, kwargs: &Value::None, bound: true, bind_params: Some(&params) }).await.unwrap();
         assert!(answer.is_err() || answer.is_ok_and(|value| matches!(value, Value::Dict(rows) if rows.iter().all(|(_, value)|
             !matches!(value, Value::List(ids) if ids.iter().any(|id| id.as_int().is_some()))))));
         assert_eq!(f.db.query_one("SELECT location_id FROM game.items WHERE item_id=$1", &[&source]).await.unwrap().get::<_, i64>("location_id"), f.ship);
@@ -285,6 +294,12 @@ async fn real_room_wave_clearance_replaces_site_and_retires_only_its_regions() {
         let lingering = state().sites[&site.id].npcs.clone();
         arrive(&f.db, &f.world, f.account, f.system, site.id).await.unwrap();
         assert_eq!(state().sites[&site.id].npcs, lingering, "completed waves do not respawn during the real linger");
+        assert!(site_completions(&f.db, site.id).await.is_empty(),
+            "GM geometry cleanup is not a successful player combat site");
+        let entered = crate::db::outbox::tests::events(&f.db, "ExplorationSiteEntered", f.owner).await;
+        assert_eq!(entered.iter().filter(|event| matches!(event,
+            crate::lua::events::GameEvent::ExplorationSiteEntered { site_id, .. } if *site_id == site.id)).count(), 1,
+            "internal room gates are not additional site entries");
         tokio::time::timeout(Duration::from_secs(120), async {
             while state().sites.contains_key(&site.id) { tokio::time::sleep(Duration::from_millis(50)).await; }
         }).await.expect("actual encounter completion replacement");
@@ -349,8 +364,7 @@ async fn retained_version_cold_actor_keeps_regions_claims_coordinates_and_npc_su
         let health = f.world.ball(f.system, survivor).await.unwrap().health;
         let info = system_info(&f.sde, f.system).unwrap();
         let mut taken = system_sites(f.system).into_iter().map(|site| site.target).collect();
-        let mut hack = hack_site(&f.sde, f.system, &info, true, &mut taken).unwrap().unwrap();
-        hack.id = infinity_storage::dao::exploration::next_site_id(&f.db).await.unwrap();
+        let hack = hack_site(infinity_storage::dao::exploration::next_site_id(&f.db).await.unwrap(), &f.sde, f.system, &info, true, &mut taken).unwrap().unwrap();
         save_site(&f.db, &hack).await.unwrap();
         state().sites.insert(hack.id, hack.clone());
         dungeons::install_regions(&f.world, &hack).await.unwrap();
@@ -364,8 +378,7 @@ async fn retained_version_cold_actor_keeps_regions_claims_coordinates_and_npc_su
         let legacy_baseline = infinity_storage::dao::exploration::sites(&f.db, legacy_system).await.unwrap().into_iter().map(|row| row.id).collect();
         let info = system_info(&f.sde, legacy_system).unwrap();
         let mut taken = system_sites(legacy_system).into_iter().map(|site| site.target).collect();
-        let mut legacy = hack_site(&f.sde, legacy_system, &info, true, &mut taken).unwrap().unwrap();
-        legacy.id = infinity_storage::dao::exploration::next_site_id(&f.db).await.unwrap();
+        let mut legacy = hack_site(infinity_storage::dao::exploration::next_site_id(&f.db).await.unwrap(), &f.sde, legacy_system, &info, true, &mut taken).unwrap().unwrap();
         legacy.content_version = None; // An actual pre-upgrade persisted record, not an invalid-runtime bypass.
         legacy.in_space = true;
         let container_type = f.world.ball(f.system, container).await.unwrap().type_id;
@@ -447,6 +460,46 @@ async fn retained_version_cold_actor_keeps_regions_claims_coordinates_and_npc_su
         assert_eq!(f.world.ball(legacy_system, legacy_container).await.unwrap().pos, legacy.pos);
     }).await;
     if let Some((system, baseline)) = legacy_cleanup { cleanup(&f, system, &baseline).await; }
+    cleanup(&f, f.system, &baseline).await;
+    f.cleanup().await;
+    std::fs::remove_dir_all(root).unwrap();
+    result.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "real converted mod, dedicated SDE database; run this exact test in its own process"]
+async fn whole_hacking_site_retains_both_successful_hackers_and_journals_once() {
+    let (mut f, root) = fixture().await;
+    let baseline = system_sites(f.system).into_iter().map(|site| site.id).collect();
+    let (other, _) = f.add_pilot().await;
+    let result = crate::tests::catch_scenario(async {
+        let info = system_info(&f.sde, f.system).unwrap();
+        let mut taken = system_sites(f.system).into_iter().map(|site| site.target).collect();
+        let site = hack_site(infinity_storage::dao::exploration::next_site_id(&f.db).await.unwrap(), &f.sde, f.system, &info, true, &mut taken).unwrap().unwrap();
+        save_site(&f.db, &site).await.unwrap();
+        state().sites.insert(site.id, site.clone());
+        dungeons::install_regions(&f.world, &site).await.unwrap();
+        let _scene = warp(&mut f, &site).await;
+        let containers = state().sites[&site.id].containers.clone().unwrap();
+        assert!(containers.len() >= 2, "deployed whole-site fixture needs multiple mandatory cans");
+        let context = FactContext { corporation_id: None, alliance_id: None, faction_id: None,
+            ship_id: None, ship_type_id: None, system_id: Some(f.system), station_id: None, origin: FactOrigin::Natural };
+        container_hacked(&f.db, &f.world, containers[0], f.owner, context.clone()).await.unwrap();
+        assert!(site_completions(&f.db, site.id).await.is_empty(), "one successful can is not the whole site");
+        // Ordinary scene persistence must not erase an earlier successful hacker.
+        persist(&f.db, site.id).await.unwrap();
+        for &container in &containers[1..] {
+            container_hacked(&f.db, &f.world, container, other, context.clone()).await.unwrap();
+        }
+        container_hacked(&f.db, &f.world, containers[0], other, context).await.unwrap();
+        let mut expected = vec![f.owner, other];
+        expected.sort_unstable();
+        let completed = site_completions(&f.db, site.id).await;
+        assert_eq!(completed.len(), 1, "replayed successful can never completes a site twice");
+        assert!(matches!(&completed[0], crate::lua::events::GameEvent::ExplorationSiteCompleted {
+            participants, kind: infinity_service::facts::SiteKind::Relic, ..
+        } if participants == &expected));
+    }).await;
     cleanup(&f, f.system, &baseline).await;
     f.cleanup().await;
     std::fs::remove_dir_all(root).unwrap();

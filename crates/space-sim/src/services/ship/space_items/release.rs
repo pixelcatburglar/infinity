@@ -3,7 +3,7 @@
 //! assembled hulls and ordinary boxes keep custody; packaged nonmodular hulls
 //! assemble one unit only from a wreck or hangar container. Game items remain
 //! authoritative, using the existing assembly, CW2 and deployable lifecycles.
-//! Secure boxes use the same credential authority; audit-log boxes and boarding are excluded.
+//! Secure and audit-log boxes use the shared credential and locked-child authority; boarding is excluded.
 use super::*;
 use std::{collections::BTreeMap, sync::Arc};
 use marshal::Value;
@@ -11,7 +11,6 @@ use {crate::{db::{Db, outbox::{Outbox, dispatch_world}}, services::{combat::{loa
 
 fn parent_valid(root: &Item, system: i64) -> bool {
     root.location_id == system && root.flag_id == 0 && root.singleton && root.quantity == 1
-        && root.group_id != i64::from(GROUP_AUDIT_LOG_SECURE_CONTAINER)
         && (root.group_id == i64::from(GROUP_WRECK) || root.type_id == TYPE_HANGAR_CONTAINER
             || i32::try_from(root.group_id).ok().is_some_and(|group| CARGO_CONTAINER_GROUPS.contains(&group)))
 }
@@ -38,6 +37,7 @@ pub(in crate::services::ship) async fn release(c: &mut Client, call: &Call<'_>) 
     let current = Current::in_system(c, system).await?;
     let (db, world, sde) = (c.db.clone(), c.world.clone(), c.sde.clone());
     let character = current.identity.char_id;
+    world.abort_safe_logoff(character, crate::space::safe_logoff::Reason::Launch);
     let parent = *parent;
     let target = *item;
     let root = load_items(&db, &sde, ItemQuery::Id(parent)).await.map_err(db_err)?.pop().ok_or_else(refused)?;
@@ -184,8 +184,15 @@ async fn run(db: Db, world: Arc<World>, sde: Arc<infinity_sde::Sde>, current: Cu
                     let born = infinity_core::time::filetime_now();
                     let delay = crate::services::inventory::secure::anchor_delay(&sde, moved.type_id)?;
                     if delay > 0 {
-                        crate::services::inventory::secure::prepare_deployment(tx, id, moved.owner_id,
-                            !actual.singleton, character, current.expected.session_id).await?;
+                        if actual.singleton {
+                            crate::services::inventory::secure::check_open(tx, &sde, id, moved.owner_id,
+                                character, Some(current.expected.session_id)).await?;
+                        } else {
+                            crate::services::inventory::secure::prepare_deployment(tx, id, moved.owner_id,
+                                true, character, current.expected.session_id).await?;
+                            crate::services::inventory::audit::record(tx, &sde, &moved, character,
+                                infinity_core::consts::containers::ASSEMBLE, true, moved.owner_id, i64::from(moved.type_id)).await?;
+                        }
                     }
                     let expires = if delay > 0 {
                         infinity_core::time::filetime_deadline_from_seconds_saturating(born, policy.secure.ok_or_else(refused)?.lifetime_seconds)

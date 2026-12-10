@@ -318,6 +318,7 @@ impl System {
             prepared.fit.replace_projections_for(infinity_dogma::Key::Ship, self.projections_on(controller), Some(self.projection_revision(controller)));
             prepared.fit.replace_projections_for(prepared.key, self.projections_on(id), Some(self.projection_revision(id)));
             for source in self.runtime_sources_anchored(controller, Some(owner)).into_iter()
+                .filter(|source| source.source.producer != infinity_dogma::runtime::ABYSS_ENVIRONMENT_NAMESPACE)
                 .chain(self.runtime_sources_anchored(id, None))
             {
                 prepared.fit.dogma.replace_runtime_modifier_source(source);
@@ -335,6 +336,7 @@ impl System {
             self.register_drone(id, spec, effects.clone(), valid.then_some(controller), valid.then_some(owner), false);
             if let Some(brain) = self.drones.get_mut(&id) { brain.npc_ignored = npc_ignored; }
             self.install_condition_with_key(id, condition.into_condition(), fit, key);
+            crate::space::abyssal::receiver_enter(self, id);
             if changed {
                 if let Some(generation) = self.combat_membership_generation(id) {
                     self.mark_condition_dirty(id, generation);
@@ -354,6 +356,7 @@ impl System {
         self.register_drone(id, spec, effects, None, None, true);
         if let Some(brain) = self.drones.get_mut(&id) { brain.npc_ignored = npc_ignored; }
         self.install_condition_with_key(id, condition.into_condition(), fit, key);
+        crate::space::abyssal::receiver_enter(self, id);
     }
     pub(crate) fn register_drone(&mut self, id: i64, spec: DroneSpec, effects: DroneEffects, controller: Option<i64>, controller_owner: Option<i64>, announced: bool) {
         let Some((owner, pos)) = self.ball(id).map(|b| (b.owner_id, b.pos)) else { return };
@@ -429,6 +432,7 @@ impl System {
         if !salvager && matches!(order, DroneOrder::Salvage(_)) { return false; }
         // A salvage order never reopens an unproven settlement.
         if self.drones[&id].salvage.unknown && matches!(order, DroneOrder::Salvage(_)) { return false; }
+        if order == d.order() && matches!(order, DroneOrder::Engage(_)) { return true; }
         let control_range = d.spec().control_range;
         drop(d);
         let salvage_target = match order {
@@ -468,7 +472,8 @@ impl System {
         self.notify_drone(id);
         match order {
             DroneOrder::ReturnBay | DroneOrder::ReturnHome => self.drone_follow(id, controller, DRONE_SCOOP_RANGE),
-            DroneOrder::Engage(target) | DroneOrder::Mine(target) => self.drone_follow(id, target, range),
+            DroneOrder::Engage(target) => self.drone_pursuit(id, target),
+            DroneOrder::Mine(target) => self.drone_follow(id, target, range),
             DroneOrder::Salvage(_) if carried => self.drone_follow(id, controller, DRONE_SCOOP_RANGE),
             DroneOrder::Salvage(_) => match salvage_target {
                 Some(target) => self.drone_follow(id, target, range),
@@ -505,6 +510,11 @@ impl System {
         brain.kinematics = Some(kinematics);
         brain.record.spec = spec;
         if changed { self.queue_drone_kinematics(id, generation, self.projection_revision(id), owner_projection, kinematics); }
+        if let Some(view) = self.drone(id) {
+            if matches!(view.order(), DroneOrder::Engage(_) | DroneOrder::Assist(_) | DroneOrder::Guard(_)) {
+                if let Some(target) = view.target() { self.drone_pursuit(id, target); }
+            }
+        }
         true
     }
     pub(in crate::space) fn invalidate_drone_kinematics(&mut self, id: i64, generation: u64) {
@@ -622,11 +632,11 @@ impl System {
             if !self.drone_ship_live(d.owner(), ship) { continue; }
             let Some((owner_ball, target_ball)) = self.ball(ship).zip(self.ball(victim)) else { continue };
             if !targeting::target_visible(target_ball) || dist(owner_ball.position_at(self.ms), target_ball.position_at(self.ms)) > d.spec().control_range { continue; }
-            let range = d.spec().optimal_range.max(0.0);
+            if d.target() == Some(victim) { continue; }
             self.remove_projections_from(id);
             let b = self.drones.get_mut(&id).unwrap(); b.record.order_generation = generation(); b.record.target = Some(victim); b.record.state = DRONE_STATE_APPROACHING; b.locked = false; b.lock_at = 0; b.end_at = None;
             b.combat_attempt = None;
-            self.notify_drone(id); self.drone_follow(id, victim, range);
+            self.notify_drone(id); self.drone_pursuit(id, victim);
         }
     }
     pub(in crate::space) fn think_drones(&mut self) {
@@ -694,6 +704,9 @@ impl System {
             if b.locked || b.lock_at != 0 { b.record.order_generation = self::generation(); }
             b.combat_attempt = None;
             b.locked = false; b.lock_at = 0; b.end_at = None; return;
+        }
+        if matches!(order, DroneOrder::Engage(_) | DroneOrder::Assist(_) | DroneOrder::Guard(_)) {
+            self.drone_pursuit(id, target);
         }
         if dist(me.pos, victim.pos) - f64::from(me.radius) - f64::from(victim.radius) > spec.optimal_range.max(0.0) {
             self.drones.get_mut(&id).unwrap().combat_attempt = None;

@@ -29,7 +29,7 @@ async fn closed_survey_pvp_dispatch_preserves_state() {
             ("pvpFilamentMgr", "GetMostRecentEvent", Value::None),
             ("pvpFilamentMgr", "GetNextEventDate", Value::None),
         ] {
-            let call = Call { service, method, args: &[], kwargs: &kwargs, bound: false, bind_params: None };
+            let call = Call { request: None, service, method, args: &[], kwargs: &kwargs, bound: false, bind_params: None };
             let value = dispatch(&mut client, &call).await.unwrap();
             assert_eq!(value, expected);
             assert_eq!(marshal::loads(&marshal::dumps(&value)).unwrap(), expected);
@@ -39,7 +39,7 @@ async fn closed_survey_pvp_dispatch_preserves_state() {
         for item in [own_item, foreign_item, -1] {
             for method in ["JoinPVPQueue", "LeavePVPQueue"] {
                 let args = [Value::Int(item), Value::Int(i64::from(infinity_core::consts::TYPE_PLEX))];
-                let call = Call { service: "pvpFilamentMgr", method, args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+                let call = Call { request: None, service: "pvpFilamentMgr", method, args: &args, kwargs: &kwargs, bound: false, bind_params: None };
                 let Err(CallError::User { msg, dict }) = dispatch(&mut client, &call).await else { panic!("expected refusal for {method}") };
                 assert_eq!(msg, infinity_core::messages::MSG_CUSTOM_NOTIFY);
                 assert_eq!(dict, vec![("notify".into(), Value::unicode(infinity_core::messages::pvp_filaments::UNAVAILABLE))]);

@@ -65,7 +65,11 @@ pub(super) async fn persistent(world: &Arc<World>, system: i64, source: i64, dep
             Ok((empty, blocked))
         })
     }, |outcome, outbox| async move {
-        movement::dispatch_move(outcome, outbox, world, |notification| { let _ = notification.dispatch(world, None); Ok(()) })
+        movement::dispatch_move(outcome, outbox, world, |notification| {
+            let notification = crate::services::inventory::notifications::route_target(notification, owner, None);
+            let _ = notification.dispatch(world, None);
+            Ok(())
+        })
     }).await?;
     world.with(system, move |s| {
         if !s.ball_token_current(token) { return; }

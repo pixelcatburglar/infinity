@@ -1,8 +1,8 @@
 //! Character-domain inputs of a fit: the character attribute row, trained
-//! skills, expert-system installations and brain items with their real
+//! skills, clone authority, expert-system installations and brain items with their real
 //! deadlines. These rows are captured once by the cold loader and carried by
 //! the live fit so its actor can replace the whole domain on a committed
-//! publish or let timed boosters and expert grants expire in place, without
+//! publish or let clone grace, timed boosters and expert grants expire in place, without
 //! another database read. Ship, module, charge, condition, runtime and
 //! projection state is not part of this domain. Expiry is the in-actor
 //! equivalent of the loader's as-of filtering: it never deletes items, grants
@@ -22,6 +22,7 @@ use infinity_storage::dao::items::brain::BrainItem;
 use infinity_storage::dao::skills::{expert_systems::ExpertSystem as Installation, training::Skill};
 use infinity_core::consts::{dogma::ATTR_SKILL_POINTS, dogma::ATTR_SKILL_TIME_CONSTANT, dogma::EFFECT_SKILL,
     FLAG_BOOSTER, FLAG_IMPLANT, TYPE_CHARACTER};
+use std::sync::Arc;
 
 /// One brain item row and its persisted dogma overrides, kept for re-evaluation.
 #[derive(Clone)]
@@ -39,6 +40,7 @@ pub(crate) struct BrainInput {
 pub(crate) struct CharacterInputs {
     /// FILETIME the rows were read and projected at.
     pub(crate) at: i64,
+    pub(crate) clone_state: infinity_service::skills::CloneState,
     /// Sorted base/override attribute rows of the character node.
     pub(crate) attributes: Option<Vec<(i32, f64)>>,
     pub(crate) trained: Vec<Skill>,
@@ -52,6 +54,7 @@ impl CharacterInputs {
         self.brain.iter()
             .flat_map(|brain| [brain.item.activated_at, brain.item.expires_at])
             .chain(self.installations.iter().flat_map(|i| [Some(i.installed_at), Some(i.expires_at)]))
+            .chain([self.clone_state.grace_until.filter(|_| self.clone_state.clone_grade == infinity_service::subscriptions::OMEGA)])
             .flatten()
             .filter(move |deadline| *deadline > at)
     }
@@ -85,7 +88,7 @@ impl Fit {
         self.rebuild_character_domain(at);
     }
 
-    /// Earliest pending booster or expert-system deadline after the watermark.
+    /// Earliest pending booster, expert-system or clone-grace deadline.
     pub(crate) fn next_character_expiry(&self) -> Option<i64> {
         self.character.as_ref()?.deadlines(self.character_at).min()
     }
@@ -114,6 +117,7 @@ impl Fit {
         self.dogma.passive_by_attribute.clear();
         let Some(inputs) = self.character.clone() else {
             infinity_core::poison::lock_or_exit(self.dogma.memo.get_mut()).clear();
+            self.rebuild_dynamic_items();
             return;
         };
         let node = |sde: &infinity_sde::Sde, type_id, level, overrides| Node {
@@ -124,7 +128,7 @@ impl Fit {
         if let Some(attributes) = inputs.attributes {
             self.dogma.insert_node(Key::Char, node(&self.dogma.sde, TYPE_CHARACTER, None, attributes));
         }
-        let snapshot = infinity_service::skills::project(&inputs.trained, &inputs.installations, &self.dogma.sde, at);
+        let snapshot = infinity_service::skills::project_for_grade(&inputs.trained, &inputs.installations, &self.dogma.sde, inputs.clone_state, at);
         let mut skill_effects = Vec::new();
         for (type_id, entry) in snapshot.iter() {
             let rank = self.dogma.sde.types.get(type_id).and_then(|d| d.fit_attribute(ATTR_SKILL_TIME_CONSTANT)).unwrap_or(0.0);
@@ -171,6 +175,7 @@ impl Fit {
                 self.dogma.passive_modifiers.push((Key::Skill(id), effect_id, position));
             }
         }
+        self.rebuild_dynamic_items();
         infinity_core::poison::lock_or_exit(self.dogma.memo.get_mut()).clear();
     }
 
@@ -188,6 +193,8 @@ impl Fit {
         self.dogma.passive_modifiers.clear();
         self.dogma.passive_by_attribute.clear();
         self.dogma.ship_id = None;
+        self.dynamic_items.retain(|key, _| *key == own);
+        self.rebuild_dynamic_items();
         self.projection_revision = None;
         infinity_core::poison::lock_or_exit(self.dogma.memo.get_mut()).clear();
     }
@@ -209,6 +216,8 @@ impl Fit {
             character: self.character.clone().unwrap_or_default(),
             character_at: self.character_at,
             nodes,
+            dynamic_items: self.dynamic_items.iter().filter(|(key, _)| matches!(key, Key::Ship | Key::Module(_) | Key::Charge(_)))
+                .map(|(&key, metadata)| (key, Arc::clone(metadata))).collect(),
             projection_revision: self.projection_revision,
             runtime_sources: self.dogma.runtime_modifier_sources().iter().copied()
                 .filter(|s| !matches!(s.receiver, RuntimeReceiverKey::Drone { .. }))
@@ -224,6 +233,8 @@ impl Fit {
     pub(crate) fn apply_owner_inputs(&mut self, inputs: &OwnerInputs) {
         self.dogma.retain_nodes(|key, node| !matches!(key, Key::Ship | Key::Module(_) | Key::Charge(_))
             && !matches!(key, Key::Projected(_) if node.receiver == Some(Key::Ship)));
+        self.dynamic_items.retain(|key, _| !matches!(key, Key::Ship | Key::Module(_) | Key::Charge(_)));
+        self.dynamic_items.extend(inputs.dynamic_items.iter().map(|(&key, metadata)| (key, Arc::clone(metadata))));
         for (key, node) in &inputs.nodes {
             if let Key::Charge(module) = key {
                 self.charge_incarnations.insert(*module, crate::space::targeting::next_generation());
@@ -258,6 +269,7 @@ pub(crate) struct OwnerInputs {
     character: CharacterInputs,
     character_at: i64,
     nodes: Vec<(Key, Node)>,
+    dynamic_items: super::dynamic_items::Inputs,
     projection_revision: Option<u64>,
     /// The owner's Ship/Module/Character receiver scalars at package time.
     runtime_sources: Vec<RuntimeModifierSource>,

@@ -81,14 +81,14 @@ fn depot_definition_requires_shared_component_and_deployable_category() {
 
 fn beacon_types(type_id: i32, published: bool) -> crate::types::Types {
     let row = crate::rows::types::TypeRow {
-        type_id, published: Some(published),
+        type_id, published: Some(published), ship_class: None,
         group_id: Some(if type_id == cyno::TYPE_MOBILE_CYNOSURAL_INHIBITOR {
             cyno::GROUP_MOBILE_CYNOSURAL_INHIBITOR
         } else { cyno::GROUP_MOBILE_CYNOSURAL_BEACON }),
         category_id: Some(CATEGORY_DEPLOYABLE),
         name: None, lower_name: None, mass: None, capacity: None,
         volume: None, radius: None, portion_size: None, base_price: None,
-        market_group_id: None, race_id: None, icon_id: None,
+        market_group_id: None, race_id: None, icon_id: None, meta_level: None,
     };
     crate::types::Types::from_rows(vec![row], vec![], vec![], vec![], vec![], vec![])
 }
@@ -192,4 +192,66 @@ fn mobile_inhibitor_components_preserve_local_range_and_distinct_admission() {
     assert_eq!((row.stargate_m, row.station_m, row.ess_m), (75000.0, 75000.0, 1000000.0));
     assert!(!row.requires_fleet && !row.disallow_in_wormhole && !row.disallow_in_triglavian
         && !row.disallow_in_abyss && !row.disallow_if_cyno_blocked);
+}
+
+#[test]
+fn silo_marker_and_link_list_are_loaded_from_components() {
+    let types = beacon_types(skyhooks::TYPE_REAGENT_SILO, false);
+    assert!(SpaceComponents::component_types(&types).any(|ty| ty.type_id == skyhooks::TYPE_REAGENT_SILO));
+    let ty = types.get(skyhooks::TYPE_REAGENT_SILO).unwrap();
+    let data = json!({
+        "_key": skyhooks::TYPE_REAGENT_SILO,
+        "skyhookReagentSilo": {},
+        "linkWithShip": {
+            "linkableShipTypeListID": 987, "omegaOnly": 1, "maxLinkRange": 1200,
+            "linkDuration": 30, "dbuffs": {"7": 2.0}, "applyPvpFlag": 1
+        }
+    });
+    let definition = parse_beacon(ty, &data).unwrap();
+    let mut components = SpaceComponents::default();
+    components.insert_definition(ty.type_id, definition);
+    let silo = components.silo(ty.type_id).unwrap();
+    assert_eq!(silo.ship_type_list, 987);
+    assert_eq!(components.link_type_lists().collect::<Vec<_>>(), vec![987]);
+    let ids = components.link_type_lists().collect();
+    let lists = crate::typelists::TypeLists::from_rows(&ids, vec![crate::rows::typelists::TypeList {
+        id: 987, included_types: vec![11, 12, 13], included_groups: vec![], included_categories: vec![],
+        excluded_types: vec![], excluded_groups: vec![], excluded_categories: vec![],
+    }]).unwrap();
+    assert!(lists.contains(987, 11, None, None));
+    assert!(lists.contains(987, 13, None, None));
+    assert!(!lists.contains(987, 14, None, None));
+    assert!(silo.omega_only && silo.apply_pvp);
+    assert_eq!(silo.dbuffs, vec![(7, 2.0)]);
+}
+
+#[test]
+fn mercenary_den_attack_notifications_use_actual_component_terms() {
+    let types = crate::types::Types::from_rows([85230, 85980].into_iter().map(|type_id| crate::rows::types::TypeRow {
+        type_id, published: Some(true), ship_class: None,
+        group_id: Some(infinity_core::consts::mercenary_dens::GROUP_MERCENARY_DEN),
+        category_id: Some(CATEGORY_DEPLOYABLE), name: None, lower_name: None,
+        mass: None, capacity: None, volume: None, radius: None, portion_size: None,
+        base_price: None, market_group_id: None, race_id: None, icon_id: None, meta_level: None,
+    }).collect(), vec![], vec![], vec![], vec![], vec![]);
+    let mut components = SpaceComponents::default();
+    for ty in SpaceComponents::component_types(&types) {
+        let mut data = json!({
+            "_key": ty.type_id, "mercenaryDen": {},
+            "reinforce": {"emitAttack": {"frequency": 60, "shieldLevelThreshold": 95}}
+        });
+        components.insert_definition(ty.type_id, parse_beacon(ty, &data).unwrap());
+        let definition = components.mercenary_den(ty.type_id).unwrap();
+        assert_eq!((definition.frequency_seconds, definition.shield_percent), (60, 95.0));
+        // Non-default terms prove the loader consumes the row, not constants.
+        data["reinforce"]["emitAttack"]["frequency"] = json!(30);
+        data["reinforce"]["emitAttack"]["shieldLevelThreshold"] = json!(80);
+        components.insert_definition(ty.type_id, parse_beacon(ty, &data).unwrap());
+        let definition = components.mercenary_den(ty.type_id).unwrap();
+        assert_eq!((definition.frequency_seconds, definition.shield_percent), (30, 80.0));
+        data["reinforce"].as_object_mut().unwrap().remove("emitAttack");
+        assert!(parse_beacon(ty, &data).is_err());
+    }
+    assert!(components.mercenary_den(85230).is_some());
+    assert!(components.mercenary_den(85980).is_some());
 }

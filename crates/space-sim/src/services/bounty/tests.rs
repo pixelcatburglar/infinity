@@ -260,7 +260,7 @@ async fn payout_handler_commits_wallet_pool_notifications_and_replay() {
 
 async fn rpc(c: &mut Client, service: &str, method: &str, args: &[Value]) -> CallResult {
     let kwargs = Value::Dict(vec![]);
-    let call = Call { service, method, args, kwargs: &kwargs, bound: false, bind_params: None };
+    let call = Call { request: None, service, method, args, kwargs: &kwargs, bound: false, bind_params: None };
     dispatch(c, &call).await.expect("bounty method must be routed")
 }
 

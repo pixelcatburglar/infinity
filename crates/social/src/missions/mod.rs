@@ -10,13 +10,13 @@ pub mod dialogue;
 pub mod gm;
 pub mod epic_arc_status;
 pub mod tracker;
+pub mod research;
 
 /// Client appConst.agentMissionStateOffered.
 pub const STATE_OFFERED: i32 = 1;
 /// Client appConst.agentMissionStateAccepted.
 pub const STATE_ACCEPTED: i32 = 2;
-/// Client appConst.typeCredits.
-pub const TYPE_CREDITS: i64 = 29;
+#[derive(Clone, Copy)]
 pub struct Agent {
     pub id: i64,
     pub type_id: i64,
@@ -97,6 +97,9 @@ pub struct Mission {
     pub pos: V3,
     pub reward_isk: i64,
     pub reward_lp: i64,
+    /// Frozen authored timed ISK reward, separate from the primary reward and tax threshold.
+    pub bonus_isk: i64,
+    pub bonus_minutes: i64,
     pub accepted_at: Option<i64>,
     pub kind: Kind,
     /// The epic arc this mission is a step of.
@@ -107,7 +110,16 @@ pub struct Mission {
     pub cargo: Option<(i32, i32)>,
 }
 
+fn bonus_remaining(accepted_at: Option<i64>, minutes: i64, now: i64) -> i64 {
+    let duration = minutes * infinity_core::consts::FILETIME_MINUTE;
+    accepted_at.map_or(duration, |accepted| (accepted + duration - now).max(0))
+}
+
 impl Mission {
+    /// Remaining FILETIME duration; the window starts on acceptance, not the offer.
+    pub fn bonus_remaining(&self, now: i64) -> i64 {
+        bonus_remaining(self.accepted_at, self.bonus_minutes, now)
+    }
     pub fn hand_in_agent(&self) -> i64 {
         self.dest_agent.unwrap_or(self.agent_id)
     }

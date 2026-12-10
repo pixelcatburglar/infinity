@@ -147,7 +147,7 @@ pub(in crate::services) async fn plan(
             return Err(db_err(infinity_storage::Error::StaleSnapshot("recloner fuel stack changed")));
         }
         let ids: Vec<_> = stacks.iter().filter(|item| item.type_id == fuel_type && !item.singleton && item.quantity > 0).map(|item| item.item_id).collect();
-        let reserved = infinity_storage::dao::trades::reserved(ex, &ids).await.map_err(db_err)?;
+        let reserved = infinity_storage::dao::items::reservations::reserved(ex, &ids).await.map_err(db_err)?;
         let changes = match fuel::plan(&[(fuel_type, units)], &stacks, &reserved, sde, candidate.owner, HoldOrder::Explicit(&candidates.fuel_hold_order)) {
             Ok(changes) => changes,
             Err(_) => continue,

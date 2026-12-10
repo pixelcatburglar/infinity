@@ -60,11 +60,13 @@ use std::sync::{Arc, Mutex};
 use tokio::sync::mpsc;
 
 mod actor;
+pub(crate) mod abyssal;
 pub mod destiny_batch;
 pub(crate) mod containment;
 mod world_facade;
 mod attribution;
 pub(crate) mod asteroids;
+pub(crate) mod agents;
 pub(crate) mod ship_cosmetics;
 pub(crate) mod system;
 mod projections;
@@ -78,6 +80,10 @@ pub(crate) mod combat;
 pub(crate) mod ship_locks;
 pub(crate) mod damageable;
 pub mod sovereignty;
+pub(crate) mod upgrade_effects;
+pub(crate) mod access;
+pub(crate) mod skyhooks;
+pub(crate) mod mercenary_dens;
 pub(crate) mod combat_facts;
 pub(crate) mod targeting;
 pub(crate) mod probe_ids;
@@ -101,6 +107,8 @@ mod wire;
 mod loading;
 pub(crate) mod npc_wrecks;
 pub(crate) mod session_change;
+pub(crate) mod safe_logoff;
+pub(crate) mod self_destruct;
 pub use warp::{WarpOutcome, WarpState};
 pub use npc::{HOSTILE_TO_ALL, NpcAction, NpcBrain, NpcConfig, NpcEffects, NpcFuture};
 pub use system::System;
@@ -166,7 +174,7 @@ pub(crate) fn cross(a: V3, b: V3) -> V3 {
 pub(crate) fn dot(a: V3, b: V3) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
-fn len(a: V3) -> f64 {
+pub(crate) fn len(a: V3) -> f64 {
     (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt()
 }
 /// Euclidean distance between two positions.
@@ -446,17 +454,6 @@ pub struct Pilots {
     queues: Mutex<HashMap<i64, JumpQueue>>,
 }
 impl Pilots {
-    pub(crate) fn set_online_session(&self, char_id: i64, session: Option<infinity_core::session::OnlineSession>) {
-        let mut notify = infinity_core::poison::lock_or_exit(self.notify.lock());
-        let Some(entry) = notify.get_mut(&char_id) else { return };
-        if let (Some(live), Some(next)) = (entry.session.as_ref(), session.as_ref()) {
-            if live.session_id != next.session_id { return; }
-        } else if session.is_none() && entry.session.is_some() {
-            return;
-        }
-        entry.session = session;
-    }
-
     pub(crate) fn online_session(&self, char_id: i64) -> Option<infinity_core::session::OnlineSession> {
         infinity_core::poison::lock_or_exit(self.notify.lock()).get(&char_id).filter(|entry| !entry.tx.is_closed()).and_then(|entry| entry.session.clone()).filter(|s| s.character_id == char_id)
     }
@@ -509,12 +506,6 @@ impl Pilots {
 
     pub fn online_pilots(&self) -> Vec<i64> {
         infinity_core::poison::lock_or_exit(self.notify.lock()).iter().filter_map(|(&id, entry)| (!entry.tx.is_closed()).then_some(id)).collect()
-    }
-
-    pub fn notify_pilot(&self, char_id: i64, event: &str, args: Vec<Value>) {
-        if let Some(entry) = infinity_core::poison::lock_or_exit(self.notify.lock()).get(&char_id) {
-            let _ = entry.tx.send((event.to_string(), args));
-        }
     }
 
     /// May `char_id` jump into `system_id` now? `Err(position)` puts them in its jump queue
@@ -626,6 +617,9 @@ impl World {
             indices: Mutex::new(crate::services::sovereignty::indices::model::IndexCapability::Unavailable(
                 crate::services::sovereignty::indices::model::IndexUnavailable::HostUnavailable)) })
     }
+    pub(crate) fn is_running(&self, id: i64) -> bool {
+        infinity_core::poison::lock_or_exit(self.systems.lock()).get(&id).is_some_and(|handle| !handle.is_closed())
+    }
     fn running(&self, id: i64) -> Option<SystemHandle> {
         // A closed survivor is either an explicit stop in flight or a failed
         // tombstone; only its supervisor removes it, never a lazy sweep here.
@@ -698,11 +692,11 @@ impl World {
                 infinity_service::call::CallError::User { msg, .. } => anyhow::anyhow!(msg),
             })
     }
-    async fn deliver_ship(&self, system: i64, ball: Ball, prepared: Option<ship_cosmetics::PreparedSkin>) -> Result<()> {
+    async fn deliver_ship(&self, system: i64, ball: Ball, prepared: Option<ship_cosmetics::PreparedSkin>, pending_den_guard: bool) -> Result<()> {
         let ship = ball.id;
         let (tx, rx) = tokio::sync::oneshot::channel();
         self.send_to_loaded(system, actor::Job::new(move |s| {
-            s.add_ship(ball);
+            s.add_ship(ball); if pending_den_guard {s.hold_den_patrol_guard(ship);}
             if let (Some(token), Some(prepared)) = (s.capture_ball(ship), prepared) { s.install_skin(token, prepared); }
             let _ = tx.send(());
         })).await?;
@@ -717,10 +711,10 @@ impl World {
             admission.check()?;
             self.system_locked(system, &market).await?;
             let prepared = self.prepare_ship_skin(&ball).await?;
-            return self.deliver_ship(system, ball, prepared).await;
+            return self.deliver_ship(system, ball, prepared, false).await;
         }
         self.system(system).await?;
-        self.deliver_ship(system, ball, None).await
+        self.deliver_ship(system, ball, None, false).await
     }
 
     /// Explicit NPC admission: installs the canonical no_skin projection in
@@ -729,7 +723,7 @@ impl World {
     /// unchanged.
     pub(crate) async fn add_npc_ship(&self, system: i64, ball: Ball) -> Result<()> {
         let prepared = ship_cosmetics::PreparedSkin::npc(&ball);
-        self.deliver_ship(system, ball, Some(prepared)).await
+        self.deliver_ship(system, ball, Some(prepared), false).await
     }
     pub(crate) async fn add_ship_locked(&self, system: i64, ball: Ball,
         market: &infinity_economy::market::economy_lock::Guard) -> Result<()> {

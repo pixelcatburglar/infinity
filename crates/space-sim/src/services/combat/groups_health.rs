@@ -28,8 +28,10 @@ pub(crate) fn recharge(level: f64, max: f64, tau_ms: f64, dt: f64) -> f64 {
     if max <= 0.0 {
         return 0.0;
     }
+    let dt = dt.max(0.0);
+    if dt == 0.0 { return level.clamp(0.0, max); }
     let tau = (tau_ms / 1000.0).max(0.001);
-    let c = 1.0 + ((level / max).clamp(0.0, 1.0).sqrt() - 1.0) * (-5.0 * dt.max(0.0) / tau).exp();
+    let c = 1.0 + ((level / max).clamp(0.0, 1.0).sqrt() - 1.0) * (-5.0 * dt / tau).exp();
     (max * c * c).clamp(0.0, max)
 }
 pub(super) fn restored_condition(stats: &ShipStats, values: [Option<f64>; 3], at: i64, now: i64) -> ([f64; 3], [f64; 3]) {
@@ -403,12 +405,13 @@ pub(crate) fn drain_target_in_actor(
     Ok(())
 }
 
-/// A ship's hit points and resistances, from its fit.
+/// A ship's hit points, resistances and low-shield uniformity, cached from its fit.
 #[derive(Clone, Debug)]
 pub(crate) struct ShipStats {
     pub(crate) max: [f64; 3],
     pub(crate) resonance: [[f64; 4]; 3],
     pub(crate) shield_tau_ms: f64,
+    pub(crate) shield_uniformity: f64,
 }
 
 impl ShipStats {
@@ -417,6 +420,11 @@ impl ShipStats {
             max: ATTR_HP.map(|a| fit.value(key, a)),
             resonance: ATTR_RESONANCE.map(|layer| layer.map(|a| fit.value(key, a))),
             shield_tau_ms: fit.value(key, ATTR_SHIELD_RECHARGE_RATE),
+            shield_uniformity: {
+                let attr = infinity_core::consts::dogma::ATTR_SHIELD_UNIFORMITY;
+                let value = if fit.attribute_explicitly_present(key, attr) { fit.value(key, attr) } else { 1.0 };
+                if value.is_finite() { value.clamp(0.0, 1.0) } else { 1.0 }
+            },
         }
     }
 }

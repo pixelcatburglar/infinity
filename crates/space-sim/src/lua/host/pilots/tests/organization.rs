@@ -105,7 +105,7 @@ async fn headless_undock_and_canonical_kick_reconcile_sessions() {
             let args = [marshal::Value::Int(corp)];
             let kwargs = marshal::Value::None;
             let binding = marshal::Value::tuple([marshal::Value::Int(alliance), marshal::Value::Bool(true)]);
-            let call = infinity_service::call::Call { service: "allianceRegistry", method: "DeleteMember", args: &args, kwargs: &kwargs, bound: true, bind_params: Some(&binding) };
+            let call = infinity_service::call::Call { request: None, service: "allianceRegistry", method: "DeleteMember", args: &args, kwargs: &kwargs, bound: true, bind_params: Some(&binding) };
             services::dispatch(&mut admin, &call).await.map_err(|error| anyhow::anyhow!("{error:?}"))?;
             tokio::time::timeout(Duration::from_secs(10), async {
                 loop {

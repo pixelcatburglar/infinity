@@ -8,6 +8,8 @@
 //! decelerates through ordinary evolution. Refreshing the already-selected
 //! hull is not a ship change. Unresolved space boarding settlements
 //! relinquish pending ownership for the existing actor retry.
+//! Actual station and space selection transactions journal ShipBoarded; refreshing
+//! the selected ship or hydrating a login session never journals boarding.
 use crate::client::Client;
 use infinity_core::consts::{CATEGORY_SHIP, FLAG_HANGAR};
 use infinity_storage::dao::items::loading::ItemQuery;
@@ -76,6 +78,7 @@ pub(super) async fn board(c: &mut Client, ship_id: i64, context: Option<i64>) ->
         return ship_state_core(c, ship_id).await;
     }
     if context != Some(old) { return Err(refusal()); }
+    c.world.abort_safe_logoff(char_id, crate::space::safe_logoff::Reason::Session);
     if station.is_none() && !infinity_storage::dao::items::boarding::unselected(&c.db, ship_id).await.map_err(db_err)? {
         return Err(refusal());
     }
@@ -157,6 +160,9 @@ pub(super) async fn board(c: &mut Client, ship_id: i64, context: Option<i64>) ->
                         corporation_id: snapshot.old.corp_id, alliance_id: snapshot.old.alliance_id, pos: snapshot.old.pos };
                     let old_prepared = crate::services::ship::balls::unpiloted(tx, sde.clone(), &old_row).await?;
                     let target_prepared = crate::services::ship::balls::piloted(tx, sde, &target_row, char_id, security).await?;
+                    outbox.event(crate::lua::events::GameEvent::ShipBoarded {
+                        char_id, ship_id, type_id: target_type,
+                    });
                     Ok((PreparedTransition {
                         old: Some(PreparedOld::Retained { snapshot_ball: snapshot.old, prepared: old_prepared }),
                         target: PreparedTarget { id: ship_id, sampled_position: snapshot.target.pos,
@@ -207,7 +213,11 @@ pub(in crate::services) async fn board_in_station_core(
     }
     let fit = Fit::load(ex, sde.clone(), character, target).await?;
     fitting::required_skills(&fit.dogma, sde, Key::Ship, target_type, false)?;
-    online::reconcile_core(ex, sde, outbox, fences, character, target).await.map(|_| ())
+    online::reconcile_core(ex, sde, outbox, fences, character, target).await?;
+    outbox.event(crate::lua::events::GameEvent::ShipBoarded {
+        char_id: character, ship_id: target, type_id: target_type,
+    });
+    Ok(())
 }
 
 /// Apply the caller-side session and state after a successful owned settlement.

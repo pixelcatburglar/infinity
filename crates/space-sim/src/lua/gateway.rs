@@ -33,11 +33,12 @@ struct Context {
     state: Arc<Admission>,
     identity: GatewayInvocationIdentity,
     mode: GatewayMode,
+    namespace: &'static str,
 }
 
 impl Context {
     fn call(&self, namespace: mlua::Value, mode: GatewayMode) -> mlua::Result<Token> {
-        let namespace_valid = matches!(&namespace, mlua::Value::String(value) if value.as_bytes().as_ref() == b"daily_goals");
+        let namespace_valid = matches!(&namespace, mlua::Value::String(value) if value.as_bytes().as_ref() == self.namespace.as_bytes());
         if !self.state.live.load(Ordering::Acquire) || !namespace_valid || self.mode != mode
             || self.state.admitted.swap(true, Ordering::AcqRel) {
             self.state.invalid.store(true, Ordering::Release);
@@ -75,14 +76,17 @@ pub(crate) async fn invoke_gateway(name: &str, request: &DynamicMessage, identit
     invoke_in_generation(host.snapshot(), &host.config, name, request, identity, mode, operation).await
 }
 
-async fn invoke_in_generation(registry: Arc<Registry>, config: &infinity_config::lua::LuaConfig, name: &str, request: &DynamicMessage, identity: GatewayInvocationIdentity, mode: GatewayMode, operation: GatewayOperation) -> Result<DynamicMessage, GatewayError> {
+pub(super) async fn invoke_in_generation(registry: Arc<Registry>, config: &infinity_config::lua::LuaConfig, name: &str, request: &DynamicMessage, identity: GatewayInvocationIdentity, mode: GatewayMode, operation: GatewayOperation) -> Result<DynamicMessage, GatewayError> {
     let (request_desc, response_desc) = protocol::descriptors(name).map_err(|_| fault())?;
     let text = protocol::encode(request, &request_desc).map_err(|_| fault())?;
     let handler = registry.claims.gateway.get(name).ok_or_else(fault)?;
     let deadline = Instant::now() + Duration::from_millis(config.call_budget_ms);
     let invocation = vm::budgeted_invocation(&registry.lua, handler.function.clone(), config, deadline).map_err(|_| fault())?;
     let state = Arc::new(Admission { live: AtomicBool::new(true), admitted: AtomicBool::new(false), invalid: AtomicBool::new(false) });
-    let context = registry.lua.create_userdata(Context { state: state.clone(), identity, mode }).map_err(|_| fault())?;
+    let freelance = crate::gateway::freelance_projects::supported(name);
+    let namespace = if crate::gateway::corporation_projects::supported(name) { super::content::corporation_projects::NAMESPACE } else if name.starts_with("eve_public.sovereignty.mercenaryden.activity.api.") { "mercenary_activities" } else if crate::gateway::sov_resources::supported(name) { "sov_infrastructure" } else if crate::gateway::skyhooks::supported(name) { "skyhooks" } else if crate::gateway::mercenary_dens::supported(name) { "mercenary_dens" } else if crate::gateway::workforce::supported(name) { "workforce" } else if crate::gateway::sov_upgrades::supported(name) || crate::gateway::sov_fuel::supported(name) { "sov_upgrades" } else { "daily_goals" };
+    let namespace = if freelance { super::content::freelance_projects::NAMESPACE } else { namespace };
+    let context = registry.lua.create_userdata(Context { state: state.clone(), identity, mode, namespace }).map_err(|_| fault())?;
     let guard = Guard { state: state.clone(), hook: invocation.hook_thread };
     let mut result = tokio::time::timeout_at(tokio::time::Instant::from_std(deadline),
         invocation.function.call_async::<mlua::MultiValue>((context, text))).await.map_err(|_| fault())?.map_err(|_| fault())?;

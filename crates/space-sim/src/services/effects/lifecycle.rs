@@ -612,7 +612,7 @@ pub(in crate::services::effects) fn report_cycle_error(cx: &Ctx, module: i64, ph
     } else {
         match error {
             CallError::Internal(error) => warn!(target: "infinity_server::services::effects::lifecycle", "module {module} cycle {phase} failed: {error:#}"),
-            CallError::User { msg, .. } => warn!(target: "infinity_server::services::effects::lifecycle", "module {module} cycle {phase} failed: {msg}"),
+            CallError::User { msg, dict } => warn!(target: "infinity_server::services::effects::lifecycle", ?dict, "module {module} cycle {phase} failed: {msg}"),
         }
     }
 }

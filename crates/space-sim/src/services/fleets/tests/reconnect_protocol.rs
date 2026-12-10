@@ -3,9 +3,9 @@ use crate::handshake::Login;
 use infinity_wire::{conn::Conn, macho::Address};
 use std::{sync::Arc, time::Duration};
 
-async fn rpc(c: &mut Client, fleet: i64, method: &str, args: &[Value], kwargs: &Value) -> CallResult {
+pub(super) async fn rpc(c: &mut Client, fleet: i64, method: &str, args: &[Value], kwargs: &Value) -> CallResult {
     let bind = Value::Int(fleet);
-    crate::services::dispatch(c, &Call { service: "fleetObjectHandler", method, args, kwargs, bound: true, bind_params: Some(&bind) }).await
+    crate::services::dispatch(c, &Call { request: None, service: "fleetObjectHandler", method, args, kwargs, bound: true, bind_params: Some(&bind) }).await
 }
 
 async fn fail_character_query(c: &mut Client, db: &crate::db::Db, fleet: i64, method: &str) -> CallResult {
@@ -91,7 +91,7 @@ async fn reconnect_dispatch_invite_accept_and_init_state() {
     assert!(rpc(&mut c, id, "Reconnect", &[], &none).await.is_err());
     c.session.apply(vec![("charid", Value::Int(pilot))]);
     let bind = Value::Int(id);
-    let unbound = Call { service: "fleetObjectHandler", method: "Reconnect", args: &[], kwargs: &none, bound: false, bind_params: Some(&bind) };
+    let unbound = Call { request: None, service: "fleetObjectHandler", method: "Reconnect", args: &[], kwargs: &none, bound: false, bind_params: Some(&bind) };
     assert!(super::super::fleet_object_handler::dispatch(&mut c, &unbound).await.is_none());
     let wrong = Call { service: "wrongService", bound: true, ..unbound };
     assert!(super::super::fleet_object_handler::dispatch(&mut c, &wrong).await.is_none());
@@ -199,7 +199,7 @@ async fn reconnect_dispatch_invite_accept_and_init_state() {
         st.fleets.insert(shell, Fleet::new(pilot, vec![]));
     }
     c.session.apply(vec![("fleetid", Value::None), ("wingid", Value::None), ("squadid", Value::None), ("fleetrole", Value::None)]);
-    let create = Call { service: "fleetObjectHandler", method: "CreateFleet", args: &[], kwargs: &none, bound: false, bind_params: None };
+    let create = Call { request: None, service: "fleetObjectHandler", method: "CreateFleet", args: &[], kwargs: &none, bound: false, bind_params: None };
     assert!(crate::services::dispatch(&mut c, &create).await.is_err());
     { let mut st = state(); assert!(st.has_member(other, pilot)); st.fleets.remove(&shell); }
     c.session.apply(vec![("charid", Value::Int(0))]);

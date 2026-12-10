@@ -1,4 +1,4 @@
-#[cfg(any(feature = "tests-effects", feature = "tests-combat", feature = "tests-ships", feature = "tests-skills", feature = "tests-economy", feature = "tests-social", feature = "tests-content", feature = "tests-slash", feature = "tests-services", feature = "tests-space", feature = "tests-lua", feature = "tests-storage", feature = "tests-runtime"))]
+#[cfg(any(feature = "tests-effects", feature = "tests-combat", feature = "tests-ships", feature = "tests-skills", feature = "tests-economy", feature = "tests-social", feature = "tests-content", feature = "tests-inventory", feature = "tests-slash", feature = "tests-services", feature = "tests-space", feature = "tests-lua", feature = "tests-storage", feature = "tests-runtime"))]
 use super::*;
 
 /// Inspect uncommitted entries without publishing them.
@@ -35,7 +35,7 @@ fn routed_child_preserves_operations_events_and_order() {
     assert!(matches!(&parent.entries[3], Entry::Operation(6)));
 }
 
-#[cfg(any(feature = "tests-effects", feature = "tests-combat", feature = "tests-ships", feature = "tests-skills", feature = "tests-economy", feature = "tests-social", feature = "tests-content", feature = "tests-slash", feature = "tests-services", feature = "tests-lua", feature = "tests-storage", feature = "tests-runtime"))]
+#[cfg(any(feature = "tests-effects", feature = "tests-combat", feature = "tests-ships", feature = "tests-skills", feature = "tests-economy", feature = "tests-social", feature = "tests-content", feature = "tests-inventory", feature = "tests-slash", feature = "tests-services", feature = "tests-lua", feature = "tests-storage", feature = "tests-runtime"))]
 /// Read a character's committed journal events in source order.
 pub(crate) async fn events(db: &crate::db::Db, kind: &str, character: i64) -> Vec<GameEvent> {
     db.query("SELECT schema_version,kind,payload::text AS payload FROM game.progress_events WHERE kind=$1 AND subject_character_id=$2 ORDER BY recorded_at,ordinal", &[&kind, &character]).await.unwrap()

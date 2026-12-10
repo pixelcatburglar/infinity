@@ -67,7 +67,7 @@ async fn unfit_all_unloads_ordinary_modules_and_returns_charges() {
         for attribute in [ATTR_CPU, ATTR_POWER] {
             assert!(infinity_storage::dao::items::dogma::set_override(&test_db, high, attribute, 0.0).await.expect("zero module load"));
         }
-        infinity_storage::dao::items::combat::apply_loads(&test_db, ship, &[(high, FLAG_HI_SLOT_FIRST, charge_type, 3, 0)]).await.expect("load charges");
+        assert!(infinity_storage::dao::items::combat::apply_loads(&test_db, ship, &[(high, FLAG_HI_SLOT_FIRST, charge_type, 3, 0, None)]).await.expect("load charges"));
         let volume = [low_type, mid_type, high_type].iter()
             .map(|t| infinity_service::item_volume::item_volume(&sde, *t, true, 1, None).expect("module volume")).sum::<f64>()
             + infinity_service::item_volume::item_volume(&sde, charge_type, false, 3, None).expect("charge volume")

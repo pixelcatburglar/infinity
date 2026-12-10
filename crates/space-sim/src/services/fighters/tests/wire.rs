@@ -30,7 +30,7 @@ async fn lua_ability_slots_pay_on_native_start_and_retire_by_rpc_or_control() {
             let before = world.with(carrier.system, resources).await.unwrap();
             let empty = Value::Dict(vec![]);
             let malformed = [Value::List(vec![Value::Int(squadron)]), Value::Int(3)];
-            let call = infinity_service::call::Call { service: "fighterMgr", method: "CmdActivateAbilitySlots", args: &malformed, kwargs: &empty, bound: false, bind_params: None };
+            let call = infinity_service::call::Call { request: None, service: "fighterMgr", method: "CmdActivateAbilitySlots", args: &malformed, kwargs: &empty, bound: false, bind_params: None };
             assert!(crate::lua::dispatch(&mut client, &call).await.unwrap().is_err());
             assert_eq!(world.with(carrier.system, resources).await.unwrap(), before);
             let args = [Value::List(vec![Value::Int(squadron), Value::Int(squadron), Value::Int(carrier.ship)]), Value::Int(slot)];
@@ -68,7 +68,7 @@ async fn lua_ability_slots_pay_on_native_start_and_retire_by_rpc_or_control() {
                 }
             }).await.unwrap();
             let stop_args = [Value::List(vec![Value::Int(squadron)]), Value::Int(slot)];
-            let stop = infinity_service::call::Call { service: "fighterMgr", method: "CmdDeactivateAbilitySlots", args: &stop_args, kwargs: &empty, bound: false, bind_params: None };
+            let stop = infinity_service::call::Call { request: None, service: "fighterMgr", method: "CmdDeactivateAbilitySlots", args: &stop_args, kwargs: &empty, bound: false, bind_params: None };
             assert_eq!(crate::lua::dispatch(&mut client, &stop).await.unwrap().unwrap(), Value::Dict(vec![(Value::Int(squadron), Value::None)]));
             tokio::time::timeout(Duration::from_secs(10), async {
                 loop {

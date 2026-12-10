@@ -17,7 +17,7 @@ async fn owner_lists_mode_item_but_standalone_mutation_is_refused() {
     db.execute("UPDATE game.items SET singleton=true WHERE item_id=$1", &[&ship]).await.unwrap();
     let bind = Value::tuple([Value::Int(ship)]);
     let kwargs = Value::Dict(vec![(Value::str("flag"), Value::Int(i64::from(FLAG_HIDDEN_MODIFIERS)))]);
-    let call = Call { service: INVENTORY, method: "List", args: &[], kwargs: &kwargs, bound: true, bind_params: Some(&bind) };
+    let call = Call { request: None, service: INVENTORY, method: "List", args: &[], kwargs: &kwargs, bound: true, bind_params: Some(&bind) };
     // Listing the hidden flag twice still produces exactly one real singleton row.
     for _ in 0..2 {
         assert!(matches!(crate::services::dispatch(&mut client, &call).await.unwrap(), Value::List(rows) if rows.len() == 1));

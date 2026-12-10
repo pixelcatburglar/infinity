@@ -8,10 +8,12 @@ use infinity_core::messages;
 use marshal::Value;
 use infinity_service::corporation::{self as permissions, membership, is_player_corp};
 use infinity_service::identity::Identity;
-use infinity_core::consts::{ACCOUNT_CASH, ORG_NAME_MAX_LENGTH, ORG_NAME_MIN_LENGTH, ORG_SHORT_NAME_MAX_LENGTH, ORG_SHORT_NAME_MIN_LENGTH};
+use infinity_core::consts::{ORG_NAME_MAX_LENGTH, ORG_NAME_MIN_LENGTH, ORG_SHORT_NAME_MAX_LENGTH, ORG_SHORT_NAME_MIN_LENGTH};
 use infinity_core::time::filetime_now;
 use infinity_storage::dao::corporations::registry;
 use infinity_economy::wallets::WalletEvents;
+/// Client appConst.refAllianceRegistrationFee.
+const REF_REGISTRATION: i32 = 48;
 /// The CEO of a player corporation that isn't in an alliance yet.
 pub async fn unallied_ceo_corp(db: &(impl Executor + ?Sized), me: i64) -> Result<i64, CallError> {
     let (corp, _) = membership(db, me).await?;
@@ -52,7 +54,11 @@ pub async fn found<O: AllianceEffects + WalletEvents>(ex: &(impl Executor + ?Siz
                 }
                 mark_written();
                 if !gm {
-                    infinity_economy::wallets::corp_debit(ex, outbox, corp, ACCOUNT_CASH, creation_fee).await?;
+                    infinity_economy::wallets::journal::debit(ex, outbox, infinity_economy::wallets::ownership::FinancialOwner::cash(corp), creation_fee, &infinity_storage::dao::wallets::journal::Entry {
+                        actor_id: me, entry_type_id: REF_REGISTRATION, owner_id1: corp, owner_id2: rules.maintenance_creditor,
+                        reference_id: corp, created_at: filetime_now(), description: "Alliance registration",
+                        market_transaction_id: None, order_id: None, side: 0,
+                    }).await?;
                 }
                 let created = filetime_now();
                 let id = dao::create(ex, &name, &short_name, &description, &url, corp, me, created).await.map_err(db_err)?;

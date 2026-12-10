@@ -8,7 +8,7 @@ use super::{fleet::form_fleet, super::fixture::Fixture};
 fn call_error(error: infinity_service::call::CallError) -> anyhow::Error {
     match error {
         infinity_service::call::CallError::Internal(error) => error,
-        infinity_service::call::CallError::User { msg, .. } => anyhow!("{msg}"),
+        infinity_service::call::CallError::User { msg, dict } => anyhow!("UserError {msg}: {dict:?}"),
     }
 }
 
@@ -22,16 +22,56 @@ async fn catch_scenario<F: Future<Output = Result<()>>>(future: F) -> std::threa
 }
 
 pub(in crate::services) async fn lock(f: &mut Fixture, owner: i64, target: i64) -> Result<()> {
+    ensure!(f.client.session.int("charid") == Some(owner), "lock owner matches the actual client session");
+    let ship = f.client.session.int("shipid").ok_or_else(|| anyhow!("locking session has no ship"))?;
+    let (delay, diagnostic, tokens, origin) = f.world.with(f.system, move |actor| {
+        let source = actor.sampled_ball(ship).expect("locking fixture ship");
+        let victim = actor.sampled_ball(target).expect("locking fixture target");
+        let (scan, range) = actor.with_combat_fit(ship, |fit, _, _|
+            (fit.dogma.value(infinity_dogma::Key::Ship, ATTR_SCAN_RESOLUTION),
+             fit.dogma.value(infinity_dogma::Key::Ship, ATTR_MAX_TARGET_RANGE))).expect("resident sensor fit");
+        let signature = actor.sde().and_then(|sde| sde.types.get(victim.type_id))
+            .and_then(|ty| ty.attribute(ATTR_SIGNATURE_RADIUS)).unwrap_or(f64::from(victim.radius));
+        let delay = crate::space::lock_time_ms(scan, signature);
+        let tokens = (actor.capture_ball(ship), actor.capture_ball(target));
+        (delay, format!("ship_type={} target_type={} scan={scan} signature={signature} range={range} lock_ms={delay} source_pos={:?} target_pos={:?} cloaks={}/{}",
+            source.type_id, victim.type_id, source.pos, victim.pos, source.cloak, victim.cloak), tokens, (source.pos, victim.pos))
+    }).await.expect("locking fixture actor");
+    eprintln!("real target-lock deadline: {diagnostic}");
+    let wait = if delay <= 30_000 { std::time::Duration::from_secs(30) }
+        else { std::time::Duration::from_millis(delay) + std::time::Duration::from_secs(30) };
     let args = [Value::Int(target)];
     let kwargs = Value::None;
-    let call = Call { service: "dogmaIM", method: "AddTarget", args: &args, kwargs: &kwargs, bound: true, bind_params: None };
-    crate::services::dogma::dispatch(&mut f.client, &call).await.map_err(call_error)?;
-    tokio::time::timeout(std::time::Duration::from_secs(30), async {
-        while !crate::services::combat::targeting_charges::targets_of(owner).contains(&target) {
+    let call = Call { request: None, service: "dogmaIM", method: "AddTarget", args: &args, kwargs: &kwargs, bound: true, bind_params: None };
+    let answer = crate::services::dogma::dispatch(&mut f.client, &call).await;
+    eprintln!("actual AddTarget owner={owner} ship={ship} target={target} result={answer:?}");
+    answer.map_err(call_error)?;
+    let start = std::time::Instant::now();
+    let result = tokio::time::timeout(wait, async {
+        let checkpoints = [0, delay / 2, delay, delay.saturating_add(1_000), delay.saturating_add(5_000)];
+        let mut next = 0;
+        let mut previous = None;
+        loop {
+            let current = crate::services::combat::targeting_charges::tests::lock_attempt_state(owner, target);
+            let changed = previous != Some(current);
+            previous = Some(current);
+            if changed || (next < checkpoints.len() && start.elapsed().as_millis() >= u128::from(checkpoints[next])) {
+                let snapshot = f.world.with(f.system, move |actor|
+                    crate::services::combat::targeting_charges::tests::lock_attempt_diagnostic(actor, owner, ship, target, tokens, origin)).await;
+                eprintln!("lock checkpoint elapsed_ms={} state_changed={changed} {snapshot:?}", start.elapsed().as_millis());
+                if next < checkpoints.len() && start.elapsed().as_millis() >= u128::from(checkpoints[next]) { next += 1; }
+            }
+            if crate::services::combat::targeting_charges::targets_of(owner).contains(&target) { break; }
             ensure!(f.world.after(f.system, 100).await, "system stopped during lock");
         }
         Ok::<_, anyhow::Error>(())
-    }).await.map_err(|_| anyhow!("target lock timed out"))??;
+    }).await;
+    if result.is_err() {
+        let current = f.world.with(f.system, move |actor|
+            crate::services::combat::targeting_charges::tests::lock_attempt_diagnostic(actor, owner, ship, target, tokens, origin)).await;
+        return Err(anyhow!("target lock timed out after fitted sensor deadline: {diagnostic}; current={current:?}"));
+    }
+    result.map_err(|_| anyhow!("target lock deadline elapsed"))??;
     Ok(())
 }
 
@@ -77,7 +117,7 @@ pub(in crate::services) async fn prepare_webifier(f: &Fixture, delegate: i64, de
 }
 
 pub(in crate::services) async fn activate_webifier(f: &mut Fixture, args: &[Value], kwargs: &Value) -> infinity_service::call::CallResult {
-    let call = Call { service: "dogmaIM", method: "Activate", args, kwargs, bound: false, bind_params: None };
+    let call = Call { request: None, service: "dogmaIM", method: "Activate", args, kwargs, bound: false, bind_params: None };
     crate::services::dogma::dispatch(&mut f.client, &call).await
 }
 
@@ -93,6 +133,13 @@ async fn fleet_assist_and_guard_follow_admitted_nonweapon_attacks() -> Result<()
         secondary.push((delegate, delegate_ship));
         let (attacker, attacker_ship) = f.add_pilot().await;
         secondary.push((attacker, attacker_ship));
+        for (character, ship, level) in [(delegate, delegate_ship, 2), (attacker, attacker_ship, 0), (primary.0, primary.1, 2)] {
+            f.client.session.apply(vec![("charid", Value::Int(character)), ("shipid", Value::Int(ship))]);
+            crate::services::dispatch(&mut f.client, &Call { request: None,
+                service: "crimewatch", method: "SetSafetyLevel", args: &[Value::Int(level)],
+                kwargs: &Value::Dict(Vec::new()), bound: true, bind_params: None,
+            }).await.map_err(call_error)?;
+        }
         let fleet = form_fleet(&mut f.client, f.system, f.owner, f.ship, delegate, delegate_ship).await?;
         ensure!(!crate::services::fleets::same_fleet(primary.0, attacker), "attacker unexpectedly in fleet");
         let (combat_type, combat_effect) = f.sde.types.iter().filter(|t| t.published == Some(true) && t.category_id == Some(CATEGORY_DRONE)
@@ -155,7 +202,7 @@ async fn fleet_assist_and_guard_follow_admitted_nonweapon_attacks() -> Result<()
         crate::services::combat::reset(&f.client);
         f.client.session.apply(vec![("charid", Value::Int(delegate)), ("shipid", Value::Int(delegate_ship))]);
         let params = Value::Int(fleet); let kwargs = Value::None;
-        let leave = Call { service: "fleetObjectHandler", method: "LeaveFleet", args: &[], kwargs: &kwargs, bound: true, bind_params: Some(&params) };
+        let leave = Call { request: None, service: "fleetObjectHandler", method: "LeaveFleet", args: &[], kwargs: &kwargs, bound: true, bind_params: Some(&params) };
         crate::services::fleets::dispatch(&mut f.client, &leave).await.ok_or_else(|| anyhow!("missing LeaveFleet"))?.map_err(call_error)?;
         ensure!(!crate::services::fleets::same_fleet(primary.0, delegate), "delegate remained in fleet");
         let health = f.world.ball(f.system, jammer).await.ok_or_else(|| anyhow!("ECM drone missing after fleet departure"))?.health;
@@ -236,7 +283,7 @@ async fn delegated_attack_uses_owner_safety_and_reports_to_owner() -> Result<()>
         let before = f.world.ball(f.system, victim_ship).await.ok_or_else(|| anyhow!("victim absent"))?.health;
         let args = [Value::Int(module), Value::str(&web_name), Value::Int(victim_ship), Value::Int(1)];
         let kwargs = Value::Dict(vec![]);
-        let call = Call { service: "dogmaIM", method: "Activate", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+        let call = Call { request: None, service: "dogmaIM", method: "Activate", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
         crate::services::dogma::dispatch(&mut f.client, &call).await.map_err(call_error)?;
         let refusal = Value::dict([("notify", Value::unicode(infinity_core::messages::crimewatch::SAFETY_PREVENTS_ACTION))]);
         let (mut owner_refused, mut engaged) = (false, false);

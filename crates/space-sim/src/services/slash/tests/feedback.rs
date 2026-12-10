@@ -85,7 +85,7 @@ async fn slash_rpc_feedback_preserves_wire_and_autocomplete_is_silent() {
     for (line, role) in [("/help", GM_ROLES), ("/not-a-command", GM_ROLES), ("/\"", GM_ROLES), ("/help", 0), ("/spawn", GM_ROLES), ("/where", GM_ROLES)] {
         client.login.role = role;
         let args = [Value::unicode(line)];
-        let call = Call { service: "slash", method: "SlashCmd", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+        let call = Call { request: None, service: "slash", method: "SlashCmd", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
         let before = execute(&mut client, &call).await.unwrap();
         let expected = match &before {
             Ok(Value::Unicode(text)) => text.clone(),
@@ -99,19 +99,19 @@ async fn slash_rpc_feedback_preserves_wire_and_autocomplete_is_silent() {
     }
     for line in ["/", "///", "  /  "] {
         let args = [Value::unicode(line)];
-        let call = Call { service: "slash", method: "SlashCmd", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+        let call = Call { request: None, service: "slash", method: "SlashCmd", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
         let before = support::wire(execute(&mut client, &call).await.unwrap());
         assert_eq!(support::wire(dispatch(&mut client, &call).await.unwrap()), before);
         assert!(tokio::time::timeout(Duration::from_millis(100), socket.read_u8()).await.is_err());
     }
-    let shutdown_status = Call { service: "slash", method: "SlashCmd", args: &[Value::unicode("/shutdown status")], kwargs: &kwargs, bound: false, bind_params: None };
+    let shutdown_status = Call { request: None, service: "slash", method: "SlashCmd", args: &[Value::unicode("/shutdown status")], kwargs: &kwargs, bound: false, bind_params: None };
     assert!(matches!(execute(&mut client, &shutdown_status).await.unwrap(), Ok(Value::Unicode(text)) if text == messages::gm::GM_SHUTDOWN_NOT_SCHEDULED));
     client.login.role = 0;
     assert!(matches!(execute(&mut client, &shutdown_status).await.unwrap(), Err(CallError::User { msg, dict }) if msg == messages::MSG_SLASH_ERROR && dict.iter().any(|(k, v)| k == "reason" && matches!(v, Value::Unicode(text) if text.as_str() == messages::gm::GM_ROLE_REQUIRED))));
     client.login.role = GM_ROLES;
     let line = format!("/spawn {type_id}");
     let args = [Value::unicode(line)];
-    let call = Call { service: "slash", method: "SlashCmd", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+    let call = Call { request: None, service: "slash", method: "SlashCmd", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
     let before_count: i64 = client.db.query_one("SELECT count(*) AS count FROM game.items WHERE owner_id=$1", &[&id]).await.unwrap().get("count");
     let spawned = dispatch(&mut client, &call).await.unwrap();
     let ship_id = match &spawned { Ok(Value::Int(id)) => *id, _ => panic!("spawn did not return an integer") };
@@ -143,7 +143,7 @@ async fn slash_rpc_feedback_preserves_wire_and_autocomplete_is_silent() {
     crate::lua::start(&config, &client.db, &client.sde, &client.world, &client.chat).await.unwrap();
     for (line, expected) in [("/feedbackok", "Lua 输出"), ("/feedbackfail", messages::gm::GM_FEEDBACK_ERROR)] {
         let args = [Value::unicode(line)];
-        let call = Call { service: "slash", method: "SlashCmd", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+        let call = Call { request: None, service: "slash", method: "SlashCmd", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
         let before = execute(&mut client, &call).await.unwrap();
         let after = dispatch(&mut client, &call).await.unwrap();
         match (before, after) {

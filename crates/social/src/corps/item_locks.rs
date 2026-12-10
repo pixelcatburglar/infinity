@@ -120,7 +120,7 @@ pub(super) async fn admit_target<'tx>(
         return Err(ineligible());
     }
     if infinity_storage::dao::industry::has_active_blueprint_job(ex, &[target.item_id]).await.map_err(db_err)?
-        || !infinity_storage::dao::trades::reserved(ex, &[target.item_id]).await.map_err(db_err)?.is_empty() {
+        || !infinity_storage::dao::items::reservations::reserved(ex, &[target.item_id]).await.map_err(db_err)?.is_empty() {
         return Err(ineligible());
     }
     match action {

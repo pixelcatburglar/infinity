@@ -13,10 +13,11 @@ fn attribute_from_row(row: &Row) -> AttributeRow {
             name: row.get("name"),
             default_value: row.get("default_value"),
             stackable: row.get("stackable"),
+            high_is_good: row.get("high_is_good"),
         }
 }
 pub async fn attributes(ex: &(impl Executor + ?Sized)) -> Result<Vec<AttributeRow>, crate::Error> {
-    Ok(ex.query("SELECT attribute_id, name, default_value::float8 AS default_value, stackable FROM sde.dogma_attributes ORDER BY attribute_id", &[]).await?.iter().map(attribute_from_row).collect())
+    Ok(ex.query("SELECT attribute_id, name, default_value::float8 AS default_value, stackable, high_is_good FROM sde.dogma_attributes ORDER BY attribute_id", &[]).await?.iter().map(attribute_from_row).collect())
 }
 fn effect_from_row(row: &Row) -> EffectRow {
         EffectRow {

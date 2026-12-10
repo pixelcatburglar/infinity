@@ -96,7 +96,7 @@ async fn dispatch_update(s: &mut Scenario, alliance: i64, corp: i64, state: i32,
     };
     let kwargs = Value::None;
     let bind = Value::tuple([Value::Int(alliance), Value::Bool(true)]);
-    let call = Call { service: "allianceRegistry", method, args: &args, kwargs: &kwargs, bound: true, bind_params: Some(&bind) };
+    let call = Call { request: None, service: "allianceRegistry", method, args: &args, kwargs: &kwargs, bound: true, bind_params: Some(&bind) };
     dispatch(&mut s.f.client, &call).await.is_some_and(|r| r.is_ok())
 }
 

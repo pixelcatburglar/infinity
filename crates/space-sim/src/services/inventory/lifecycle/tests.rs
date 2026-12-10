@@ -69,7 +69,7 @@ async fn corporate_closure_refuses_foreign_descendant() {
     let charge_type = sde.types.iter().find(|row| row.category_id == Some(infinity_core::consts::CATEGORY_CHARGE)).unwrap().type_id;
     let hull = infinity_storage::dao::items::creation::rookie_ship(&db, hull_type, fixture.character, station, infinity_core::consts::FLAG_HANGAR).await.unwrap();
     let module = infinity_storage::dao::items::creation::rookie_ship(&db, module_type, fixture.character, hull, infinity_core::consts::FLAG_FITTING_FIRST).await.unwrap();
-    let reload = pending_reloads::insert(&db, fixture.character, hull, module, infinity_core::consts::FLAG_FITTING_FIRST, charge_type, 1, infinity_core::consts::FLAG_CARGO, foreign).await.unwrap();
+    let reload = pending_reloads::insert(&db, fixture.character, hull, module, infinity_core::consts::FLAG_FITTING_FIRST, charge_type, 1, infinity_core::consts::FLAG_CARGO, foreign, None).await.unwrap();
     let result = db.transaction(
         |tx, _: &mut ()| {
             let prepared = with_job.clone();

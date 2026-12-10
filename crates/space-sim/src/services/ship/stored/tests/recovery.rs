@@ -51,7 +51,7 @@ async fn launched_hull_survives_actor_replacement_without_duplicate_or_selection
 
     let kwargs = Value::None;
     let args = [Value::Int(owner)];
-    let call = Call { service: "charUnboundMgr", method: "SelectCharacterID", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+    let call = Call { request: None, service: "charUnboundMgr", method: "SelectCharacterID", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
     crate::services::dispatch(&mut b.f.client, &call).await.unwrap();
     b.f.world.observe(system, b.f.client.login.client_id, old, b.f.client.destiny_tx.clone()).await.unwrap();
     selected(&b, old).await;

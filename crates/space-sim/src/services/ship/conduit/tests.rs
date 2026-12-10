@@ -10,11 +10,11 @@ use infinity_wire::{conn::Conn, macho::{Packet, Address, cmd}};
 use std::sync::Arc;
 
 #[derive(Clone, Copy, PartialEq)]
-enum Outcome { Success, Busy, Fuel, Cancel, Zero }
+enum Outcome { Success, Busy, Fuel, Cancel, Zero, CarrierSuccess, CarrierFuel }
 
 async fn fleet_call(c: &mut Client, fleet: Option<i64>, method: &str, args: &[Value]) -> Value {
     let bind = fleet.map(Value::Int);
-    fleets::dispatch(c, &Call { service: "fleetObjectHandler", method, args, kwargs: &Value::None,
+    fleets::dispatch(c, &Call { request: None, service: "fleetObjectHandler", method, args, kwargs: &Value::None,
         bound: fleet.is_some(), bind_params: bind.as_ref() }).await.unwrap().unwrap()
 }
 async fn connect(db: &crate::db::Db, sde: &Arc<infinity_sde::Sde>, world: &Arc<space::World>, f: &fixture::ShipFixture, system: i64) -> (Client, Conn) {
@@ -77,21 +77,27 @@ async fn ordinary(peer: &mut Conn, account: i64) -> Vec<String> {
 }
 
 async fn scenario(industrial: bool, outcome: Outcome) {
+    let carrier = matches!(outcome, Outcome::CarrierSuccess | Outcome::CarrierFuel);
+    let outcome = match outcome { Outcome::CarrierSuccess => Outcome::Success, Outcome::CarrierFuel => Outcome::Fuel, other => other };
     crate::tests::init_config();
     let db = crate::db::Db::connect(&crate::tests::database::test_database()).await.unwrap();
     let sde = crate::tests::shared_sde(&db).await;
-    let portal = if industrial { 2 } else { 1 };
+    let portal = if carrier { 0 } else if industrial { 2 } else { 1 };
     let (portal_type, _, family, _) = PORTALS[portal];
-    let eligible = if industrial { ATTR_INDUSTRIAL_CONDUIT_ELIGIBLE } else { ATTR_BLACK_OPS_CONDUIT_ELIGIBLE };
+    let eligible = if carrier { ATTR_CARRIER_CONDUIT_ELIGIBLE }
+        else if industrial { ATTR_INDUSTRIAL_CONDUIT_ELIGIBLE } else { ATTR_BLACK_OPS_CONDUIT_ELIGIBLE };
     let hull = sde.types.iter().find(|t| t.published == Some(true) && t.category_id == Some(CATEGORY_SHIP)
         && t.attribute(ATTR_CONDUIT_FUEL_AMOUNT).is_some_and(|v| v > 0.0)
         && t.attribute(ATTR_CONDUIT_PASSENGERS).is_some_and(|v| v >= 2.0)
+        && t.attribute(ATTR_CONDUIT_PASSENGER_ATTRIBUTE).map_or(!carrier, |v| v == f64::from(eligible) || (!carrier && v == 0.0))
+        && (!carrier || t.attribute(ATTR_CAN_JUMP).is_some_and(|v| v > 0.0))
         && t.attribute(ATTR_JUMP_TARGET_BEACON_LIST).is_some_and(|list| {
             let ty = sde.types.get(family).unwrap();
             sde.typelists.contains(list as i64, family, ty.group_id, ty.category_id)
         })).expect("actual conduit hull").type_id;
     let passenger_type = sde.types.iter().find(|t| t.published == Some(true) && t.category_id == Some(CATEGORY_SHIP)
-        && t.attribute(eligible).is_some_and(|v| v > 0.0) && t.attribute(ATTR_JUMP_RANGE).unwrap_or(0.0) == 0.0).expect("eligible non-drive passenger").type_id;
+        && infinity_dogma::base_attribute(Some(t), sde.dogma.attribute(eligible), eligible) > 0.0
+        && t.attribute(ATTR_JUMP_RANGE).unwrap_or(0.0) == 0.0).expect("eligible non-drive passenger").type_id;
     let legal = |id| sde.map.system(id).is_some_and(|s| s.security.is_some_and(|v| v < 0.5) && s.region_id != Some(10000070)
         && s.x.is_some() && s.y.is_some() && s.z.is_some() && sde.map.celestials(id).any(|c| c.x.is_some() && c.y.is_some() && c.z.is_some())
         && (infinity_core::consts::KNOWN_SPACE_SYSTEM_START..infinity_core::consts::WORMHOLE_SYSTEM_START).contains(&id));
@@ -107,12 +113,22 @@ async fn scenario(industrial: bool, outcome: Outcome) {
     let world = space::World::new(db.clone(), sde.clone(), 0);
     let isotope = sde.types.attribute(hull, ATTR_JUMP_FUEL_TYPE).unwrap() as i32;
     let stock = if outcome == Outcome::Fuel { 1 } else { 100_000_000 };
-    let anchor = fixture::create_ship(&db, hull, ShipLocation::Space { system: origin }, &[
-        ShipItemSpec { type_id: portal_type, flag_id: FLAG_FITTING_FIRST, quantity: 1, singleton: true, online: true, attributes: &[] },
+    let mut anchor_items = vec![
         ShipItemSpec { type_id: isotope, flag_id: FLAG_CARGO, quantity: stock, singleton: false, online: false, attributes: &[] },
-    ]).await.unwrap();
+    ];
+    if !carrier {
+        anchor_items.push(ShipItemSpec { type_id: portal_type, flag_id: FLAG_FITTING_FIRST, quantity: 1, singleton: true, online: true, attributes: &[] });
+    }
+    let anchor = fixture::create_ship(&db, hull, ShipLocation::Space { system: origin }, &anchor_items).await.unwrap();
     for (attr, value) in [(ATTR_CAPACITOR_CAPACITY, 1e9), (ATTR_RECHARGE_RATE, 1e6), (ATTR_CPU_OUTPUT, 1e9), (ATTR_POWER_OUTPUT, 1e9), (ATTR_CONDUIT_PASSENGERS, 2.0)] {
         infinity_storage::dao::items::dogma::set_override(&db, anchor.ship, attr, value).await.unwrap();
+    }
+    if carrier {
+        // Neutralize the hull's passenger-count percentage bonuses so the
+        // two-seat fixture still exercises a willing passenger over its quota.
+        for (_, modifier) in sde.types.get(hull).unwrap().modifiers(&sde.dogma, ATTR_CONDUIT_PASSENGERS) {
+            infinity_storage::dao::items::dogma::set_override(&db, anchor.ship, modifier.modifying, 0.0).await.unwrap();
+        }
     }
     let mut travelers = Vec::new();
     for _ in 0..4 {
@@ -124,7 +140,7 @@ async fn scenario(industrial: bool, outcome: Outcome) {
     for (index, f) in travelers.iter().enumerate() {
         infinity_storage::dao::items::dogma::set_override(&db, f.ship, ATTR_JUMP_FATIGUE_MULTIPLIER, [0.25, 2.0, 1.0, 1.0][index]).await.unwrap();
     }
-    let generator = if industrial { 21096 } else { 28646 };
+    let generator = if industrial || carrier { 21096 } else { 28646 };
     let duration = sde.dogma.effect(EFFECT_CYNO_GENERATION).unwrap().duration_attribute_id.unwrap();
     let source_fuel = sde.types.attribute(generator, ATTR_CONSUMPTION_TYPE).unwrap() as i32;
     let mut source = effects_fixture::in_space(&db, &sde, generator, EFFECT_CYNO_GENERATION,
@@ -136,7 +152,7 @@ async fn scenario(industrial: bool, outcome: Outcome) {
     for (index, f) in std::iter::once(&anchor).chain(travelers.iter()).enumerate() {
         let kind = if index == 0 { hull } else { passenger_type };
         let x = fixture::space_arena_x(&sde, origin) + index as f64 * 100.0;
-        if index > 0 { infinity_storage::dao::items::combat::apply_loads(&db, f.ship, &[(f.items[0], FLAG_FITTING_FIRST, 210, 3, 0)]).await.unwrap(); }
+        if index > 0 { assert!(infinity_storage::dao::items::combat::apply_loads(&db, f.ship, &[(f.items[0], FLAG_FITTING_FIRST, 210, 3, 0, None)]).await.unwrap()); }
         effects_fixture::admit(&db, &world, origin, effects_fixture::ball(f.ship, kind, f.character, Some(f.character), x)).await;
         owned.push(connect(&db, &sde, &world, f, origin).await);
     }
@@ -170,6 +186,10 @@ async fn scenario(industrial: bool, outcome: Outcome) {
             assert!(world.after(dest, infinity_core::time::seconds_to_ms(profile.activate_seconds as f64 + 1.0)).await);
             item
         } else {
+            fixture::park_clear_for_depot(&world, &sde, dest, source.fixture.ship).await;
+            let point = world.ball(dest, source.fixture.ship).await.unwrap().pos;
+            assert!(super::super::transition_fixture::place_stopped(&world, dest, source.fixture.ship, point).await,
+                "the cyno source must be stationary at a collision-clear position");
             let name = effects_fixture::effect_name(&sde, EFFECT_CYNO_GENERATION);
             crate::services::effects::lifecycle::activate(&Identity::from_session(&source.client.session), &db, &world, &sde,
                 Some(dest), source.client.notify_tx.clone(), source.fixture.account, source.module, &name, None, 0, |_| Ok(())).await.unwrap();
@@ -193,6 +213,7 @@ async fn scenario(industrial: bool, outcome: Outcome) {
         };
         let anchor_ship = anchor.ship;
         let expected_bill = world.with(origin, move |s| s.resident_fit(anchor_ship, |fit, _| {
+            assert_eq!(fit.dogma.value(infinity_dogma::Key::Ship, ATTR_CONDUIT_PASSENGERS), 2.0, "fixture must retain a willing passenger beyond its effective quota");
             (distance * fit.dogma.value(infinity_dogma::Key::Ship, ATTR_CONDUIT_FUEL_AMOUNT)).trunc() as i64
         })).await.flatten().unwrap();
         let first = if industrial { field } else { source.fixture.character };
@@ -344,3 +365,10 @@ async fn conduit_accepted_worker_survives_real_caller_and_passenger_socket_cance
 #[tokio::test]
 #[ignore = "requires dedicated INFINITY_TEST_DATABASE_URL with SDE; run serially"]
 async fn conduit_zero_passengers_is_a_normal_anchor_jump() { scenario(false, Outcome::Zero).await; }
+
+#[tokio::test]
+#[ignore = "requires dedicated INFINITY_TEST_DATABASE_URL with SDE; run serially"]
+async fn carrier_conduit_without_bridge_preserves_original_owners_assets_and_optout() { scenario(false, Outcome::CarrierSuccess).await; }
+#[tokio::test]
+#[ignore = "requires dedicated INFINITY_TEST_DATABASE_URL with SDE; run serially"]
+async fn carrier_conduit_fuel_refusal_preserves_original_cohort_and_assets() { scenario(false, Outcome::CarrierFuel).await; }

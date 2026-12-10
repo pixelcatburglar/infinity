@@ -58,7 +58,7 @@ async fn automated_list_delivery_has_exact_notifications_and_no_sender_copy() {
     let recipient = fixture::create(&db).await.unwrap();
     let test_db = db.clone();
     let result = tokio::spawn(async move {
-        let list = infinity_storage::dao::mailing_lists::create(&test_db, &format!("automated{}", owner.character), "automated", owner.character, 1, 1, 0).await.unwrap();
+        let list = infinity_storage::dao::mailing_lists::create(&test_db, &format!("automated{}", owner.character), "automated", owner.character, 1, 1, infinity_core::isk::IskAmount::ZERO, 0).await.unwrap();
         let input = Arc::new(Delivery { sender: list.list_id, to_chars: vec![recipient.character], to_list: Some(list.list_id), to_corp: None, title: "welcome".into(), body: "body".into(), sent: 1, recipients: vec![owner.character, recipient.character, recipient.character], automated: true });
         let (id, entries) = test_db.transaction(
             |tx, outbox: &mut Outbox| { let input = Arc::clone(&input); Box::pin(async move { deliver(tx, outbox, &input).await }) },

@@ -37,7 +37,7 @@ async fn overdue_personal_bid_reprice_is_refused_without_effects() {
         test_db.execute("UPDATE game.characters SET balance=10000000 WHERE character_id=$1", &[&pilot.character]).await.unwrap();
         let kwargs = Value::Dict(vec![]);
         let args = [Value::Int(station_id), Value::Int(i64::from(type_id)), Value::Float(100000.0), Value::Int(1), Value::Int(-1), Value::Int(1), Value::Int(1), Value::Bool(false), Value::None];
-        let place = Call { service: "marketProxy", method: "PlaceBuyOrder", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+        let place = Call { request: None, service: "marketProxy", method: "PlaceBuyOrder", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
         market::dispatch(&mut c, &place).await.expect("market dispatch").expect("place personal bid");
         let order = test_db.query_one("SELECT order_id FROM game.market_orders WHERE char_id=$1 AND bid", &[&pilot.character]).await.unwrap().get::<_, i64>("order_id");
         let captured_now = filetime_now();
@@ -49,7 +49,7 @@ async fn overdue_personal_bid_reprice_is_refused_without_effects() {
         let before = snapshot(&test_db, pilot.character).await;
         let (sender, mut notices) = tokio::sync::mpsc::unbounded_channel();
         c.world.register_pilot(pilot.character, sender);
-        let modify = Call { service: "marketProxy", method: "ModifyCharOrder", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+        let modify = Call { request: None, service: "marketProxy", method: "ModifyCharOrder", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
         let response = market::dispatch(&mut c, &modify).await.expect("market dispatch");
         let after = snapshot(&test_db, pilot.character).await;
         let notice = notices.try_recv();

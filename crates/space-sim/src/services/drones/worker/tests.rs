@@ -107,7 +107,7 @@ async fn phase_without_input_changes_keeps_fit_revision_and_condition() {
         let before_inputs = f.world.with(system, capture.clone()).await.flatten().expect("resident drone fit").unwrap();
         let kwargs = Value::Dict(vec![]);
         let args = [Value::str(format!("/dogma {id} {ATTR_MAX_RANGE} 42.0"))];
-        let command = infinity_service::call::Call { service: "slash", method: "SlashCmd", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+        let command = infinity_service::call::Call { request: None, service: "slash", method: "SlashCmd", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
         crate::services::slash::dispatch(&mut f.client, &command).await.expect("slash dispatch").ok().expect("dogma command");
         let after_inputs = f.world.with(system, capture).await.flatten().expect("resident drone fit").unwrap();
         let turret = |inputs: &crate::services::effects::parameters::SourceInputs| match inputs { crate::services::effects::parameters::SourceInputs::Turret(inputs) => inputs.parameters, _ => unreachable!("turret drone") };
@@ -240,7 +240,7 @@ async fn delayed_worker_repair_retains_actor_admitted_source() {
         f.client.login.role = infinity_core::consts::GM_ROLES;
         let kwargs = Value::Dict(vec![]);
         let args = [Value::str(format!("/dogma {id} {} 5.0", ATTR_ARMOR_DAMAGE_AMOUNT))];
-        let command = infinity_service::call::Call { service: "slash", method: "SlashCmd",
+        let command = infinity_service::call::Call { request: None, service: "slash", method: "SlashCmd",
             args: &args, kwargs: &kwargs, bound: false, bind_params: None };
         crate::services::slash::dispatch(&mut f.client, &command).await.expect("slash dispatch").ok().expect("dogma command");
         let end = f.world.with(system, move |s| {

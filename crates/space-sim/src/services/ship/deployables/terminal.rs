@@ -312,6 +312,7 @@ async fn cleared_cut(
         super::KIND_DISRUPTOR => state.phase == super::PHASE_UNANCHORED,
         super::KIND_DEPOT | super::KIND_TRACTOR => matches!(state.phase.as_str(), super::PHASE_DEPLOYING | super::PHASE_ACTIVE | super::PHASE_REINFORCED),
         super::KIND_CYNO => fact.terminal_kind != SCOOP && matches!(state.phase.as_str(), super::PHASE_DEPLOYING | super::PHASE_ACTIVE),
+        kind if super::remaining_kind(kind) => fact.terminal_kind != SCOOP && matches!(state.phase.as_str(), super::PHASE_DEPLOYING | super::PHASE_ACTIVE),
         _ => false,
     };
     if !phase_ok { return Ok(None); }
@@ -412,7 +413,7 @@ pub(crate) async fn prepare(
             if admission_committed(tx, &reservation.fact, state.as_ref()).await? { return Ok(Disposition::Committed); }
             if !subtree.contains(&reservation.fact.item_id) { return Err(if removal { unknown() } else { refused() }); }
             let row = state.ok_or_else(unknown)?;
-            if row.kind == super::KIND_CYNO && !removal { return Err(refused()); }
+            if (row.kind == super::KIND_CYNO || super::remaining_kind(&row.kind)) && !removal { return Err(refused()); }
             if inventory::descendants(tx, &[reservation.fact.item_id]).await.map_err(db_err)? != subtree
                 || inventory::has_clone_child(tx, &subtree).await.map_err(db_err)? { return Err(if removal { unknown() } else { refused() }); }
             let item = load_items(tx, &sde, ItemQuery::Id(reservation.fact.item_id)).await.map_err(db_err)?.into_iter().next().ok_or_else(refused)?;
@@ -527,7 +528,7 @@ pub(super) async fn execute_in(
     if receipt_committed(tx, fact, state.as_ref()).await? { return Ok(Disposition::Committed); }
     if !subtree.contains(&fact.item_id) { return Err(unknown()); }
     let Some(row) = state else { return Err(unknown()) };
-    if row.kind == super::KIND_CYNO && !removal { return Err(refused()); }
+    if (row.kind == super::KIND_CYNO || super::remaining_kind(&row.kind)) && !removal { return Err(refused()); }
     let pending = PendingTerminal { format_version: fact.format_version, fact: fact.clone(), phase: row.phase.clone(), expires_at: row.expires_at };
     if !prepared_source(&row, &pending, attempt.expected_epoch) { return Err(unknown()); }
     if fact.terminal_kind == EXPIRED && (fact.expected_expires_at != Some(row.expires_at) || filetime_now() < row.expires_at) { return Err(unknown()); }
@@ -564,7 +565,7 @@ pub(super) async fn execute_in(
         if fact.terminal_kind == DESTROYED {
             if let Some(report) = &fact.report {
                 report.write_in(tx, outbox, sde, fact.source_location_id, fact.source_owner_id,
-                    fact.item_id, item.type_id, fact.occurred_at).await?;
+                    fact.item_id, item.type_id, &Vec::new(), fact.occurred_at).await?;
             }
         }
         return Ok(Disposition::Committed);
@@ -667,6 +668,7 @@ pub(crate) async fn abort_pending(db: &crate::db::Db, sde: &Arc<infinity_sde::Sd
                 super::KIND_DISRUPTOR => row.phase == super::PHASE_UNANCHORED,
                 super::KIND_DEPOT | super::KIND_TRACTOR => matches!(row.phase.as_str(), super::PHASE_DEPLOYING | super::PHASE_ACTIVE | super::PHASE_REINFORCED),
                 super::KIND_CYNO => attempt.fact.terminal_kind != SCOOP && matches!(row.phase.as_str(), super::PHASE_DEPLOYING | super::PHASE_ACTIVE),
+                kind if super::remaining_kind(kind) => attempt.fact.terminal_kind != SCOOP && matches!(row.phase.as_str(), super::PHASE_DEPLOYING | super::PHASE_ACTIVE),
                 _ => false,
             };
             if row.item_id != attempt.fact.item_id || row.deployment_id != attempt.fact.deployment_id

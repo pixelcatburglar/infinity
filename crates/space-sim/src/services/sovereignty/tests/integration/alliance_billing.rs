@@ -29,6 +29,11 @@ pub(super) async fn run(f: &Fixture) {
     assert!(alliances::alliance(&r.db, ids.alliances[0]).await.unwrap().unwrap().deleted);
     assert!(systems::for_alliance(&r.db, ids.alliances[0]).await.unwrap().is_empty());
     assert!(policy::read(&r.db, ids.alliances[0]).await.unwrap().is_none());
+    tokio::time::timeout(std::time::Duration::from_secs(5),
+        crate::services::sovereignty::windows::freeze(r, ids.alliances[0], filetime_now()))
+        .await.expect("retired alliance window job must finish").unwrap();
+    assert!(policy::read(&r.db, ids.alliances[0]).await.unwrap().is_none());
+    assert!(infinity_storage::dao::jobs::lock_job(&r.db, &crate::services::sovereignty::windows::id(ids.alliances[0])).await.unwrap().is_none());
     assert!(infinity_storage::dao::jobs::lock_job(&r.db, &job).await.unwrap().is_none());
     for (hub, system) in [(first, ids.systems[0]), (second, ids.systems[1])] {
         let rows = structures::snapshots(&r.db, Some(system), None).await.unwrap();

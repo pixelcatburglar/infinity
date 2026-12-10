@@ -1,5 +1,5 @@
 //! Calendar proxy for `eve/client/script/ui/services/eveCalendarsvc.py`.
-//! Reads `game.calendar_events` and `game.calendar_responses`; alliance events are unsupported.
+//! Reads calendar rows through current organization membership; no captured member snapshots.
 use super::*;
 
 pub(super) async fn dispatch<C: TransactionContext<R::Outbox>, R: CommunicationRuntime>(c: &Context<'_, C, R>, call: &Call<'_>) -> Option<CallResult> {
@@ -19,10 +19,14 @@ pub(super) async fn dispatch<C: TransactionContext<R::Outbox>, R: CommunicationR
                 Err(e) => Err(db_err(e)),
             }
         }
-        "GetEventDetails" => match dao::details(c.db, infinity_service::call::arg_int(call, 0)).await {
+        "GetEventDetails" => {
+            let event = infinity_service::call::arg_int(call, 0);
+            if let Err(error) = access::visible(c.db, event, c.session.int("charid").unwrap_or(0), Some(infinity_service::call::arg_int(call, 1))).await { return Some(Err(error)); }
+            match dao::details(c.db, event).await {
             Ok(Some(r)) => Ok(keyval([("eventID", Value::Int(infinity_service::call::arg_int(call, 0))), ("eventText", Value::unicode(r.description)), ("creatorID", Value::Int(r.creator_id)), ("ownerID", Value::Int(r.owner_id))])),
             Ok(None) => Ok(Value::None),
             Err(e) => Err(db_err(e)),
+            }
         },
         _ => return None,
     })

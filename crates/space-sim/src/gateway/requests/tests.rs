@@ -33,7 +33,7 @@ async fn invalid_payload_does_not_expose_diagnostics() {
 #[test]
 fn refusals_return_safe_status_and_no_payload() {
     let name = "eve_public.character.skill.plan.DeleteRequest";
-    for (code, expected) in [(FailureCode::BadRequest, 400), (FailureCode::Unauthorized, 401), (FailureCode::NotImplemented, 501)] {
+    for (code, expected) in [(FailureCode::BadRequest, 400), (FailureCode::Unauthorized, 401), (FailureCode::Conflict, 409), (FailureCode::NotImplemented, 501)] {
         let mut response = Response::default();
         apply_error(&mut response, name, GatewayError::refusal(code));
         assert_eq!(response.status_code, expected);
@@ -47,6 +47,7 @@ fn status_text_tokens_are_nonempty_ascii() {
     for (code, token) in [
         (FailureCode::BadRequest, "BAD_REQUEST"), (FailureCode::Unauthorized, "UNAUTHORIZED"),
         (FailureCode::Forbidden, "FORBIDDEN"), (FailureCode::NotFound, "NOT_FOUND"),
+        (FailureCode::Conflict, "CONFLICT"),
         (FailureCode::PreconditionFailed, "PRECONDITION_FAILED"), (FailureCode::NotImplemented, "NOT_IMPLEMENTED"),
         (FailureCode::Internal, "INTERNAL_ERROR"),
     ] {
@@ -133,7 +134,7 @@ async fn forged_character_ownership_never_binds_notice_stream() {
     let character: i64 = gateway.db.query_one("INSERT INTO game.characters (user_id, name, race_id, bloodline_id, gender_id, corporation_id) VALUES ($1, 'gateway-test-' || nextval('game.characters_character_id_seq')::text, 1, 1, 1, 1) RETURNING character_id", &[&account]).await.unwrap().get("character_id");
     let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
     gateway.world.register_pilot(character, tx);
-    gateway.world.set_online_session(character, Some(infinity_core::session::OnlineSession {
+    gateway.world.set_online_session(character, Some(infinity_core::session::OnlineSession { corp_account_key: None,
         character_id: character, user_id: Some(account), session_id: 1, ship_id: None, station_id: None,
         system_id: None, corporation_id: None, alliance_id: None, faction_id: None, fleet_id: None, role: 0, corporation_role: 0,
     }));
@@ -244,4 +245,31 @@ async fn unsupported_actions_are_refused_with_client_safe_failures() {
         assert_eq!(decoded.get_field_by_name("unspecified_error").and_then(|v| v.as_bool()), Some(true), "{name}");
         assert!(!decoded.has_field_by_name("closed"), "{name}");
     }
+}
+
+#[test]
+fn achievement_failures_keep_status_and_expected_response_type() {
+    let name = "eve_public.achievement.api.GetRequest";
+    for code in [FailureCode::BadRequest, FailureCode::Unauthorized, FailureCode::Forbidden, FailureCode::NotFound, FailureCode::Conflict, FailureCode::Gone] {
+        let mut response = Response::default();
+        apply_error(&mut response, name, GatewayError::refusal(code));
+        assert_eq!(response.status_code, code.status());
+        assert_eq!(response.status_message, code.status_text());
+        let payload = response.payload.unwrap();
+        assert_eq!(payload.type_url, "type.googleapis.com/eve_public.achievement.api.GetResponse");
+        assert!(payload.value.is_empty());
+    }
+    for error in [
+        GatewayError::Internal(anyhow::anyhow!("private diagnostic")),
+        GatewayError::Database(infinity_storage::Error::Pool(deadpool_postgres::PoolError::Closed)),
+    ] {
+        let mut response = Response::default();
+        apply_error(&mut response, name, error);
+        assert_eq!(response.status_code, 500);
+        assert_eq!(response.status_message, "INTERNAL_ERROR");
+        assert!(response.payload.is_some());
+    }
+    let mut checkpoint = Response::default();
+    apply_error(&mut checkpoint, "eve_public.achievement.definition.api.cdn.GetLatestRequest", GatewayError::refusal(FailureCode::Unauthorized));
+    assert!(checkpoint.payload.is_none(), "CDN checkpoint error contract is unchanged");
 }

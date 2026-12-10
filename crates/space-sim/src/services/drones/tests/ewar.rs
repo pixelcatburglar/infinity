@@ -22,7 +22,7 @@ async fn catch_scenario(future: impl Future<Output = Result<()>>) -> std::thread
 async fn lock(f: &mut Fixture, owner: i64, target: i64) -> Result<()> {
     let args = [Value::Int(target)];
     let kwargs = Value::None;
-    let call = Call { service: "dogmaIM", method: "AddTarget", args: &args, kwargs: &kwargs, bound: true, bind_params: None };
+    let call = Call { request: None, service: "dogmaIM", method: "AddTarget", args: &args, kwargs: &kwargs, bound: true, bind_params: None };
     crate::services::dogma::dispatch(&mut f.client, &call).await.map_err(error)?;
     tokio::time::timeout(Duration::from_secs(30), async {
         while !combat::targeting_charges::targets_of(owner).contains(&target) {

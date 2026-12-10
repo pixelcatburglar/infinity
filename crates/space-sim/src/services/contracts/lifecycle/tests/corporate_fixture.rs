@@ -50,19 +50,12 @@ pub(super) async fn fingerprint(db: &Db, c: Corp) -> String {
 }
 
 pub(super) async fn cleanup(db: &Db, c: Corp) {
-    db.transaction(|tx, _: &mut ()| Box::pin(async move {
-        fixture::cleanup_progress(tx, &[c.id], &[]).await
-    }), |(), ()| async move { Ok(()) }).await.unwrap();
     db.execute("DELETE FROM game.contract_bids WHERE contract_id IN (SELECT contract_id FROM game.contracts WHERE issuer_corp_id=$1 OR acceptor_id=$1)", &[&c.id]).await.unwrap();
     db.execute("DELETE FROM game.contract_items WHERE contract_id IN (SELECT contract_id FROM game.contracts WHERE issuer_corp_id=$1 OR acceptor_id=$1)", &[&c.id]).await.unwrap();
     db.execute("DELETE FROM game.contracts WHERE issuer_corp_id=$1 OR acceptor_id=$1", &[&c.id]).await.unwrap();
     db.execute("DELETE FROM game.blueprints WHERE item_id IN (SELECT item_id FROM game.items WHERE owner_id=ANY($1))", &[&vec![c.id, c.actor.character, c.ceo.character]]).await.unwrap();
-    db.execute("DELETE FROM game.offices WHERE office_id=$1", &[&c.office]).await.unwrap();
     db.execute("DELETE FROM game.industry_jobs WHERE installer_id=ANY($1)", &[&vec![c.actor.character, c.ceo.character]]).await.unwrap();
-    db.execute("DELETE FROM game.items WHERE owner_id=$1", &[&c.id]).await.unwrap();
-    db.execute("DELETE FROM game.corp_wallets WHERE corporation_id=$1", &[&c.id]).await.unwrap();
-    db.execute("UPDATE game.characters SET corporation_id=1 WHERE character_id=ANY($1)", &[&vec![c.actor.character, c.ceo.character]]).await.unwrap();
-    db.execute("DELETE FROM game.corporations WHERE corporation_id=$1", &[&c.id]).await.unwrap();
+    fixture::cleanup_corporation(db, c.id, &[c.actor.character, c.ceo.character], c.office).await.unwrap();
     fixture::cleanup(db, c.actor).await.unwrap();
     fixture::cleanup(db, c.ceo).await.unwrap();
 }

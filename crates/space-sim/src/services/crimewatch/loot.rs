@@ -7,6 +7,9 @@
 //! the frozen owner/corporation/fleet team the producer captured. Abandonment
 //! is irreversible, changes only the flag and revision, never item owner or
 //! contents, and carries no theft consequence.
+//! A deduplicated mixed batch reserves the pilot/session and all scene roots
+//! before one sorted-lock durable transaction; transient flags and every slim
+//! publish only after COMMIT. Any refused target leaves the whole batch intact.
 
 use super::{control::SafetyLevel, safety::{Assessment, Consequence}, state}; use infinity_service::call::CallError;
 use infinity_core::time::filetime_now;
@@ -18,7 +21,6 @@ use crate::space::World;
 use infinity_core::{consts::{GROUP_CARGO_CONTAINER, GROUP_WRECK, LOOT_RIGHTS_GROUPS, WORMHOLE_SYSTEM_END, WORMHOLE_SYSTEM_START}, messages};
 use marshal::Value;
 use std::sync::Arc;
-use crate::space::system::npc_wrecks::NpcWreckAbandon;
 
 /// Client `inventorycommon/const.py:maxSystemItem`; `idCheckers.IsNPC`'s
 /// lower bound and `IsSystem`'s upper bound.
@@ -189,124 +191,87 @@ pub(crate) fn rights_value(rights: &LootRights) -> Value {
 fn denied() -> CallError { notify_error(messages::ITEM_NOT_AT_ORIGINAL_LOCATION) }
 fn busy() -> CallError { notify_error(messages::fitting::CHARGES_SETTLING) }
 
-/// `beyonce.CmdAbandonLoot([itemIDs])`: each named root is a transient or
-/// persistent loot root in the caller's current scene. A root the caller
-/// has rights over becomes abandoned; an already-abandoned root is an
-/// idempotent no-op, and a stale, planetary or unauthorized root refuses.
-/// A mixed list completes its permitted entries one at a time; there is no
-/// cross-persistence atomicity.
+/// `beyonce.CmdAbandonLoot([itemIDs])`: reserve the complete scene authority,
+/// validate every durable root under sorted locks, then commit before changing
+/// any transient rights or publishing any slim. Duplicate IDs are idempotent.
 pub(crate) async fn abandon(
-    identity: &Identity, db: &Db, world: &Arc<World>, sde: &Arc<Sde>, ids: Vec<i64>,
+    identity: &Identity, expected_session: i64, db: &Db, world: &Arc<World>, sde: &Arc<Sde>, mut ids: Vec<i64>,
 ) -> Result<(), CallError> {
-    let Some(system) = identity.system_id else { return Err(denied()) };
-    for id in ids {
-        match world.with(system, { let identity = *identity; move |s| s.abandon_npc_wreck(&identity, id) }).await {
-            Some(NpcWreckAbandon::Done) | Some(NpcWreckAbandon::Already) => continue,
-            Some(NpcWreckAbandon::Denied) => return Err(denied()),
-            Some(NpcWreckAbandon::Busy) => return Err(busy()),
-            Some(NpcWreckAbandon::Absent) | None => abandon_persistent(db, world, sde, identity, system, id).await?,
-        }
-    }
-    Ok(())
+    ids.sort_unstable();
+    ids.dedup();
+    if ids.is_empty() { return Err(denied()); }
+    // The admitted worker owns the reservations through COMMIT and publication,
+    // even if the requesting connection disappears.
+    let (identity, db, world, sde) = (*identity, db.clone(), world.clone(), sde.clone());
+    super::law::owned(abandon_batch(identity, expected_session, db, world, sde, ids)).await
 }
 
-/// One persistent root's abandon transaction: the root row is locked and
-/// re-read inside the transaction, its system location must match the
-/// caller's current scene, the group and planetary exclusions rechecked,
-/// and the same rights predicate evaluated before the guarded revision
-/// update publishes the new slim. A legacy root without metadata inserts
-/// only the real abandoned fact under its item owner.
-async fn abandon_persistent(
-    db: &Db, world: &Arc<World>, sde: &Arc<Sde>, identity: &Identity, system: i64, id: i64,
+async fn abandon_batch(
+    identity: Identity, expected_session: i64, db: Db, world: Arc<World>, sde: Arc<Sde>, ids: Vec<i64>,
 ) -> Result<(), CallError> {
-    // The caller's scene presence and the root's identity are actor facts,
-    // not an ID guess: the system is loaded on demand, then one actor turn
-    // proves visibility, captures the root's ball incarnation and reads the
-    // resident-law scalar under the read side of the same law fence a rare
-    // organization write must take to install new law; a docked caller, a
-    // remote system and a non-root ball all fail before any row is locked.
-    if world.system(system).await.is_err() { return Err(denied()) }
-    let caller = caller(sde, identity);
-    // The deterministic rights branches admit first on the same row the
-    // locked transaction re-reads: an already-authorized caller never pays
-    // the resident-law visit and is never blocked by an unrelated friendly-
-    // fire failure.
-    let Some(fresh) = dao::root(db, id).await.map_err(db_err)? else { return Err(denied()) };
-    if fresh.location_id != system { return Err(denied()) }
-    let group = sde.types.get(fresh.type_id).and_then(|ty| ty.group_id).unwrap_or(0);
-    if !is_loot_root_group(group) || fresh.type_id == TYPE_PLANETARY_LAUNCH_CONTAINER { return Err(denied()) }
-    let needs_orgs = !has_rights(&caller, fresh.owner_id, fresh.rights.as_ref().map(|stored| &stored.rights), false);
-    let _law = super::law::LawCold::acquire(world).await;
-    // The same authority a resident actor evaluates: visibility, the root
-    // ball's exact incarnation token, and, only when the deterministic
-    // branches deny, the ball's slim organizations plus the caller's
-    // resident law, all in this single actor turn; the committed publish
-    // re-verifies the token, so a departed or replaced ball never carries
-    // a value committed against the old scene.
-    let (present, token, orgs) = {
-        let now = filetime_now();
-        world.with(system, { let char_id = identity.char_id; move |s| (
-            s.visible_to(char_id, id),
-            s.capture_ball(id),
-            if needs_orgs { Some(s.loot_orgs(char_id, id, now)) } else { None },
-        )}).await.unwrap_or((false, None, None))
-    };
-    if !present { return Err(denied()) }
-    let Some(token) = token else { return Err(denied()) };
-    let orgs = orgs.transpose()?;
-    let sde_tx = sde.clone();
-    let world_tx = world.clone();
+    let (Some(system), Some(ship)) = (identity.system_id, identity.ship_id) else { return Err(denied()); };
+    if identity.station_id.is_some() { return Err(denied()); }
+    let _ship = world.lock_ship(ship).await;
+    let _law = super::law::LawCold::acquire(&world).await;
+    let batch = world.with(system, move |s| s.reserve_loot_abandon(identity, expected_session, &ids))
+        .await.ok_or_else(denied)??;
+    let persistent: Vec<_> = batch.roots.iter().filter(|root| !root.transient).map(|root| root.id).collect();
+    let caller = caller(&sde, &identity);
+    let batch = Arc::new(batch);
+    let admission = batch.clone();
+    if !world.with(system, move |s| admission.current(s)).await.unwrap_or(false) { return Err(busy()); }
+    let tx_batch = batch.clone();
+    let publish_world = world.clone();
     db.transaction(
         move |tx, _: &mut Outbox<()>| {
-            let sde = sde_tx.clone();
+            let (sde, batch, persistent) = (sde.clone(), tx_batch.clone(), persistent.clone());
             Box::pin(async move {
-                let Some(root) = dao::root(tx, id).await.map_err(db_err)? else { return Err(denied()) };
-                // The named root must be in the caller's own scene: a remote
-                // system or another scene's root can never be abandoned here.
-                if root.location_id != system { return Err(denied()) }
-                let group = sde.types.get(root.type_id).and_then(|ty| ty.group_id).unwrap_or(0);
-                if !is_loot_root_group(group) || root.type_id == TYPE_PLANETARY_LAUNCH_CONTAINER { return Err(denied()) }
-                let allowed = if has_rights(&caller, root.owner_id, root.rights.as_ref().map(|stored| &stored.rights), false) {
-                    true
-                } else {
-                    // The locked verdict needs the resolved authority; a
-                    // rights row that changed since the fast-path read is
-                    // busy, never a fabricated refusal.
-                    let Some(orgs) = orgs else { return Err(busy()) };
-                    let now = filetime_now();
-                    let system_security = sde.map.system(system).and_then(|row| row.security).unwrap_or(0.0);
-                    let freely = freely_attackable(root.owner_id, &caller, &orgs, system_security, resident_security(root.owner_id), now);
-                    has_rights(&caller, root.owner_id, root.rights.as_ref().map(|stored| &stored.rights), freely)
-                };
-                if !allowed { return Err(denied()) }
-                if root.rights.as_ref().is_some_and(|stored| stored.rights.abandoned) { return Ok(None) }
-                let expected = root.rights.as_ref().map(|stored| stored.revision).unwrap_or(0);
-                match dao::abandon(tx, id, expected).await.map_err(db_err)? {
-                    Some(stored) => Ok(Some(rights_value(&stored.rights))),
-                    None => match dao::get(tx, id).await.map_err(db_err)? {
-                        Some(stored) if stored.rights.abandoned => Ok(None),
-                        Some(_) => Err(busy()),
-                        None => {
-                            // Legacy root: only the real abandoned fact is new;
-                            // the factual item owner carries the row.
-                            let rights = LootRights { owner: root.owner_id, corporation: None, fleet: None, abandoned: true };
-                            dao::insert(tx, id, &rights).await.map_err(db_err)?;
-                            Ok(Some(rights_value(&rights)))
-                        }
-                    },
+                if !infinity_storage::dao::characters::ship::lock_location(tx, identity.char_id, None, ship, None, system)
+                    .await.map_err(db_err)? { return Err(denied()); }
+                let roots = dao::roots_for_update(tx, &persistent).await.map_err(db_err)?;
+                if roots.len() != persistent.len() { return Err(denied()); }
+                if !infinity_storage::dao::items::reservations::reserved(tx, &persistent).await.map_err(db_err)?.is_empty()
+                    || infinity_storage::dao::items::corporation_locks::reserved(tx, &persistent, None).await.map_err(db_err)? {
+                    return Err(busy());
                 }
+                let lifecycle = infinity_storage::dao::items::persistent_debris::by_roots(tx, &persistent).await.map_err(db_err)?;
+                let now = filetime_now();
+                let security = sde.map.system(system).and_then(|row| row.security).unwrap_or(0.0);
+                // Validate the entire set before its first write.
+                for root in &roots {
+                    let captured = &batch.roots[batch.roots.binary_search_by_key(&root.item_id, |root| root.id).map_err(|_| denied())?];
+                    if root.location_id != system || root.type_id != captured.type_id || root.owner_id != captured.owner
+                        || lifecycle.get(&root.item_id).is_some_and(|meta| meta.expires_at <= now) { return Err(denied()); }
+                    let rights = root.rights.as_ref().map(|stored| &stored.rights);
+                    if !has_rights(&caller, root.owner_id, rights, false) {
+                        let orgs = captured.orgs.as_ref().ok_or_else(busy)?;
+                        let freely = freely_attackable(root.owner_id, &caller, orgs, security, resident_security(root.owner_id), now);
+                        if !has_rights(&caller, root.owner_id, rights, freely) { return Err(denied()); }
+                    }
+                }
+                let mut changed = Vec::new();
+                for root in roots {
+                    if root.rights.as_ref().is_some_and(|stored| stored.rights.abandoned) { continue; }
+                    let rights = match root.rights {
+                        Some(stored) => dao::abandon(tx, root.item_id, stored.revision).await.map_err(db_err)?
+                            .ok_or_else(busy)?.rights,
+                        None => {
+                            let rights = LootRights { owner: root.owner_id, corporation: None, fleet: None, abandoned: true };
+                            dao::insert(tx, root.item_id, &rights).await.map_err(db_err)?;
+                            rights
+                        }
+                    };
+                    changed.push((root.item_id, rights));
+                }
+                Ok(changed)
             })
         },
-        move |value, _| async move {
-            if let Some(value) = &value {
-                world_tx.post(system, { let value = value.clone(); move |s| {
-                    if s.ball_token_current(token) { s.publish_slim_field(id, "lootRights", Some(value)); }
-                }});
-            }
-            Ok::<Option<Value>, CallError>(value)
+        move |changed, _| async move {
+            publish_world.with(system, move |s| batch.publish(s, changed)).await
+                .ok_or_else(|| CallError::Internal(anyhow::anyhow!("loot abandonment actor stopped")))?;
+            Ok::<(), CallError>(())
         },
-    ).await?;
-    Ok(())
+    ).await
 }
 
 #[cfg(all(test, feature = "tests-combat"))]

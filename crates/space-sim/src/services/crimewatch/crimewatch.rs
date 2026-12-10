@@ -67,6 +67,15 @@ pub(super) async fn dispatch(c: &mut Client, call: &Call<'_>) -> Option<CallResu
     let int = |i: usize| call.args.get(i).and_then(|v| v.as_int());
     Some(match call.method {
         "GetClientStates" => client_states(c).await,
+        "StartDuelChallenge" => match call.args {
+            [Value::Int(target)] if call.bound => duels::start(c, *target).await,
+            _ => Err(infinity_service::call::notify_error(messages::crimewatch::DUEL_UNAVAILABLE)),
+        },
+        "RespondToDuelChallenge" => match call.args {
+            [Value::Int(source), Value::Int(expires), Value::Bool(accept)] if call.bound =>
+                duels::respond(c, *source, *expires, *accept).await,
+            _ => Err(infinity_service::call::notify_error(messages::crimewatch::DUEL_UNAVAILABLE)),
+        },
         "SetSafetyLevel" => {
             // crimewatchSvc.SetSafetyLevel sends exactly one integer enum;
             // bools, floats and wrong arities are refused, not coerced.

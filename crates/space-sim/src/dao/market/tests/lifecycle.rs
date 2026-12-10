@@ -11,7 +11,7 @@ fn request(o: &Order, price: f64) -> [Value; 9] {
 }
 async fn rpc(c: &mut crate::client::Client, method: &str, args: &[Value]) -> infinity_service::call::CallResult {
     let kwargs = Value::None;
-    services::dispatch(c, &infinity_service::call::Call { service: "marketProxy", method, args, kwargs: &kwargs, bound: false, bind_params: None }).await
+    services::dispatch(c, &infinity_service::call::Call { request: None, service: "marketProxy", method, args, kwargs: &kwargs, bound: false, bind_params: None }).await
 }
 fn buy(at: Station, price: f64, quantity: i64) -> BuyRequest {
     BuyRequest { station_id: at.id, type_id: i64::from(TYPE_PLEX), price, quantity, range: -1, min_volume: 1, duration: 30, expected_brokers_fee: None }

@@ -15,12 +15,17 @@ pub(crate) async fn read_one(resources: &Resources, user: i64, character: i64, i
     business::read_one(&context(resources), user, character, id, at).await
 }
 pub(super) async fn load_current_authorized(resources: &Resources, user: i64, character: i64, at: i64, bounds: &periods::Bounds, pins: HashMap<(String, String), PinnedPolicy>) -> Result<Vec<GoalView>, Error> {
+    if !resources.config.enabled
+        && (periods::get(&resources.db, character, "day", bounds.day_start).await?.is_none()
+            || periods::get(&resources.db, character, "month", bounds.month_start).await?.is_none()) {
+        return Ok(Vec::new());
+    }
     business::load_current_authorized(&context(resources), user, character, at, bounds, pins).await
 }
 pub(crate) async fn current(resources: &Resources, identity: &Identity, user: i64, at: i64) -> Result<Vec<GoalView>, Error> {
     let outcome = assignment::ensure_at(resources, user, identity.char_id, at, true).await?;
     if let Some(views) = outcome.current { return Ok(views); }
-    if outcome.day.is_none() || outcome.month.is_none() { return Err(Error::Unavailable); }
+    if resources.config.enabled && (outcome.day.is_none() || outcome.month.is_none()) { return Err(Error::Unavailable); }
     load_current_authorized(resources, user, identity.char_id, at, &outcome.bounds, outcome.pins).await
 }
 pub(crate) async fn get(resources: &Resources, identity: &Identity, user: i64, id: &str, at: i64) -> Result<GoalView, Error> {

@@ -395,10 +395,11 @@ pub(crate) async fn acknowledge(world: &World, token: u64, scope: &crate::space:
 /// One corporation row's alliance and friendly-fire legality from a single
 /// read: an NPC corporation carries neither; a missing or deleted player
 /// corporation stays Unavailable rather than inventing a flag.
-async fn proved_corp(ex: &(impl infinity_storage::Executor + ?Sized), corporation: i64) -> Result<(Option<i64>, bool), CallError> {
-    if !infinity_service::corporation::is_player_corp(corporation) { return Ok((None, false)); }
+async fn proved_corp(ex: &(impl infinity_storage::Executor + ?Sized), corporation: i64) -> Result<(Option<i64>, infinity_storage::dao::corporations::aggression::Settings), CallError> {
+    if !infinity_service::corporation::is_player_corp(corporation) { return Ok((None, Default::default())); }
     let Some(row) = infinity_storage::dao::corporations::registry::corporation(ex, corporation).await.map_err(db_err)?.filter(|row| !row.deleted) else { return Err(unavailable()); };
-    Ok((row.alliance_id, row.friendly_fire))
+    let settings = infinity_storage::dao::corporations::aggression::get(ex, corporation).await.map_err(db_err)?.ok_or_else(unavailable)?;
+    Ok((row.alliance_id, settings))
 }
 
 /// Re-read one held hull's owner facts inside the proof transaction. The
@@ -426,8 +427,8 @@ async fn prove_inputs(
         OwnerKind::Historical { character } => OwnerKind::Historical { character: *character },
         OwnerKind::PlayerCorporation { corporation, .. } => {
             if !infinity_service::corporation::is_player_corp(*corporation) { return Err(unavailable()); }
-            let Some(row) = infinity_storage::dao::corporations::registry::corporation(ex, *corporation).await.map_err(db_err)?.filter(|row| !row.deleted) else { return Err(unavailable()); };
-            OwnerKind::PlayerCorporation { corporation: *corporation, alliance: row.alliance_id, friendly_fire: row.friendly_fire }
+            let (alliance, friendly_fire) = proved_corp(ex, *corporation).await?;
+            OwnerKind::PlayerCorporation { corporation: *corporation, alliance, friendly_fire }
         }
         OwnerKind::Npc { corporation, component } => OwnerKind::Npc { corporation: *corporation, component: *component },
         OwnerKind::Unowned => OwnerKind::Unowned,
@@ -575,7 +576,8 @@ pub(crate) async fn cold_inputs(world: &crate::space::World, sde: &infinity_sde:
             let row = infinity_storage::dao::corporations::registry::corporation(tx, owner).await.map_err(db_err)?
                 .filter(|row| !row.deleted).ok_or_else(unavailable)?;
             if row.alliance_id != before.alliance_id || row.friendly_fire != before.friendly_fire { return Err(unavailable()); }
-            let owner = OwnerKind::PlayerCorporation { corporation: owner, alliance: row.alliance_id, friendly_fire: row.friendly_fire };
+            let (_, friendly_fire) = proved_corp(tx, owner).await?;
+            let owner = OwnerKind::PlayerCorporation { corporation: owner, alliance: row.alliance_id, friendly_fire };
             let wars = wars_by_subjects(tx, &owner_subjects(&owner)).await?;
             Ok::<LawInputs, CallError>(LawInputs { owner, wars })
         })

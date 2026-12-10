@@ -49,6 +49,7 @@ pub(crate) async fn seed_entries(
             entries.push((LoadedSlotKey { ship, module: module.item_id, flag }, Some(LoadedSeed {
                 module: module.item_id, flag: module.flag_id, type_id: charge.map(|c| c.type_id),
                 quantity: charge.map_or(0, |c| c.quantity),
+                binding_owner: charge.and_then(|c| c.binding_owner),
                 pending: pendings.iter().any(|row| row.flag_id == flag) })));
         }
     }
@@ -340,10 +341,10 @@ impl LoadedHolds {
         self.ships.iter().map(|held| held.ship).collect()
     }
 
-    /// All effective `flag -> (type, quantity)` rows of `ship` under the hold.
-    pub(in crate::services) fn view(&self, ship: i64) -> std::collections::HashMap<i32, (i32, i64)> {
+    /// All effective charge rows, including exact binding identity, under the hold.
+    pub(in crate::services) fn view(&self, ship: i64) -> std::collections::HashMap<i32, (i32, i64, Option<i64>)> {
         self.ships.iter().find(|held| held.ship == ship)
-            .map(|held| held.view.iter().map(|c| (c.flag_id, (c.type_id, c.quantity))).collect())
+            .map(|held| held.view.iter().map(|c| (c.flag_id, (c.type_id, c.quantity, c.binding_owner))).collect())
             .unwrap_or_default()
     }
 

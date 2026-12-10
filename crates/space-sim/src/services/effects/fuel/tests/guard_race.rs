@@ -47,7 +47,7 @@ async fn cycle_debit_ignores_hull_sql_lock_and_manual_split_settles_once() {
         driver.await.unwrap();
         drop(gate);
         let args = [Value::Int(ship), Value::Int(stack), Value::Int(1), Value::Int(owner)];
-        let call = Call { service: "invbroker", method: "SplitStack", args: &args, kwargs: &Value::None, bound: true, bind_params: None };
+        let call = Call { request: None, service: "invbroker", method: "SplitStack", args: &args, kwargs: &Value::None, bound: true, bind_params: None };
         let split = services::dispatch(&mut client, &call).await.unwrap().as_int().unwrap();
         let rows = load_items(&db, &sde, ItemQuery::LocationOwnerFlags(ship, owner, &[FLAG_CARGO])).await.unwrap();
         assert_eq!(rows.iter().map(|row| row.quantity).sum::<i64>(), 6);

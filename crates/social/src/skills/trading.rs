@@ -7,6 +7,7 @@
 //! implants protect prerequisites.
 //! `OnItemChange` stack quantities are projected to the client display limit;
 //! consumed and stored quantities stay exact.
+//! Extractors and injector conversions preserve consumed instance bindings.
 use infinity_service::call::{db_err, CallError};
 use infinity_core::{consts::{dogma::ATTR_NON_DIMINISHING_SKILL_INJECTOR_USES, FLAG_CARGO, FLAG_HANGAR, IX_LOCATION_ID, IX_STACK_SIZE, LOCATION_JUNKYARD}, messages};
 use infinity_storage::{dao::items::{loading::{Item, ItemQuery}, quantities::{self, QuantityChange}, transfers}, Executor}; use infinity_service::items::load_items; use infinity_service::call::notify_error;
@@ -145,13 +146,17 @@ fn checked_injector_yield(sde: &Sde, type_id: i32, quantity: i64, total: i64, ch
 pub fn refusal() -> CallError { notify_error(messages::skills::INVALID_ECONOMY_REQUEST) }
 
 pub async fn source(tx: &(impl Executor + ?Sized), sde: &Sde, char_id: i64, ship: Option<i64>, item_id: i64, docked_only: bool) -> Result<Item, CallError> {
+    infinity_service::items::custody::lock_items(tx, sde,
+        &[infinity_storage::dao::items::parent_locks::LockRequest {
+            item_id, strength: infinity_storage::dao::items::parent_locks::LockStrength::Update,
+        }], &[]).await?;
     let item = load_items(tx, sde, ItemQuery::Id(item_id)).await.map_err(db_err)?.into_iter().next().ok_or_else(refusal)?;
     let station = transfers::docked(tx, char_id).await.map_err(db_err)?;
     let hangar = station.is_some_and(|id| item.location_id == id && item.flag_id == FLAG_HANGAR);
     let cargo = if !docked_only && ship == Some(item.location_id) && item.flag_id == FLAG_CARGO {
         load_items(tx, sde, ItemQuery::Id(item.location_id)).await.map_err(db_err)?.into_iter().any(|s| s.owner_id == char_id)
     } else { false };
-    if item.owner_id != char_id || (!hangar && !cargo) || item.quantity <= 0 || !infinity_storage::dao::trades::reserved(tx, &[item_id]).await.map_err(db_err)?.is_empty() { return Err(refusal()); }
+    if item.owner_id != char_id || (!hangar && !cargo) || item.quantity <= 0 || !infinity_storage::dao::items::reservations::reserved(tx, &[item_id]).await.map_err(db_err)?.is_empty() { return Err(refusal()); }
     Ok(item)
 }
 
@@ -295,6 +300,7 @@ pub async fn extract_tx<O: SkillEffects>(tx: &(impl SkillExecutor + ?Sized), out
             }
             let location = item.location_id;
             let flag = item.flag_id;
+            let binding_owner = infinity_service::soul_bound::inheritance(tx, &[item.item_id], char_id).await?;
             consume(tx, outbox, item, 1).await?;
             for skill in &skills {
                 if let Some(removed) = selected.get(&skill.type_id) {
@@ -308,6 +314,10 @@ pub async fn extract_tx<O: SkillEffects>(tx: &(impl SkillExecutor + ?Sized), out
                 outbox.skill_state_changed(char_id);
             }
             let output = transfers::insert(tx, FULL_INJECTOR, char_id, location, flag, 1).await.map_err(db_err)?;
+            if let Some(owner) = binding_owner {
+                infinity_storage::dao::items::soul_bound::bind(tx, output, owner).await.map_err(db_err)?;
+                infinity_service::soul_bound::notify_changed(outbox, output, owner, true);
+            }
             infinity_service::items::notify_item_change(tx, &sde, outbox, output, vec![(IX_LOCATION_ID, Value::Int(0))]).await?;
             let changed: Vec<_> = selected.keys().copied().collect();
             super::completion::finish_tx(tx, outbox, sde, fences, char_id, now, &progress, &changed).await?;
@@ -378,10 +388,15 @@ pub async fn convert_tx<O: SkillEffects>(tx: &(impl SkillExecutor + ?Sized), out
             };
             let location = item.location_id;
             let flag = item.flag_id;
+            let binding_owner = infinity_service::soul_bound::inheritance(tx, &[item.item_id], char_id).await?;
             // skillsvc.py:1027-1030 permits nonmultiples; retain unused small injectors.
             let consumed = if split { quantity } else { count * SMALL_DIVISOR };
             consume(tx, outbox, item, consumed).await?;
             let output = transfers::insert(tx, target, char_id, location, flag, count).await.map_err(db_err)?;
+            if let Some(owner) = binding_owner {
+                infinity_storage::dao::items::soul_bound::bind(tx, output, owner).await.map_err(db_err)?;
+                infinity_service::soul_bound::notify_changed(outbox, output, owner, true);
+            }
             infinity_service::items::notify_item_change(tx, &sde, outbox, output, vec![(IX_LOCATION_ID, Value::Int(0))]).await?;
             super::completion::finish_tx(tx, outbox, sde, fences, char_id, now, &progress, &[]).await?;
             Ok(infinity_service::inventory::is_cycle_cargo_flag(flag))

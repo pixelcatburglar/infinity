@@ -57,7 +57,7 @@ async fn brawl_closed_dispatch_preserves_state() {
                 ("brawlGameplayMgr", "CollectCloud", vec![Value::Int(item)]),
                 ("brawlGameplayMgr", "TakeKillingMedal", vec![Value::Int(item)]),
             ] {
-                let call = Call { service, method, args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+                let call = Call { request: None, service, method, args: &args, kwargs: &kwargs, bound: false, bind_params: None };
                 let Err(CallError::User { msg, dict }) = dispatch(&mut client, &call).await else { panic!("expected refusal for {service}.{method}") };
                 assert_eq!(msg, infinity_core::messages::MSG_CUSTOM_NOTIFY);
                 assert_eq!(dict, vec![("notify".into(), Value::unicode(infinity_core::messages::brawl::UNAVAILABLE))]);
@@ -69,7 +69,7 @@ async fn brawl_closed_dispatch_preserves_state() {
         }
         for content in [Value::None, Value::Int(1), Value::None, Value::Int(1)] {
             let args = [content];
-            let call = Call { service: "brawlGameplayMgr", method: "FetchCharacterData", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+            let call = Call { request: None, service: "brawlGameplayMgr", method: "FetchCharacterData", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
             let value = dispatch(&mut client, &call).await.unwrap();
             assert_eq!(marshal::loads(&marshal::dumps(&value)).unwrap(), Value::None);
             assert_eq!(client.outbox.len(), 1);
@@ -83,7 +83,7 @@ async fn brawl_closed_dispatch_preserves_state() {
             assert!(other.outbox.is_empty());
         }
         for (service, method) in [("brawlMgr", "Unknown"), ("brawlMgr", "cancelMatch"), ("brawlGameplayMgr", "fetchCharacterData"), ("brawlNewPlayerMgr", "step1"), ("BrawlMgr", "CancelMatch")] {
-            let call = Call { service, method, args: &[], kwargs: &kwargs, bound: false, bind_params: None };
+            let call = Call { request: None, service, method, args: &[], kwargs: &kwargs, bound: false, bind_params: None };
             assert!(super::super::brawl::dispatch(&mut client, &call).is_none());
             assert_eq!(dispatch(&mut client, &call).await.unwrap(), Value::None);
         }

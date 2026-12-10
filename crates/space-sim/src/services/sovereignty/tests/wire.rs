@@ -8,7 +8,7 @@ fn system(claimed: bool) -> SystemRow {
 fn hub(claimed: bool) -> HubRow {
     HubRow { system: system(claimed), structure: StructureRow { item_id: 1_000_000_000_123, system_id: 42, source_item_id: 10, deployer_character_id: 11, deployer_corporation_id: 8, deployed_at: 12, content_namespace: "test".into(), content_version: "test".into(), self_destruct_due_at: None, self_destruct_actor: None }, type_id: 1, owner_id: 8, x: None, y: None, z: None }
 }
-fn policy() -> PolicyRow { PolicyRow { alliance_id: 9, current_capital_system: Some(42), last_capital_changed_at: None, capital_lost_at: None, capital_change_not_before: None, revision: 1 } }
+fn policy() -> PolicyRow { PolicyRow { alliance_id: 9, current_capital_system: Some(42), last_capital_changed_at: None, capital_lost_at: None, capital_change_not_before: None, revision: 1, ..Default::default() } }
 fn roundtrip(v: &Value) -> Value { marshal::loads(&marshal::dumps(v)).unwrap() }
 
 #[test]
@@ -24,12 +24,12 @@ fn constructors_use_real_claim_time_and_corporation() {
 
 #[test]
 fn neutral_structure_remains_visible_and_capital_is_real() {
-    let neutral = wire::structures(&[hub(false)], &[policy()], None).unwrap();
+    let neutral = wire::structures(&[hub(false)], &[policy()], None, &[], &[]).unwrap();
     assert_eq!(neutral.len(), 1);
     assert_eq!(value_field(&neutral[0], "itemID"), Some(&Value::Int(1_000_000_000_123)));
     assert_eq!(value_field(&neutral[0], "allianceID"), Some(&Value::None));
     assert_eq!(value_field(&neutral[0], "isCapital"), Some(&Value::Bool(false)));
-    let claimed = wire::structures(&[hub(true)], &[policy()], None).unwrap();
+    let claimed = wire::structures(&[hub(true)], &[policy()], None, &[], &[]).unwrap();
     assert_eq!(value_field(&claimed[0], "corporationID"), Some(&Value::Int(8)));
     assert_eq!(value_field(&claimed[0], "isCapital"), Some(&Value::Bool(true)));
     assert_eq!(value_field(&claimed[0], "campaignState"), Some(&Value::None));
@@ -48,26 +48,26 @@ fn view() -> crate::services::sovereignty::indices::model::DevelopmentView {
 #[test]
 fn defense_multiplier_is_real_omitted_or_refused() {
     let views = [view()];
-    let unavailable = wire::structures(&[hub(true)], &[policy()], None).unwrap();
+    let unavailable = wire::structures(&[hub(true)], &[policy()], None, &[], &[]).unwrap();
     assert!(value_field(&unavailable[0], "defenseMultiplier").is_none());
-    let available = wire::structures(&[hub(true)], &[policy()], Some(&views)).unwrap();
+    let available = wire::structures(&[hub(true)], &[policy()], Some(&views), &[], &[]).unwrap();
     assert_eq!(value_field(&available[0], "defenseMultiplier"), Some(&Value::Float(2.5)));
-    assert!(wire::structures(&[hub(true)], &[policy()], Some(&[])).is_err());
+    assert!(wire::structures(&[hub(true)], &[policy()], Some(&[]), &[], &[]).is_err());
     let mut corrupt = views.clone();
     corrupt[0].defense_multiplier = f64::NAN;
-    assert!(wire::structures(&[hub(true)], &[policy()], Some(&corrupt)).is_err());
+    assert!(wire::structures(&[hub(true)], &[policy()], Some(&corrupt), &[], &[]).is_err());
     corrupt[0] = view();
     corrupt[0].military_points = f64::NAN;
-    assert!(wire::structures(&[hub(true)], &[policy()], Some(&corrupt)).is_err());
-    assert!(wire::structures(&[hub(true)], &[policy()], Some(&[view(), view()])).is_err());
+    assert!(wire::structures(&[hub(true)], &[policy()], Some(&corrupt), &[], &[]).is_err());
+    assert!(wire::structures(&[hub(true)], &[policy()], Some(&[view(), view()]), &[], &[]).is_err());
     let mut foreign = views.clone();
     foreign[0].system_id = 43;
-    assert!(wire::structures(&[hub(true)], &[policy()], Some(&foreign)).is_err());
+    assert!(wire::structures(&[hub(true)], &[policy()], Some(&foreign), &[], &[]).is_err());
 }
 
 #[test]
 fn alliance_tuple_contains_shared_wide_id_and_empty_scores() {
-    let value = wire::alliance_structures(&[hub(true)]);
+    let value = wire::alliance_structures(&[hub(true)], &[], &[]);
     let Value::Tuple(parts) = value else { panic!("expected three projections") };
     assert_eq!(parts.len(), 3);
     assert_eq!(parts[0], parts[1]);

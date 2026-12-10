@@ -45,6 +45,10 @@ fn skips_reserved_and_zero_rows_then_captures_successes() {
     assert_eq!(captured.rows[0].sum.occurrences(), 1);
     assert_eq!(captured.rows[0].sum.to_amount().coefficient, "1");
     assert_eq!(captured.rows[0].sum.to_amount().exponent, 1);
+    let events = captured.events();
+    let GameEvent::CombatActionsApplied { actions, .. } = &events[1].event else { panic!("complete action expected") };
+    assert_eq!(actions[0].amounts[0], captured.rows[0].sum.to_amount());
+    assert_eq!(actions[0].settlement.sequence, 0);
 }
 
 #[test]
@@ -59,12 +63,12 @@ fn pending_reuses_arc_and_ack_preserves_new_writes() {
     assert_eq!(facts.pending_batches().iter().map(|b| b.batch()).collect::<Vec<_>>(), vec![first.batch(), second.batch()]);
     assert!(facts.ack(&first));
     assert!(!facts.ack(&first));
-    assert_eq!(facts.key_count(), 2);
+    assert_eq!(facts.key_count(), 4);
     assert!(Arc::ptr_eq(&second, &facts.pending_batches()[0]));
     let third = facts.capture(10).unwrap().unwrap();
     assert_eq!(third.rows.len(), 1);
     assert!(facts.ack(&second));
-    assert_eq!(facts.key_count(), 1);
+    assert_eq!(facts.key_count(), 2);
 }
 
 #[test]
@@ -77,7 +81,7 @@ fn foreign_batch_with_same_number_cannot_ack() {
     let foreign = other.capture(10).unwrap().unwrap();
     assert_eq!(captured.batch(), foreign.batch());
     assert!(!facts.ack(&foreign));
-    assert_eq!(facts.key_count(), 1);
+    assert_eq!(facts.key_count(), 2);
     assert!(Arc::ptr_eq(&captured, &facts.pending_batches()[0]));
     assert!(facts.ack(&captured));
     assert!(!facts.ack(&captured));
@@ -139,6 +143,8 @@ fn frozen_events_keep_subject_options_hull_and_identity() {
     let mut damage = facts.reserve_damage(source(0, None), &target, 10).unwrap();
     facts.commit_damage(&mut damage, &target, [0.0, 0.0, 3.0], false).unwrap();
     facts.release(damage);
+    assert_eq!(facts.key_count(), 1);
+    assert!(facts.action_slots.is_empty(), "an uncontrolled source retains only its original aggregate");
     let mut repair_source = source(1, Some(1));
     repair_source.module_id = None;
     repair_source.effect_id = None;
@@ -150,7 +156,7 @@ fn frozen_events_keep_subject_options_hull_and_identity() {
     facts.release(repair);
     let captured = facts.capture(10).unwrap().unwrap();
     let events = captured.events();
-    assert_eq!(events.len(), 2);
+    assert_eq!(events.len(), 3);
     for event in &events {
         assert_eq!(event.ordinal, event.identity.ordinal);
         assert_eq!(event.identity.to_string(), format!("7:1:0:{}:0", event.ordinal));
@@ -163,6 +169,12 @@ fn frozen_events_keep_subject_options_hull_and_identity() {
                 assert_eq!(*char_id, Some(1)); assert_eq!(*module_id, None); assert_eq!(*effect_id, None);
                 assert_eq!(*layer, HpLayer::Hull); assert_eq!(slices[0].successful_count, 1);
             }
+            GameEvent::CombatActionsApplied { char_id, actions, target: actual, .. } => {
+                assert_eq!(*char_id, Some(1));
+                assert_eq!(*actual, target);
+                assert_eq!(actions.len(), 1);
+                assert_eq!(actions[0].occurred_at, 10);
+            }
             _ => panic!("unexpected event"),
         }
     }
@@ -173,7 +185,8 @@ fn frozen_events_keep_subject_options_hull_and_identity() {
 fn dirty_counter_tracks_only_nonempty_unsealed_slots() {
     fn check(facts: &CombatFacts) {
         let scan = facts.slots.iter().flatten().filter(|slot|
-            slot.sum.occurrences() != 0 && !matches!(slot.state, SlotState::Sealed { .. })).count();
+            slot.sum.occurrences() != 0 && !matches!(slot.state, SlotState::Sealed { .. })).count()
+            + facts.action_slots.iter().flatten().filter(|slot| slot.accepted && slot.batch.is_none()).count();
         assert_eq!(facts.dirty_unsealed_keys, scan);
         assert_eq!(facts.is_dirty(), scan != 0);
     }
@@ -263,12 +276,12 @@ fn scramble_and_hp_capture_preflight_is_atomic_and_ordinals_are_unique() {
     assert!(matches!(facts.capture(at + 1), Err(Refusal::Full)));
     assert!(facts.is_dirty());
     assert_eq!(facts.batch_count(), 0);
-    assert_eq!(facts.key_count(), 2);
+    assert_eq!(facts.key_count(), 3);
     facts.handle_capacity = 4;
     let captured = facts.capture(at + 1).unwrap().unwrap();
     assert!(!facts.is_dirty());
     let events = captured.events();
-    assert_eq!(events.len(), 2);
+    assert_eq!(events.len(), 3);
     assert_eq!(events[0].ordinal, 0);
     assert_eq!(events[1].ordinal, 1);
     assert!(matches!(events[1].event, GameEvent::WarpScrambleApplied { .. }));
@@ -303,4 +316,51 @@ fn scramble_refresh_counts_real_cycles_in_their_segment_only() {
         }
         _ => panic!("expected scramble"),
     }
+}
+
+#[test]
+fn complete_actions_preserve_caps_across_layers_and_checkpoint_retries() {
+    use infinity_core::binary_amount::{accumulate_capped, BinaryAmount, ExactBinarySum};
+    let mut totals = Vec::new();
+    for amounts in [[[12.0, 8.0, 0.0], [0.0, 1.0, 0.0]], [[6.0, 4.5, 0.0], [6.0, 4.5, 0.0]]] {
+        let mut facts = ledger();
+        let target = entity(11, Some(2));
+        let at = infinity_core::time::filetime_now();
+        for (sequence, amounts) in amounts.into_iter().enumerate() {
+            let source = source(sequence as u64, Some(1));
+            facts.reserve_attempt(&source).unwrap();
+            let mut reserved = facts.reserve_damage(source, &target, at).unwrap();
+            facts.commit_damage(&mut reserved, &target, amounts, false).unwrap();
+            facts.release(reserved);
+        }
+        let batch = facts.capture(at).unwrap().unwrap();
+        let events = batch.events();
+        let action_events: Vec<_> = events.iter().filter_map(|event| match &event.event {
+            GameEvent::CombatActionsApplied { actions, .. } => Some(actions),
+            _ => None,
+        }).collect();
+        assert_eq!(action_events.len(), 1);
+        assert_eq!(action_events[0].len(), 2);
+        let mut capped = 0;
+        let mut total = ExactBinarySum::default();
+        for (sequence, action) in action_events[0].iter().enumerate() {
+            assert_eq!(action.settlement.sequence, sequence as u64);
+            let mut sum = ExactBinarySum::default();
+            for amount in &action.amounts { sum.add_amount(amount).unwrap(); total.add_amount(amount).unwrap(); }
+            capped += accumulate_capped(&BinaryAmount::from_f64(0.0).unwrap(), &sum.to_amount(), 10).unwrap().0;
+        }
+        let mut old_total = ExactBinarySum::default();
+        for row in &batch.rows { old_total.add_amount(&row.sum.to_amount()).unwrap(); }
+        assert_eq!(total.to_amount(), old_total.to_amount());
+        assert_eq!(serde_json::to_string(&events.iter().map(|event| &event.event).collect::<Vec<_>>()).unwrap(),
+            serde_json::to_string(&facts.pending_batches()[0].events().iter().map(|event| &event.event).collect::<Vec<_>>()).unwrap());
+        for event in events {
+            let payload = crate::progress::codec::encode(&event.event).unwrap();
+            assert_eq!(crate::progress::codec::decode(crate::progress::codec::SCHEMA_VERSION, event.event.kind(), &payload).unwrap(), event.event);
+        }
+        totals.push(capped);
+        assert!(facts.ack(&batch));
+        assert_eq!(facts.key_count(), 0);
+    }
+    assert_eq!(totals, vec![11, 20]);
 }

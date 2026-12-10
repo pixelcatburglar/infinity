@@ -3,7 +3,7 @@ use super::*;
 use crate::services::tests::fixture;
 
 async fn rpc(c: &mut Client, method: &str, args: &[Value], kwargs: &Value) -> CallResult {
-    crate::services::dispatch(c, &Call { service: "scanMgr", method, args, kwargs, bound: true, bind_params: None }).await
+    crate::services::dispatch(c, &Call { request: None, service: "scanMgr", method, args, kwargs, bound: true, bind_params: None }).await
 }
 
 fn denied(result: CallResult) {
@@ -76,8 +76,7 @@ async fn qa_selection_wire_persistence_and_character_isolation() {
     let character = owner.character;
     let system = character * 100 + 30;
     let other_system = system + 1;
-    let first = infinity_storage::dao::exploration::next_site_id(&db).await.unwrap();
-    let ids: Vec<i64> = (first..first + 5).collect();
+    let ids = infinity_storage::dao::exploration::reserve_site_ids(&db, 5).await.unwrap();
     let test_ids = ids.clone();
     let test_db = db.clone();
     let result = tokio::spawn(async move {
@@ -86,8 +85,8 @@ async fn qa_selection_wire_persistence_and_character_isolation() {
         c.session.apply(vec![("solarsystemid", Value::Int(system))]);
         let mut sites = Vec::new();
         for (i, (sys, kind, target)) in [(system, Kind::Signature, "SELECTED"), (system, Kind::Signature, "UNSELECTED"), (system, Kind::Anomaly, "ANOMALY"), (other_system, Kind::Signature, "CROSS"), (system, Kind::Signature, "EXPIRED")].into_iter().enumerate() {
-            let mut site = new_site(sys, [12.5, -3.0, 99.0], kind, STRENGTH_RADAR, 1.0, &mut HashSet::new());
-            site.id = test_ids[i]; site.target = target.into();
+            let mut site = new_site(test_ids[i], sys, [12.5, -3.0, 99.0], kind, STRENGTH_RADAR, 1.0, &mut HashSet::new());
+            site.target = target.into();
             site.dungeon_id = Some(123); site.name_id = Some(456); site.archetype = Some(789); site.faction = Some(42);
             if target == "EXPIRED" {
                 site.wormhole = Some(Wormhole { type_id: 1, dest_system: other_system, dest_class: 1, other: 1, born: 0, life_minutes: 1.0, mass_max: 1.0, mass_used: 0.0, jump_mass: 1.0, nebula: 1 });
@@ -141,8 +140,7 @@ async fn qa_batch_failure_rolls_back_and_retry_commits() {
     let owner = fixture::create(&db).await.unwrap();
     let character = owner.character;
     let system = character * 100 + 40;
-    let first = infinity_storage::dao::exploration::next_site_id(&db).await.unwrap();
-    let ids = vec![first, first + 1];
+    let ids = infinity_storage::dao::exploration::reserve_site_ids(&db, 2).await.unwrap();
     let trigger = format!("qa_scan_fail_{character}");
     let function = format!("qa_scan_fail_fn_{character}");
     let test_db = db.clone(); let test_ids = ids.clone();
@@ -152,8 +150,8 @@ async fn qa_batch_failure_rolls_back_and_retry_commits() {
         c.login.role = infinity_core::consts::ROLE_QA;
         c.session.apply(vec![("solarsystemid", Value::Int(system))]);
         for (id, target) in test_ids.iter().zip(["FIRST", "SECOND"]) {
-            let mut site = new_site(system, [1.0, 2.0, 3.0], Kind::Signature, STRENGTH_RADAR, 1.0, &mut HashSet::new());
-            site.id = *id; site.target = target.into();
+            let mut site = new_site(*id, system, [1.0, 2.0, 3.0], Kind::Signature, STRENGTH_RADAR, 1.0, &mut HashSet::new());
+            site.target = target.into();
             save_site(&test_db, &site).await.unwrap();
             state().sites.insert(*id, site);
         }

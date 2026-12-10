@@ -31,7 +31,7 @@ const SYSTEM: i64 = 1;
 
 async fn call(c: &mut Client, service: &str, method: &str, args: &[Value], bind: Option<&Value>) -> CallResult {
     let kwargs = Value::Dict(vec![]);
-    services::dispatch(c, &Call { service, method, args, kwargs: &kwargs, bound: true, bind_params: bind }).await
+    services::dispatch(c, &Call { request: None, service, method, args, kwargs: &kwargs, bound: true, bind_params: bind }).await
 }
 
 async fn assert_cached_defenses(db: &crate::db::Db, world: &World, owner: i64, ship: i64) -> [f64; 2] {
@@ -122,7 +122,7 @@ async fn overloaded_cycle_burns_persists_and_station_repairs() {
         fixture::publish_fit(&d, &w, SYSTEM, f.character, f.ship).await;
         let running = [Value::Int(module_id), Value::str(&effect_name), Value::None, Value::Int(5)];
         let kwargs = Value::Dict(vec![]);
-        let running_call = Call { service: "dogmaIM", method: "Activate", args: &running, kwargs: &kwargs, bound: true, bind_params: None };
+        let running_call = Call { request: None, service: "dogmaIM", method: "Activate", args: &running, kwargs: &kwargs, bound: true, bind_params: None };
         crate::services::dogma::dispatch(&mut c, &running_call).await.ok().expect("activate unheated propulsion");
         let normal_speed = Fit::load_in_space(&d, &w, SYSTEM, f.character, f.ship).await.ok().unwrap().dogma.value(Key::Ship, ATTR_MAX_VELOCITY);
         assert_eq!(assert_cached_defenses(&d, &w, f.character, f.ship).await, raw_damage);
@@ -141,7 +141,7 @@ async fn overloaded_cycle_burns_persists_and_station_repairs() {
         }).await.expect("pending stop boundary");
         assert_eq!(assert_cached_defenses(&d, &w, f.character, f.ship).await, raw_damage);
         let stop_args = [Value::Int(module_id), Value::str(&effect_name)];
-        let stop = Call { service: "dogmaIM", method: "Deactivate", args: &stop_args, kwargs: &kwargs, bound: true, bind_params: None };
+        let stop = Call { request: None, service: "dogmaIM", method: "Deactivate", args: &stop_args, kwargs: &kwargs, bound: true, bind_params: None };
         crate::services::dogma::dispatch(&mut c, &stop).await.ok().expect("stop propulsion");
         tokio::time::timeout(Duration::from_secs(10), async {
             while combat::state().active.contains_key(&module_id) { assert!(w.after(SYSTEM, 100).await); }
@@ -156,7 +156,7 @@ async fn overloaded_cycle_burns_persists_and_station_repairs() {
         assert!(prime.as_ref().is_none_or(|racks| racks.iter().all(|r| r.incoming == 0.0)));
         let activate = [Value::Int(module_id), Value::str(&effect_name), Value::None, Value::Int(100)];
         let kwargs = Value::Dict(vec![]);
-        let activation = Call { service: "dogmaIM", method: "Activate", args: &activate, kwargs: &kwargs, bound: true, bind_params: None };
+        let activation = Call { request: None, service: "dogmaIM", method: "Activate", args: &activate, kwargs: &kwargs, bound: true, bind_params: None };
         crate::services::dogma::dispatch(&mut c, &activation).await.ok().expect("activate propulsion");
         tokio::time::timeout(Duration::from_secs(10), async {
             loop {
@@ -183,7 +183,7 @@ async fn overloaded_cycle_burns_persists_and_station_repairs() {
         dogma::set_override(&d, module_id, HEAT_DAMAGE, 1_000_000.0).await.unwrap();
         fixture::publish_fit(&d, &w, SYSTEM, f.character, f.ship).await;
         let burn = [Value::Int(module_id), Value::str(&effect_name), Value::None, Value::Int(1)];
-        let burn_call = Call { service: "dogmaIM", method: "Activate", args: &burn, kwargs: &kwargs, bound: true, bind_params: None };
+        let burn_call = Call { request: None, service: "dogmaIM", method: "Activate", args: &burn, kwargs: &kwargs, bound: true, bind_params: None };
         crate::services::dogma::dispatch(&mut c, &burn_call).await.ok().expect("activate forced burnout");
         tokio::time::timeout(Duration::from_secs(15), async {
             loop {

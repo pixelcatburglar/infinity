@@ -6,6 +6,7 @@
 //! transaction, touches no World and sends no immediate notification.
 //! Non-stance hulls create nothing; unrelated hidden items are preserved,
 //! while partial or malformed stance state is refused as an integrity error.
+//! Mode replacements preserve hull and consumed mode instance bindings.
 use anyhow::anyhow;
 use infinity_core::consts::{FLAG_HIDDEN_MODIFIERS, IX_LOCATION_ID};
 use marshal::Value;
@@ -40,7 +41,7 @@ pub(crate) async fn ensure_initialized_tx<E: Send>(
     if let Some(snapshot) = snapshot(ex, sde, hull).await? { return Ok(Some(snapshot)); }
     let mode_type = ship_stances::mode_type(hull.type_id, ship_stances::DEFAULT_STANCE)
         .ok_or_else(|| integrity("default stance unresolved for supported hull"))?;
-    let item = create_mode_item(ex, sde, outbox, hull, mode_type).await?;
+    let item = create_mode_item(ex, sde, outbox, hull, mode_type, hull.binding_owner).await?;
     if !timing::insert_timing(ex, hull.item_id).await.map_err(db_err)? {
         return Err(integrity("timing row appeared during initialization"));
     }
@@ -50,15 +51,24 @@ pub(crate) async fn ensure_initialized_tx<E: Send>(
 /// The only mode-item creation path: the singleton insert, SDE enrichment and
 /// the owner's item-change notice, shared by initialization and switching.
 pub(super) async fn create_mode_item<E: Send>(
-    ex: &(impl Executor + ?Sized), sde: &Sde, outbox: &mut Outbox<E>, hull: &Item, mode_type: i32,
+    ex: &(impl Executor + ?Sized), sde: &Sde, outbox: &mut Outbox<E>, hull: &Item, mode_type: i32, binding_owner: Option<i64>,
 ) -> Result<Item, CallError> {
+    if binding_owner.is_some_and(|owner| owner != hull.owner_id) {
+        return Err(infinity_service::call::notify_error(infinity_core::messages::soul_bound::TRANSFER_FORBIDDEN));
+    }
     let item_id = creation::rookie_ship(ex, mode_type, hull.owner_id, hull.item_id, FLAG_HIDDEN_MODIFIERS).await.map_err(db_err)?;
+    if let Some(owner) = binding_owner {
+        infinity_storage::dao::items::soul_bound::bind(ex, item_id, owner).await.map_err(db_err)?;
+    }
     let item = infinity_service::items::enrich_item(sde, GameItem {
         item_id, type_id: mode_type, owner_id: hull.owner_id, location_id: hull.item_id,
-        flag_id: FLAG_HIDDEN_MODIFIERS, quantity: 1, singleton: true, custom_info: None,
+        flag_id: FLAG_HIDDEN_MODIFIERS, quantity: 1, singleton: true, custom_info: None, binding_owner,
     }).ok_or_else(|| integrity("created mode type missing from SDE"))?;
     infinity_service::items::notify_owner_item_change(
         outbox, &item, hull.owner_id, [(IX_LOCATION_ID, Value::Int(0))]);
+    if let Some(owner) = binding_owner {
+        infinity_service::soul_bound::notify_changed(outbox, item_id, owner, true);
+    }
     Ok(item)
 }
 

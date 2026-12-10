@@ -9,7 +9,10 @@ fn strict_scalar_types_and_ranges() {
     assert!(super::super::text_argument(&Value::Bytes(vec![0xff])).is_err());
     assert!(access(&Value::Int(2)).is_err());
     assert!(fee(&Value::Bool(false)).is_err());
-    assert!(fee(&Value::Int(1)).is_err());
+    assert_eq!(fee(&Value::Int(1)).unwrap(), IskAmount::from_whole_isk(1).unwrap());
+    assert_eq!(fee(&Value::Float(1.25)).unwrap(), IskAmount::from_cents(125).unwrap());
+    assert!(fee(&Value::Float(-0.001)).is_err());
+    assert!(fee(&Value::Float(f64::NAN)).is_err());
 }
 
 #[test]
@@ -36,6 +39,7 @@ fn owner_view_uses_owner_id_not_stored_role() {
     let list = List {
         list_id: 1, name_key: "key".into(), display_name: "Name".into(), owner_id: 42,
         default_access: 1, default_member_access: 1, welcome_title: None, welcome_body: None,
+        cost: "0.00".into(),
         deleted_at: None,
     };
     for role in [ROLE_MUTED, ROLE_OPERATOR, 1] {

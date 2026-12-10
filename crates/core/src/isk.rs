@@ -116,6 +116,8 @@ fn rounded_wide_amount(magnitude: [u64; 4], negative: bool, denominator: u128) -
 
 impl IskAmount {
     pub const ZERO: Self = Self(0);
+    /// Borrow the exact currency coefficient without a textual or floating projection.
+    pub const fn cents(self) -> i128 { self.0 }
     pub fn from_cents(cents: i128) -> Option<Self> {
         if (-MAX_CENTS..=MAX_CENTS).contains(&cents) { Some(Self(cents)) } else { None }
     }

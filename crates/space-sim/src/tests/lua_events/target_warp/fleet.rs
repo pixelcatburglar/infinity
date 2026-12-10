@@ -7,7 +7,7 @@ use serde_json::json;
 
 async fn rpc(client: &mut Client, service: &str, method: &str, args: &[Value], kwargs: &Value, fleet: Option<i64>) -> infinity_service::call::CallResult {
     let bind = fleet.map(Value::Int);
-    services::dispatch(client, &Call { service, method, args, kwargs, bound: bind.is_some(), bind_params: bind.as_ref() }).await
+    services::dispatch(client, &Call { request: None, service, method, args, kwargs, bound: bind.is_some(), bind_params: bind.as_ref() }).await
 }
 
 pub(super) async fn run(ctx: &super::super::Context) {

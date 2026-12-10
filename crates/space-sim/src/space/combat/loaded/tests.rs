@@ -14,8 +14,8 @@ fn seeded(quantity: i64, pending: bool) -> System {
     system.install_condition(7, Condition { now: stats.max, stats, shield_at: infinity_core::time::filetime_now() }, fit);
     let membership = system.combat_membership_generation(7).unwrap();
     assert!(system.publish_loaded_absolute(7, membership, vec![
-        LoadedSeed { module: 11, flag: 27, type_id: Some(9), quantity, pending },
-        LoadedSeed { module: 12, flag: 28, type_id: None, quantity: 0, pending: true },
+        LoadedSeed { module: 11, flag: 27, type_id: Some(9), quantity, pending, binding_owner: None },
+        LoadedSeed { module: 12, flag: 28, type_id: None, quantity: 0, pending: true, binding_owner: None },
     ]));
     assert!(!system.publish_loaded_absolute(7, membership.wrapping_add(1), vec![]));
     system
@@ -51,7 +51,7 @@ fn stale_permit_cannot_debit_a_reloaded_slot() {
     let stale = system.hold_loaded_use(7, 11).expect("use admitted");
     let membership = system.combat_membership_generation(7).unwrap();
     assert!(system.publish_loaded_absolute(7, membership, vec![
-        LoadedSeed { module: 11, flag: 27, type_id: Some(9), quantity: 4, pending: false }]));
+        LoadedSeed { module: 11, flag: 27, type_id: Some(9), quantity: 4, pending: false, binding_owner: None }]));
     assert_eq!(system.consume_loaded(stale), None);
     system.release_loaded_use(stale);
     assert!(system.hold_loaded_use(7, 11).is_some());
@@ -68,7 +68,7 @@ fn held_slots_skip_capture_until_publish_replaces() {
     assert_eq!(system.capture_held_loaded(&[7]).len(), 1);
     let membership = system.combat_membership_generation(7).unwrap();
     assert!(system.publish_loaded_absolute(7, membership, vec![
-        LoadedSeed { module: 11, flag: 27, type_id: Some(9), quantity: 3, pending: false }]));
+        LoadedSeed { module: 11, flag: 27, type_id: Some(9), quantity: 3, pending: false, binding_owner: None }]));
     assert!(!slot(&system, 11).held && !slot(&system, 11).dirty, "a seeded slot is replaced clean");
     assert!(slot(&system, 12).held, "an untouched hold is never released by a publish");
 }
@@ -84,7 +84,7 @@ fn failure_periods_pause_only_loaded_use() {
     assert!(system.loaded_empty_proof(7, 13), "non-loaded answers keep working");
     let membership = system.combat_membership_generation(7).unwrap();
     assert!(system.publish_loaded_absolute(7, membership, vec![
-        LoadedSeed { module: 11, flag: 27, type_id: Some(9), quantity: 4, pending: false }]));
+        LoadedSeed { module: 11, flag: 27, type_id: Some(9), quantity: 4, pending: false, binding_owner: None }]));
     assert!(!system.loaded_use_paused(), "a fully clean state resumes loaded use");
     assert!(system.hold_loaded_use(7, 11).is_some());
     let mut clean = seeded(4, false);

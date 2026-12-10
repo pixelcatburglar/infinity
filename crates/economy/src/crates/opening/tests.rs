@@ -1,10 +1,15 @@
 use super::*;
 #[test]
 fn opening_response_shapes_are_exact() {
-    let direct = Value::list([Value::tuple([Value::Int(41), Value::Int(9001), Value::Int(2)])]);
-    assert_eq!(direct.items().unwrap()[0].items().unwrap().len(), 3);
-    let stack = Value::tuple([Value::Int(30), Value::Int(30)]);
-    assert_eq!(stack.items().unwrap().len(), 2);
+    let opening = receipt::Opening {
+        source_item_id: 1, amount: 1, stack_response: false, selected: Some(9001),
+        rewards: vec![(41, 9001, i64::from(i32::MAX) + 1)],
+    };
+    assert_eq!(reply(&opening), Value::list([Value::tuple([
+        Value::Int(41), Value::Int(9001), Value::Int(i64::from(i32::MAX) + 1),
+    ])]));
+    let stack = receipt::Opening { amount: 30, stack_response: true, selected: None, ..opening };
+    assert_eq!(reply(&stack), Value::tuple([Value::Int(30), Value::Int(30)]));
 }
 
 #[test]

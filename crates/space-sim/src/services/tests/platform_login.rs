@@ -24,7 +24,7 @@ async fn platform_login_dispatch_preserves_identity_and_state() {
         let pilots = client.world.online_pilots();
         let kwargs = Value::Dict(vec![]);
         let hash = [Value::str("fixture-hash")];
-        let login = Call { service: "multiLoginBlocker", method: "Login", args: &hash, kwargs: &kwargs, bound: false, bind_params: None };
+        let login = Call { request: None, service: "multiLoginBlocker", method: "Login", args: &hash, kwargs: &kwargs, bound: false, bind_params: None };
         let reply = dispatch(&mut client, &login).await.unwrap();
         assert_eq!(reply, Value::Bool(true));
         assert_eq!(marshal::loads(&marshal::dumps(&reply)).unwrap(), reply);
@@ -41,7 +41,7 @@ async fn platform_login_dispatch_preserves_identity_and_state() {
 
         client.session.apply(vec![("charid", Value::Int(owner.character))]);
         let selected_session: Vec<_> = client.session.attributes().map(|(k, v)| (k.to_owned(), v.clone())).collect();
-        let initial = Call { service: "onlineStatus", method: "GetInitialState", args: &[], kwargs: &kwargs, bound: false, bind_params: None };
+        let initial = Call { request: None, service: "onlineStatus", method: "GetInitialState", args: &[], kwargs: &kwargs, bound: false, bind_params: None };
         let initial_reply = dispatch(&mut client, &initial).await.unwrap();
         let header = marshal::DbRowDescriptor::new([("contactID", marshal::DbType::I4), ("online", marshal::DbType::Bool)]);
         assert_eq!(initial_reply, crowset(&header, vec![]));
@@ -64,7 +64,7 @@ async fn platform_login_dispatch_preserves_identity_and_state() {
             ("eveguard_report", "heartbeat_stopped", vec![], Value::None),
         ];
         for (service, method, args, expected) in cases {
-            let call = Call { service, method, args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+            let call = Call { request: None, service, method, args: &args, kwargs: &kwargs, bound: false, bind_params: None };
             let value = dispatch(&mut client, &call).await.unwrap();
             assert_eq!(value, expected);
             assert_eq!(marshal::loads(&marshal::dumps(&value)).unwrap(), expected);
@@ -87,7 +87,7 @@ async fn platform_login_dispatch_preserves_identity_and_state() {
                 ("ActivateRedeemingCode", vec![s("fixture-code"), s("fixture-account"), s("fixture-aid"), Value::Int(owner.account), s("fixture-name"), s("fixture-ip"), s("fixture-device")], infinity_core::messages::platform::PAYMENT_UNAVAILABLE),
             ];
             for (method, args, text) in refusals {
-                let call = Call { service: "kiringMgr", method, args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+                let call = Call { request: None, service: "kiringMgr", method, args: &args, kwargs: &kwargs, bound: false, bind_params: None };
                 let Err(CallError::User { msg, dict }) = dispatch(&mut client, &call).await else { panic!("expected refusal for {method}") };
                 assert_eq!(msg, infinity_core::messages::MSG_CUSTOM_NOTIFY);
                 assert_eq!(dict, vec![("notify".into(), Value::unicode(text))]);

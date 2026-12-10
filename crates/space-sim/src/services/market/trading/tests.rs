@@ -47,18 +47,18 @@ async fn exercise(nonmarket: bool) {
         let before = snapshot(&test_db, pilot.character).await;
         let kwargs = Value::None;
         let buy = [Value::Int(station_id), Value::Int(i64::from(ty)), Value::Float(100000.0), Value::Int(1), Value::Int(-1), Value::Int(1), Value::Int(1), Value::Bool(false), Value::None];
-        let call = Call { service: "marketProxy", method: "PlaceBuyOrder", args: &buy, kwargs: &kwargs, bound: false, bind_params: None };
+        let call = Call { request: None, service: "marketProxy", method: "PlaceBuyOrder", args: &buy, kwargs: &kwargs, bound: false, bind_params: None };
         let buy_result = market::dispatch(&mut c, &call).await.expect("market dispatch");
         let after_buy = snapshot(&test_db, pilot.character).await;
         let line = infinity_service::values::keyval([("stationID", Value::Int(station_id)), ("typeID", Value::Int(i64::from(ty))), ("price", Value::Float(100000.0)), ("quantity", Value::Int(1))]);
         let batch = [Value::Int(station_id), Value::List(vec![line]), Value::Bool(false)];
-        let call = Call { service: "marketProxy", method: "BuyMultipleItems", args: &batch, kwargs: &kwargs, bound: false, bind_params: None };
+        let call = Call { request: None, service: "marketProxy", method: "BuyMultipleItems", args: &batch, kwargs: &kwargs, bound: false, bind_params: None };
         let batch_result = market::dispatch(&mut c, &call).await.expect("market dispatch");
         let after_batch = snapshot(&test_db, pilot.character).await;
         let sell_result = if let Some(item) = item {
             let line = infinity_service::values::keyval([("stationID", Value::Int(station_id)), ("typeID", Value::Int(i64::from(ty))), ("itemID", Value::Int(item)), ("price", Value::Float(100000.0)), ("quantity", Value::Int(1)), ("officeID", Value::None)]);
             let sell = [Value::List(vec![line]), Value::Bool(false), Value::Int(1), Value::None];
-            let call = Call { service: "marketProxy", method: "PlaceMultiSellOrder", args: &sell, kwargs: &kwargs, bound: false, bind_params: None };
+            let call = Call { request: None, service: "marketProxy", method: "PlaceMultiSellOrder", args: &sell, kwargs: &kwargs, bound: false, bind_params: None };
             Some(market::dispatch(&mut c, &call).await.expect("market dispatch"))
         } else { None };
         let after_sell = snapshot(&test_db, pilot.character).await;

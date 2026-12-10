@@ -25,7 +25,7 @@ fn ball(id: i64, type_id: i32, owner: i64, pilot: Option<i64>) -> Ball {
 
 async fn call(client: &mut Client, method: &str, args: &[Value]) {
     let kwargs = Value::Dict(vec![]);
-    let call = Call { service: "dogmaIM", method, args, kwargs: &kwargs, bound: false, bind_params: None };
+    let call = Call { request: None, service: "dogmaIM", method, args, kwargs: &kwargs, bound: false, bind_params: None };
     services::dispatch(client, &call).await.unwrap_or_else(|error| panic!("dogmaIM {method} failed: {error:?}"));
 }
 

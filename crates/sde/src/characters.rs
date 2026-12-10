@@ -8,7 +8,7 @@ use std::collections::HashMap;
 pub struct StartingSkill { pub type_id: i32, pub level: i32 }
 pub struct Race { pub race_id: i64, pub ship_type_id: Option<i32>, pub skills: Vec<StartingSkill> }
 pub struct Bloodline {
-    pub bloodline_id: i64, pub charisma: Option<i32>, pub intelligence: Option<i32>,
+    pub bloodline_id: i64, pub race_id: Option<i64>, pub charisma: Option<i32>, pub intelligence: Option<i32>,
     pub memory: Option<i32>, pub perception: Option<i32>, pub willpower: Option<i32>,
 }
 pub struct NpcCharacter {

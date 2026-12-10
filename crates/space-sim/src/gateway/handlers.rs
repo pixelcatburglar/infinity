@@ -7,7 +7,10 @@ use super::{context::HandlerContext, achievements, character_titles, space_conte
 #[derive(Clone, Copy)]
 enum Route {
     AchievementDefinition,
+    Achievement,
     CharacterTitleDefinition,
+    CharacterTitle,
+    CharacterTitleAdmin,
     SpaceContent,
     CareerGoalDefinitions,
     CareerGoalStates,
@@ -24,7 +27,22 @@ enum Route {
 
 const CLAIMS: &[(&str, Route)] = &[
     ("eve_public.achievement.definition.api.cdn.GetLatestRequest", Route::AchievementDefinition),
+    ("eve_public.achievement.api.GetRequest", Route::Achievement),
+    ("eve_public.achievement.category.api.GetRequest", Route::Achievement),
+    ("eve_public.achievement.showcase.api.GetCharacterScoreRequest", Route::Achievement),
+    ("eve_public.achievement.reward.api.GetUnclaimedRequest", Route::Achievement),
+    ("eve_public.achievement.reward.api.ClaimRequest", Route::Achievement),
+    ("eve_public.achievement.api.admin.ResetAllRequest", Route::Achievement),
+    ("eve_public.achievement.api.admin.AddProgressRequest", Route::Achievement),
+    ("eve_public.achievement.api.admin.CompleteRequest", Route::Achievement),
+    ("eve_public.achievement.api.admin.ResetRequest", Route::Achievement),
     ("eve_public.cosmetic.character.title.definition.api.GetLatestRequest", Route::CharacterTitleDefinition),
+    ("eve_public.cosmetic.character.title.api.GetOwnedRequest", Route::CharacterTitle),
+    ("eve_public.cosmetic.character.title.api.GetEquippedForCharacterRequest", Route::CharacterTitle),
+    ("eve_public.cosmetic.character.title.api.EquipRequest", Route::CharacterTitle),
+    ("eve_public.cosmetic.character.title.api.UnequipRequest", Route::CharacterTitle),
+    ("eve_public.cosmetic.character.title.api.admin.GrantRequest", Route::CharacterTitleAdmin),
+    ("eve_public.cosmetic.character.title.api.admin.RevokeRequest", Route::CharacterTitleAdmin),
     ("eve_public.space.api.cdn.GetUpdateRequest", Route::SpaceContent),
     ("eve_public.career.goal.api.GetDefinitionsRequest", Route::CareerGoalDefinitions),
     ("eve_public.career.goal.api.GetAllRequest", Route::CareerGoalStates),
@@ -78,6 +96,7 @@ pub(super) fn validate() -> anyhow::Result<()> {
     }
     plex::validate()?;
     ship_cosmetics::validate()?;
+    character_titles::wire::validate()?;
     crate::services::daily_goals::wire::validate()?;
     Ok(())
 }
@@ -88,7 +107,10 @@ pub(super) async fn handle(ctx: &HandlerContext<'_>, name: &str, req: &DynamicMe
     let Some((_, route)) = CLAIMS.iter().find(|(claim, _)| *claim == name) else { return Dispatch::Unclaimed };
     let result = match route {
         Route::AchievementDefinition => achievements::definition::handle(ctx, name).map_err(GatewayError::Internal),
+        Route::Achievement => achievements::handle(ctx, name, req).await,
         Route::CharacterTitleDefinition => character_titles::definition::handle(ctx, name).map_err(GatewayError::Internal),
+        Route::CharacterTitle => character_titles::api::handle(ctx, name, req).await,
+        Route::CharacterTitleAdmin => character_titles::admin::handle(ctx, name, req).await,
         Route::SpaceContent => space_content::handle(ctx, name).map_err(GatewayError::Internal),
         Route::CareerGoalDefinitions => career_goals::career_goal_definitions().map_err(GatewayError::Internal),
         Route::CareerGoalStates => career_goals::career_goal_states().map_err(GatewayError::Internal),

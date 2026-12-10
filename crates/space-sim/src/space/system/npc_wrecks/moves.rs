@@ -62,6 +62,7 @@ impl System {
     }
 
     fn admit_npc_move_root(&self, identity: &Identity, expected: &NpcWreckIdentity) -> Result<(), CallError> {
+        if self.structure_access_held(expected.root) { return Err(busy()); }
         if !Arc::ptr_eq(&expected.incarnation, &self.npc_wrecks.incarnation) { return Err(denied()); }
         let entry = self.npc_wrecks.roots.get(&expected.root).ok_or_else(denied)?;
         if entry.claim.is_some() || entry.ball_departed { return Err(busy()); }

@@ -28,6 +28,7 @@ pub(crate) struct CommittedFitting {
     stance: Option<StanceTransition>,
     module_flags: Vec<(i64, Option<i32>)>,
     bank_masters: Option<std::collections::HashMap<i64, i64>>,
+    dynamic_items: Vec<(Key, Option<std::sync::Arc<infinity_storage::dao::dynamic_items::MutationMetadata>>)>,
 }
 
 enum Change {
@@ -88,6 +89,7 @@ impl Fit {
         })).collect();
         self.apply_committed_fitting(&CommittedFitting {
             changes, candidates: Vec::new(), stance: None, module_flags: Vec::new(), bank_masters: None,
+            dynamic_items: Vec::new(),
         });
         for capture in captures.iter().filter(|capture| capture.row.offline) {
             self.dissolve_bank(capture.row.module);
@@ -101,6 +103,7 @@ impl Fit {
         if self.cargo_unlimited() || after.cargo_unlimited() { targets.insert(ATTR_CAPACITY); }
         for fit in [Some(self), (!std::ptr::eq(self, after)).then_some(after)].into_iter().flatten() {
             targets.extend(fit.dogma.passive_by_attribute.keys().copied());
+            targets.extend(fit.dogma.system_modifiers().iter().filter_map(|modifier| modifier.attribute_id));
             for source in &fit.dogma.runtime_sources {
                 if let Some(collection) = fit.dogma.sde.dbuffs.get(source.collection_id) {
                     targets.extend(collection.modifiers.iter().map(|m| m.modifier.modified));
@@ -156,6 +159,9 @@ impl Fit {
     pub(crate) fn into_committed_fitting(mut self, before: &Fit) -> CommittedFitting {
         let candidates = before.fitting_candidates(&self);
         let mut keys = BTreeSet::new();
+        let dynamic_items = before.dynamic_items.keys().chain(self.dynamic_items.keys()).copied()
+            .collect::<BTreeSet<_>>().into_iter()
+            .map(|key| (key, self.dynamic_items.get(&key).cloned())).collect();
         keys.extend(before.dogma.nodes().keys().chain(self.dogma.nodes().keys()).copied()
             .filter(|key| matches!(key, Key::Ship | Key::Module(_) | Key::Charge(_) | Key::Drone(_))));
         let mut changes = Vec::new();
@@ -197,7 +203,7 @@ impl Fit {
                 (before.module_flags.get(&module).copied() != flag).then_some((module, flag))
             }).collect();
         let bank_masters = (self.bank_masters != before.bank_masters).then_some(self.bank_masters);
-        CommittedFitting { changes, candidates, stance: None, module_flags, bank_masters }
+        CommittedFitting { changes, candidates, stance: None, module_flags, bank_masters, dynamic_items }
     }
 
     /// Apply only fields changed by the committed operation to the current
@@ -278,6 +284,15 @@ impl Fit {
                 }
             }
         }
+        for (key, metadata) in &change.dynamic_items {
+            if !keep(*key) { continue; }
+            match metadata {
+                Some(metadata) => { self.dynamic_items.insert(*key, std::sync::Arc::clone(metadata)); }
+                None => { self.dynamic_items.remove(key); }
+            }
+            applied = true;
+        }
+        if applied { self.rebuild_dynamic_items(); }
         if applied { infinity_core::poison::lock_or_exit(self.dogma.memo.get_mut()).clear(); }
         applied
     }
@@ -350,7 +365,7 @@ impl CommittedFitting {
                 overrides: vec![(ATTR_HULL_DAMAGE, Some(0.0))],
             },
         )).collect();
-        Self { changes, candidates: Vec::new(), stance: None, module_flags: Vec::new(), bank_masters: None }
+        Self { changes, candidates: Vec::new(), stance: None, module_flags: Vec::new(), bank_masters: None, dynamic_items: Vec::new() }
     }
 
     /// A committed override-only field delta: `Some` sets the final persisted
@@ -367,7 +382,7 @@ impl CommittedFitting {
             candidates.extend(overrides.iter().filter_map(|&(attr, _)| generic(attr).then_some((key, attr))));
             (key, Change::Update { online: None, overrides, cargo_unlimited: None })
         }).collect();
-        Self { changes, candidates, stance: None, module_flags: Vec::new(), bank_masters: None }
+        Self { changes, candidates, stance: None, module_flags: Vec::new(), bank_masters: None, dynamic_items: Vec::new() }
     }
 
     /// True when the patch carries override-only updates confined to `key`:

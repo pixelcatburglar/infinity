@@ -4,7 +4,7 @@ use infinity_core::consts::FLAG_CARGO;
 
 fn item(id: i64, quantity: i64) -> Item {
     Item { item_id: id, type_id: 1, owner_id: 2, location_id: 3, flag_id: FLAG_CARGO,
-        quantity, singleton: false, group_id: 0, category_id: 0, custom_info: None }
+        quantity, singleton: false, group_id: 0, category_id: 0, custom_info: None, binding_owner: None }
 }
 
 #[test]

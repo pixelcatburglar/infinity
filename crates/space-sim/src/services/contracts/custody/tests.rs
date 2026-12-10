@@ -79,8 +79,8 @@ async fn inactive_retained_office_denies_source_and_returns_to_station_deliverie
         id: 0, kind: 0, issuer: actor.character, issuer_corp: corp, for_corp: true,
         issuer_wallet_key: 0, acceptor_wallet_key: 0, issuer_hangar_flag: FLAG_CORP_SAG1,
         issuer_source_location: office, assignee: 0, acceptor: 0, start: station, end: 0,
-        price: 0.0, reward: 0.0, collateral: 0.0, paid_deposit: 0.0, auction_tax_rate: 0.0,
-        auction_tax_maximum: 0.0, title: String::new(), description: String::new(), volume: 0.0,
+        price: 0, reward: 0, collateral: 0, paid_deposit: 0, auction_tax_rate: 0,
+        auction_tax_maximum: 0, title: String::new(), description: String::new(), volume: 0.0,
         num_days: 0, status: 0, issued: 0, expires: 0, accepted: 0, completed: 0, package: None,
     };
     assert_eq!(issuer_return(&db, &contract).await.unwrap().location, office);

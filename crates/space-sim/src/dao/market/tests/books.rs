@@ -250,7 +250,7 @@ async fn market_rpc_global_books_quotes_and_history_arity() {
         let empty = [];
         let plex_type = [Value::Int(i64::from(TYPE_PLEX))];
         fn call<'a>(method: &'a str, args: &'a [Value], kwargs: &'a Value) -> Call<'a> {
-            Call { service: "marketProxy", method, args, kwargs, bound: false, bind_params: None }
+            Call { request: None, service: "marketProxy", method, args, kwargs, bound: false, bind_params: None }
         }
         let dedicated = services::dispatch(&mut c, &call("GetPlexOrders", &empty, &kwargs)).await.unwrap();
         let generic = services::dispatch(&mut c, &call("GetOrders", &plex_type, &kwargs)).await.unwrap();

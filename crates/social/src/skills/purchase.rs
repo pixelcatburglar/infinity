@@ -80,7 +80,7 @@ pub async fn purchase_tx<O: SkillEffects + wallets::WalletEvents>(tx: &(impl Ski
         }
     }
     let types: BTreeSet<_> = prices.into_keys().collect();
-    learning::learn_tx(tx, char_id, &types, now).await?;
+    learning::learn_tx(tx, outbox, char_id, &types, now).await?;
     let changed: Vec<_> = types.into_iter().collect();
     completion::finish_tx(tx, outbox, sde, fences, char_id, now, &progress, &changed).await?;
     Ok(Value::list(ids.iter().copied().map(Value::Int)))

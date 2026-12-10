@@ -5,6 +5,8 @@
 
 use super::*;
 
+mod mixed_batch;
+
 const PLAYER_OWNER: i64 = 90_000_001;
 
 fn caller() -> LootCaller { LootCaller { character: 100, corporation: 200, fleet: Some(300) } }

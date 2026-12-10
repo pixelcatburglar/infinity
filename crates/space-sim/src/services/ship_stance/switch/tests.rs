@@ -47,7 +47,7 @@ async fn in_space_switch_requires_a_matching_live_pilot() {
     world.with(system, move |s| s.install_condition(ship, condition.into_condition(), fit)).await.expect("system actor");
     let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
     world.register_pilot(char_id, tx);
-    let session = infinity_core::session::OnlineSession { character_id: char_id, user_id: Some(actor.account), session_id: 1, ship_id: Some(ship),
+    let session = infinity_core::session::OnlineSession { corp_account_key: None, character_id: char_id, user_id: Some(actor.account), session_id: 1, ship_id: Some(ship),
         station_id: None, system_id: Some(system), corporation_id: Some(1), alliance_id: None, faction_id: None, fleet_id: None, role: 0, corporation_role: 0 };
     world.set_online_session(char_id, Some(session.clone()));
     let pilot = Identity { char_id, ship_id: Some(ship), corp_id: 1, station_id: None, system_id: Some(system) };

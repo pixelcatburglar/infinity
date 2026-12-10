@@ -8,7 +8,8 @@ pub mod python_effects;
 
 pub struct Attribute {
     pub attribute_id: i32,
-    pub default_value: Option<f64>, pub stackable: Option<bool>
+    pub default_value: Option<f64>, pub stackable: Option<bool>,
+    pub high_is_good: Option<bool>,
 }
 pub struct Modifier { pub func: String, pub domain: String, pub op: i32, pub modified: i32, pub modifying: i32, pub group: Option<i32>, pub skill: Option<i32>, pub target_category: Option<i32> }
 pub struct Effect {
@@ -35,7 +36,7 @@ impl Dogma {
         for r in attributes {
             let pos = result.attributes.len(); result.attribute_ids.insert(r.attribute_id, pos);
             if let Some(name) = &r.name { result.attribute_names.entry(name.clone()).or_default().push(pos); }
-            result.attributes.push(Attribute { attribute_id: r.attribute_id, default_value: r.default_value, stackable: r.stackable });
+            result.attributes.push(Attribute { attribute_id: r.attribute_id, default_value: r.default_value, stackable: r.stackable, high_is_good: r.high_is_good });
         }
         for r in effects {
             let pos = result.effects.len(); result.effect_ids.insert(r.effect_id, pos);

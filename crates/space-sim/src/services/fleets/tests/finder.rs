@@ -5,7 +5,7 @@ use infinity_service::values::value_field;
 use infinity_core::session::OnlineSession;
 
 fn session(id: i64, corp: i64, alliance: Option<i64>, faction: Option<i64>) -> OnlineSession {
-    OnlineSession { character_id: id, user_id: None, session_id: id, ship_id: None, station_id: None, system_id: Some(10), corporation_id: Some(corp), alliance_id: alliance, faction_id: faction, fleet_id: None, role: 0, corporation_role: 0 }
+    OnlineSession { corp_account_key: None, character_id: id, user_id: None, session_id: id, ship_id: None, station_id: None, system_id: Some(10), corporation_id: Some(corp), alliance_id: alliance, faction_id: faction, fleet_id: None, role: 0, corporation_role: 0 }
 }
 fn contact(id: i64, standing: f32) -> Contact {
     Contact { contact_id: id, relationship: standing, in_watchlist: false, label_mask: 0 }
@@ -150,7 +150,7 @@ async fn application_becomes_normal_invitation_without_membership() {
     { let mut st = state(); st.fleets.insert(fleet_id, fleet); st.of.insert(leader, fleet_id); }
     let args = [Value::Int(fleet_id), Value::Bool(true)];
     let kwargs = Value::None;
-    let call = Call { service: "fleetProxy", method: "ApplyToJoinFleet", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+    let call = Call { request: None, service: "fleetProxy", method: "ApplyToJoinFleet", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
     assert_eq!(super::super::fleet_proxy::dispatch(&mut client, &call).await.unwrap().unwrap(), Value::Bool(true));
     let request = leader_rx.try_recv().unwrap();
     assert_eq!(request.0, "OnFleetJoinRequest");

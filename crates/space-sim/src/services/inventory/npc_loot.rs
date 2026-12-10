@@ -96,7 +96,7 @@ fn game_item(item: &Item) -> GameItem {
     GameItem {
         item_id: item.item_id, type_id: item.type_id, owner_id: item.owner_id,
         location_id: item.location_id, flag_id: item.flag_id, quantity: item.quantity,
-        singleton: item.singleton, custom_info: item.custom_info.clone(),
+        singleton: item.singleton, custom_info: item.custom_info.clone(), binding_owner: item.binding_owner,
     }
 }
 
@@ -297,7 +297,7 @@ pub(in crate::services) async fn reconcile_busy(world: &World, sde: &Arc<Sde>, c
 /// One taken-slice write inside the pickup transaction.
 enum TakeWrite {
     /// This attempt staged and moved the slice itself.
-    Applied,
+    Applied(i64),
     /// The frozen receipt already existed; nothing was written again.
     Preexisting,
 }
@@ -445,8 +445,13 @@ pub(super) async fn take(
             .into_iter().collect(),
         _ => Vec::new(),
     };
-    if reachability.refresh_depots(&world, &depot_writes, false).await.is_none() { return Err(denied()); }
+    if reachability.refresh_depots(&world, &depot_writes, false).await.is_none() {
+        return holds.finish(db, world, Err(denied()), &[]).await;
+    }
     let depot_accessed = depot_writes.iter().find_map(|&(id, _)| reachability.depot(id));
+    let auto_compression = super::movement::auto_compression::AutoCompression::capture(identity, world, sde,
+        space_system, location, super::movement::classify_move_flag(npc.item.category_id, destination_flag).0,
+        std::iter::once(npc.item.type_id)).await;
     guard.may_execute();
     holds.may_execute();
     let active_ship = identity.ship_id;
@@ -457,6 +462,7 @@ pub(super) async fn take(
                 (sde_op.clone(), container.clone(), reachability.clone(), fences.clone(), settle.clone(), audience.clone());
             let (destination_ancestry, destination_parent) = (destination_ancestry.clone(), destination_parent.clone());
             let claim = claim.clone();
+            let auto_compression = auto_compression.clone();
             Box::pin(async move {
                 let Some(slice) = taken::materialize_taken(tx, &sde, &claim, claim.taken().first().ok_or_else(denied)?).await? else {
                     return Ok((TakeWrite::Preexisting, Vec::new(), None));
@@ -504,9 +510,10 @@ pub(super) async fn take(
                     Some(super::super::effects::online::fitting::capture(tx, &sde, &fences, owner, location).await?)
                 } else { None };
                 let actor = if audience.is_some() { char_id } else { destination.item_owner };
-                let moved_id = taken::move_taken(tx, &sde, outbox, &slice, &destination, &locks, audience.as_ref(), actor, &claim).await?
+                let compressed = auto_compression.applies(&slice);
+                let moved_id = taken::move_taken(tx, &sde, outbox, &slice, &destination, &locks, audience.as_ref(), actor, &claim, compressed).await?
                     .ok_or_else(denied)?;
-                if let Some(audience) = &audience {
+                if let Some(audience) = audience.as_ref().filter(|_| !compressed) {
                     if let Some(moved) = load_items(tx, &sde, ItemQuery::Id(moved_id)).await.map_err(db_err)?.into_iter().next() {
                         let mut change = vec![(IX_LOCATION_ID, Value::Int(slice.location_id)), (IX_FLAG, Value::Int(i64::from(slice.flag_id)))];
                         if slice.owner_id != moved.owner_id { change.push((IX_OWNER_ID, Value::Int(slice.owner_id))); }
@@ -528,7 +535,7 @@ pub(super) async fn take(
                     let after = infinity_storage::dao::items::loot_rights::root(tx, location).await.map_err(db_err)?.ok_or_else(denied)?.empty;
                     (before != after).then_some((after, token))
                 } else { None };
-                Ok((TakeWrite::Applied, seed_sets, empty))
+                Ok((TakeWrite::Applied(moved_id), seed_sets, empty))
             })
         },
         move |write, outbox| async move {
@@ -543,7 +550,7 @@ pub(super) async fn take(
         },
     ).await;
     match result {
-        Ok((TakeWrite::Applied, seeds, _)) => {
+        Ok((TakeWrite::Applied(moved_id), seeds, _)) => {
             holds.commit(world, &seeds).await;
             // The committed take renews its depot root; a frozen re-read or a
             // rolled-back attempt never does.

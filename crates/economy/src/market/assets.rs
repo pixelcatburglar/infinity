@@ -6,6 +6,7 @@
 //! or sources, and asset ownership is not implicitly transferred between owners.
 //! Corporation locks and vote-case reservations bind singleton originals only;
 //! singletons are refused below, so sell sources need no extra lock or query.
+//! Sell sources also refuse runtime bindings anywhere in the item tree before escrow.
 use super::{db_err, notify_error, CallError, Order, TradeParty, DepositReceipt, MarketInventory, Notifications, PlexNotices};
 use infinity_core::consts::{FLAG_CORP_DELIVERIES, FLAG_CORP_SAG1, CORP_HANGAR_DIVISIONS, FLAG_HANGAR};
 use infinity_storage::dao::items::loading::{Item, ItemQuery};
@@ -36,6 +37,9 @@ pub(super) async fn source(ex: &(impl Executor + ?Sized), sde: &Sde, party: Trad
     // lock through their writes, and the order's guarded quantity write in
     // take_items revalidates owner, location, flag, singleton and quantity.
     if infinity_storage::dao::industry::has_active_blueprint_job(ex, &[item.item_id]).await.map_err(db_err)? { return Err(notify_error(messages::industry::BLUEPRINT_ACTIVE)); }
+    if !infinity_service::soul_bound::transfer_allowed(ex, &[item.item_id], 0).await? {
+        return Err(notify_error(messages::soul_bound::TRANSFER_FORBIDDEN));
+    }
     if item.singleton { return Err(user_error(messages::MSG_REPACKAGE_BEFORE_SELLING, vec![("item".into(), Value::Int(type_id))])); }
     Ok(item)
 }
@@ -49,7 +53,7 @@ async fn receipt(ex: &(impl Executor + ?Sized), outbox: &mut (impl Notifications
 }
 
 async fn deposit(ex: &(impl Executor + ?Sized), sde: &Arc<Sde>, outbox: &mut (impl Notifications + MarketInventory + ?Sized), party: TradeParty, location: i64, flag: i32, type_id: i32, quantity: i64) -> Result<(), CallError> {
-    let deposited = outbox.deposit(ex, sde, party.financial.id == party.issuer, party.financial.id, location, flag, type_id, quantity).await?;
+    let deposited = outbox.deposit(ex, sde, party.financial.id == party.issuer, party.financial.id, location, flag, type_id, quantity, None).await?;
     for item in deposited.items() { receipt(ex, outbox, party, item).await?; }
     Ok(())
 }

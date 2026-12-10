@@ -35,29 +35,47 @@ pub(super) async fn resign_ceo(db: &Db, sde: &Arc<infinity_sde::Sde>, world: &Wo
             // The dissolution, its market guard and its law publication are
             // owned here; a dropped caller cannot leave members half-moved.
             super::super::crimewatch::law::owned(async move {
+            let resources = crate::services::projects::Resources::from_world(&world).map_err(CallError::from)?;
+            loop {
+            let prepared = match crate::services::projects::departure::Prepared::prepare(&resources, corp, &scope.characters).await {
+                Ok(prepared) => Arc::new(prepared),
+                Err(crate::services::projects::Error::Conflict) => continue,
+                Err(error) => return Err(CallError::from(error)),
+            };
             let _market = infinity_economy::market::lock().await;
             let receipt = super::super::crimewatch::law::acknowledge(&world, crate::space::targeting::next_generation(), &scope).await?;
             let attempt = receipt.attempt();
             let post = world.clone();
-            let written = db.transaction(
-                |tx, outbox: &mut crate::db::outbox::Outbox| {
+            let result = db.transaction::<_, _, crate::services::projects::Error, crate::db::outbox::Outbox, _, _, _>(
+                |tx, outbox| {
                     outbox.law_attempt(attempt.clone());
                     let attempt = attempt.clone();
                     let others = others.clone();
                     let sde = sde.clone();
+                    let prepared = Arc::clone(&prepared);
+                    let resources = resources.clone();
+                    let cohort = scope.characters.clone();
                     Box::pin(async move {
-                        infinity_social::corps::leadership::dissolve_in(tx, &sde, outbox, corp, me, others, now, || attempt.mark_written()).await
+                        prepared.prelock(tx, &cohort).await?;
+                        infinity_social::corps::leadership::dissolve_in(tx, &sde, outbox, corp, me, others, now, || attempt.mark_written(),
+                            move |tx, outbox| Box::pin(async move { prepared.settle(tx, outbox, &resources, Some((me, now))).await })).await
                     })
                 },
-                |moved, outbox| std::future::ready({ crate::scheduler::wake(); dispatch_world(moved, outbox, &post) }),
+                |value, outbox| std::future::ready({
+                    crate::scheduler::wake();
+                    if let Err(error) = dispatch_world((), outbox, &post) { tracing::warn!(?error, "committed corporation dissolution publication failed"); }
+                    Ok(value)
+                }),
             ).await;
-            match written {
-                // The committed close is proved against the database like every
-                // other rare root: the migrated character records and the
-                // closed corporation's own hulls are installed or sealed by the
-                // one canonical fenced proof.
-                Ok(_moved) => { receipt.prove(&db, &world).await; Ok(Value::None) }
-                Err(error) => { receipt.prove(&db, &world).await; Err(error) }
+            match result {
+                Err(crate::services::projects::Error::Conflict) => {
+                    receipt.restore(&world).await;
+                    drop(_market);
+                    continue;
+                }
+                Ok(_moved) => { drop(_market); receipt.prove(&db, &world).await; return Ok(Value::None); }
+                Err(error) => { drop(_market); receipt.prove(&db, &world).await; return Err(error.into()); }
+            }
             }
             }).await
         }

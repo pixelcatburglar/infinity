@@ -15,7 +15,7 @@ async fn committed_foreign_refund_stays_unknown_until_its_row_is_restored() {
     let charge = f.sde.types.iter().find(|ty| ty.published == Some(true) && ty.category_id != Some(infinity_core::consts::CATEGORY_SHIP) && f.sde.is_tradable(ty.type_id)).unwrap().type_id;
     let external = creation::positioned(&f.db, kind, foreign_owner, system, [6.0, 0.0, 0.0]).await.unwrap();
     let stack = transfers::insert(&f.db, charge, foreign_owner, external, infinity_core::consts::FLAG_CARGO, infinity_core::consts::MAX_STACK_QUANTITY).await.unwrap();
-    infinity_storage::dao::items::pending_reloads::insert(&f.db, foreign_owner, target, target, infinity_core::consts::FLAG_CARGO, charge, 40, infinity_core::consts::FLAG_CARGO, external).await.unwrap();
+    infinity_storage::dao::items::pending_reloads::insert(&f.db, foreign_owner, target, target, infinity_core::consts::FLAG_CARGO, charge, 40, infinity_core::consts::FLAG_CARGO, external, None).await.unwrap();
     let row = infinity_storage::dao::items::space_ships::unpiloted(&f.db, system).await.unwrap().into_iter().find(|row| row.item_id == target).unwrap();
     let prepared = balls::unpiloted(&f.db, f.sde.clone(), &row).await.unwrap();
     f.world.with(system, move |s| prepared.install(s, |s, ball| s.add_persistent_ship(ball))).await.unwrap();

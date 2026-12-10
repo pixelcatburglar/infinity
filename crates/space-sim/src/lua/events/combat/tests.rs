@@ -25,7 +25,7 @@ fn lua_preserves_incarnations_and_amount_text() {
 }
 fn events() -> Vec<GameEvent> {
     let s = entity(1); let t = entity(2); let ctx = context();
-    let valuation = LossValuation { components: vec![ValuationComponent { category: ValuationCategory::Hull, type_id: 1, quantity: 1, unit_price: Some(amount("0")) }], source: ValuationSource::RetailPricesAverage, source_revision: None, valuation_observed_at: 10, npc_insurance_paid: infinity_core::isk::IskAmount::ZERO };
+    let valuation = LossValuation { components: vec![ValuationComponent { category: ValuationCategory::Hull, type_id: 1, quantity: 1, destroyed_quantity: Some(1), unit_price: Some(amount("0")) }], source: ValuationSource::RetailPricesAverage, source_revision: None, valuation_observed_at: 10, npc_insurance_paid: infinity_core::isk::IskAmount::ZERO };
     let key = SettlementKey { settlement: SettlementId { source_instance: [1; 16], generation: 1, sequence: 1, target_id: 2, target_incarnation: [2; 16] }, part: SettlementPart::Whole };
     vec![damage(vec![slice(0, 0), slice(1, 1)]),
         GameEvent::RemoteRepairApplied { char_id: Some(1), context: ctx, source: s, target: t, module_id: None, effect_id: Some(4), layer: HpLayer::Hull, slices: vec![slice(0, 0)] },
@@ -225,4 +225,25 @@ fn contradictory_source_and_final_blow_are_rejected() {
         participants.push(KillParticipant { character_id: 3, entity: b, final_blow: true, damage: amount("1") });
     }
     rejects(&loss);
+}
+
+#[test]
+fn loss_destroyed_quantities_survive_lua_and_old_journal_rows_stay_unknown() {
+    let loss = events().remove(4);
+    let lua = Lua::new();
+    let table = loss.to_lua(&lua).unwrap();
+    let valuation: Table = table.get("valuation").unwrap();
+    let components: Table = valuation.get("components").unwrap();
+    assert_eq!(components.get::<Table>(1).unwrap().get::<i64>("destroyed_quantity").unwrap(), 1);
+    let mut old = serde_json::to_value(&loss).unwrap();
+    old["LossSettled"]["valuation"]["components"][0].as_object_mut().unwrap().remove("destroyed_quantity");
+    let decoded = crate::progress::codec::decode(crate::progress::codec::SCHEMA_VERSION, "LossSettled", &old.to_string()).unwrap();
+    let GameEvent::LossSettled { mut valuation, .. } = decoded else { panic!("loss expected") };
+    assert_eq!(valuation.components[0].destroyed_quantity, None);
+    for destroyed in [-1, 2] {
+        valuation.components[0].destroyed_quantity = Some(destroyed);
+        let mut invalid = loss.clone();
+        if let GameEvent::LossSettled { valuation: value, .. } = &mut invalid { *value = valuation.clone(); }
+        rejects(&invalid);
+    }
 }

@@ -30,7 +30,7 @@ async fn box_snapshot_counts_all_rows_reservations_and_validates_replacement() {
     let first = transfers::insert(&tx, charge, 1, parent, FLAG_CARGO, 2).await.unwrap();
     let second = transfers::insert(&tx, charge, 2, parent, FLAG_HANGAR, 3).await.unwrap();
     let nested = transfers::insert(&tx, charge, 1, first, FLAG_CARGO, 100).await.unwrap();
-    let pending = pending_reloads::insert(&tx, 2, 1, 1, 1, charge, 2, FLAG_HANGAR, parent).await.unwrap();
+    let pending = pending_reloads::insert(&tx, 2, 1, 1, 1, charge, 2, FLAG_HANGAR, parent, None).await.unwrap();
     let expected = load_items(&tx, &sde, ItemQuery::Id(parent)).await.unwrap().pop().unwrap();
     let snapshot = loading::capacity_snapshot(&tx, parent).await.unwrap();
     assert_eq!(snapshot.items.len(), 2);
@@ -141,12 +141,12 @@ async fn overfull_box_merge_and_restack_conserve_all_items() {
     let bind = Value::tuple([Value::Int(parent)]);
     let kwargs = Value::Dict(vec![]);
     let merge = [Value::list([Value::tuple([Value::Int(b), Value::Int(c), Value::Int(1)])])];
-    let call = Call { service: INVENTORY, method: "MultiMerge", args: &merge, kwargs: &kwargs, bound: true, bind_params: Some(&bind) };
+    let call = Call { request: None, service: INVENTORY, method: "MultiMerge", args: &merge, kwargs: &kwargs, bound: true, bind_params: Some(&bind) };
     inventory(&mut client, &call).await.unwrap();
     let after_merge = loading::capacity_snapshot(&db, parent).await.unwrap();
     assert_eq!(after_merge.items.iter().map(|item| i128::from(item.quantity)).sum::<i128>(), i128::from(quantity) + 5);
     assert_eq!(hold_storage::container_room(&client.sde, after_merge.parent.as_ref().unwrap(), &after_merge.items, &after_merge.reloads).unwrap().unwrap().used, used_before);
-    let call = Call { service: INVENTORY, method: "StackAll", args: &[], kwargs: &kwargs, bound: true, bind_params: Some(&bind) };
+    let call = Call { request: None, service: INVENTORY, method: "StackAll", args: &[], kwargs: &kwargs, bound: true, bind_params: Some(&bind) };
     inventory(&mut client, &call).await.unwrap();
     let after = loading::capacity_snapshot(&db, parent).await.unwrap();
     assert_eq!(after.items.len(), 1);
@@ -238,7 +238,7 @@ async fn legacy_negative_rows_count_for_display_and_deposit_admission() {
     assert_eq!((room.capacity, room.used), (super::super::holds::CapacityLimit::Finite(capacity), capacity));
     assert_eq!(item_capacity_reply(&tx, &sde, parent, Some(&expected)).await.unwrap(), keyval([("capacity", Value::Float(capacity)), ("used", Value::Float(capacity))]));
     let mut outbox: Outbox = Outbox::default();
-    let error = crate::services::items::deposit(&tx, &sde, &mut outbox, &Destination::owned(1, parent, FLAG_CARGO), charge, 1, 0).await.err().unwrap();
+    let error = crate::services::items::deposit(&tx, &sde, &mut outbox, &Destination::owned(1, parent, FLAG_CARGO), charge, 1, 0, None).await.err().unwrap();
     assert!(matches!(error, CallError::User { msg, .. } if msg == infinity_core::messages::MSG_NOT_ENOUGH_CARGO_SPACE));
     let after = loading::capacity_snapshot(&tx, parent).await.unwrap();
     assert_eq!(fingerprint(&after), before_rows);

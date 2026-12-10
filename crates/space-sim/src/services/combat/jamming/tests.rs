@@ -104,6 +104,7 @@ fn jamming_drone_or_controller_invalidates_its_lock_without_losing_control() {
         let mut victim = ball; victim.id = target; victim.char_id = None; victim.owner_id = target;
         victim.pos[0] = 20.0; victim.old_pos = victim.pos;
         let spec = crate::space::drone::DroneSpec {
+            cruise_speed: 0.0, chase_distance: 0.0,
             type_id: 1, bandwidth: 5.0, scan_resolution: 0.0, control_range: 10000.0,
             max_target_range: 0.0, optimal_range: 1000.0, orbit_range: 500.0,
             duration_ms: 1000.0, effect_id: Some(1),

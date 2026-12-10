@@ -26,7 +26,7 @@ async fn remote_nested_hulls_and_empty_and_full_containers() {
     let bind = Value::tuple([Value::Int(local), Value::Int(GROUP_STATION)]);
     let kwargs = Value::None;
     let args = [Value::Int(can), Value::Int(remote), Value::Int(system)];
-    let call = Call { service: "invbroker", method: "GetContainerContents", args: &args, kwargs: &kwargs, bound: true, bind_params: Some(&bind) };
+    let call = Call { request: None, service: "invbroker", method: "GetContainerContents", args: &args, kwargs: &kwargs, bound: true, bind_params: Some(&bind) };
     assert_eq!(services::dispatch(&mut client, &call).await.unwrap(), Value::list([]));
     let child = transfers::insert(&db, can_type, f.character, can, FLAG_CARGO, 3).await.unwrap();
     let rows = services::dispatch(&mut client, &call).await.unwrap();
@@ -35,12 +35,12 @@ async fn remote_nested_hulls_and_empty_and_full_containers() {
     let Value::DbRow { descriptor, .. } = &rows[0] else { panic!("expected inventory DBRow") };
     assert_eq!(DbRowDescriptor::from_value(descriptor).unwrap().get(&rows[0], "itemID"), Some(Value::Int(child)));
     let wrong = [Value::Int(nested), Value::Int(remote), Value::Int(system + 1)];
-    let call = Call { service: "invbroker", method: "GetContainerContents", args: &wrong, kwargs: &kwargs, bound: true, bind_params: Some(&bind) };
+    let call = Call { request: None, service: "invbroker", method: "GetContainerContents", args: &wrong, kwargs: &kwargs, bound: true, bind_params: Some(&bind) };
     assert!(matches!(services::dispatch(&mut client, &call).await, Err(CallError::User { .. })));
     for location in [i64::MAX, -1] {
         db.execute("UPDATE game.items SET location_id=$2 WHERE item_id=$1", &[&hull, &location]).await.unwrap();
         let args = [Value::Int(can), Value::Int(remote)];
-        let call = Call { service: "invbroker", method: "GetContainerContents", args: &args, kwargs: &kwargs, bound: true, bind_params: Some(&bind) };
+        let call = Call { request: None, service: "invbroker", method: "GetContainerContents", args: &args, kwargs: &kwargs, bound: true, bind_params: Some(&bind) };
         assert!(matches!(services::dispatch(&mut client, &call).await, Err(CallError::User { .. })));
     }
     services::tests::fixture::cleanup(&db, f).await.unwrap();
@@ -69,8 +69,8 @@ async fn corporate_query_not_take_and_revocation_rechecks_personal_descendant() 
     let kwargs = Value::None;
     let args = [Value::Int(personal), Value::Int(station)];
     let validation = [Value::list([snapshot])];
-    let call = Call { service: "invbroker", method: "GetContainerContents", args: &args, kwargs: &kwargs, bound: true, bind_params: Some(&bind) };
-    let check = Call { service: "invbroker", method: "ValidateItemListCanBeOpened", args: &validation, kwargs: &kwargs, bound: true, bind_params: Some(&bind) };
+    let call = Call { request: None, service: "invbroker", method: "GetContainerContents", args: &args, kwargs: &kwargs, bound: true, bind_params: Some(&bind) };
+    let check = Call { request: None, service: "invbroker", method: "ValidateItemListCanBeOpened", args: &validation, kwargs: &kwargs, bound: true, bind_params: Some(&bind) };
     for (role, allowed) in [(ROLE_HANGAR_CAN_TAKE_1, false), (ROLE_HANGAR_CAN_QUERY_1, true), (0, false)] {
         db.execute("UPDATE game.characters SET corp_roles_hq=$2 WHERE character_id=$1", &[&actor.character, &role]).await.unwrap();
         let result = services::dispatch(&mut client, &call).await;
@@ -81,7 +81,7 @@ async fn corporate_query_not_take_and_revocation_rechecks_personal_descendant() 
     db.execute("UPDATE game.characters SET corp_roles_hq=$2 WHERE character_id=$1", &[&actor.character, &ROLE_HANGAR_CAN_QUERY_1]).await.unwrap();
     assert_eq!(services::dispatch(&mut client, &call).await.unwrap(), Value::list([]));
     let office_bind = Value::tuple([Value::Int(office)]);
-    let office_call = Call { service: "invInventory", method: "GetSelfInvItem", args: &[], kwargs: &kwargs, bound: true, bind_params: Some(&office_bind) };
+    let office_call = Call { request: None, service: "invInventory", method: "GetSelfInvItem", args: &[], kwargs: &kwargs, bound: true, bind_params: Some(&office_bind) };
     let office_row = services::dispatch(&mut client, &office_call).await.unwrap();
     assert_eq!(infinity_service::values::item_descriptor().get(&office_row, "itemID"), Some(Value::Int(office)));
     db.execute("UPDATE game.offices SET rented_until=$2 WHERE office_id=$1", &[&office, &infinity_core::time::filetime_now()]).await.unwrap();
@@ -119,7 +119,7 @@ async fn foreign_shared_bay_requires_current_grant_visibility_and_range() {
     let shared = transfers::insert(&db, can_type, actor.character, host, FLAG_FLEET_HANGAR, 1).await.unwrap();
     db.execute("UPDATE game.items SET singleton=true WHERE item_id=$1", &[&shared]).await.unwrap();
     let private = transfers::insert(&db, module_type, owner.character, host, FLAG_FITTING_FIRST, 1).await.unwrap();
-    combat::apply_loads(&db, host, &[(private, FLAG_FITTING_FIRST, charge_type, 2, 0)]).await.unwrap();
+    assert!(combat::apply_loads(&db, host, &[(private, FLAG_FITTING_FIRST, charge_type, 2, 0, None)]).await.unwrap());
     ship_configuration::patch(&db, host, owner.character, &Patch { fleet_hangar_corp: Some(true), ..Default::default() }).await.unwrap();
     client.session.apply(vec![("shipid", Value::Int(pilot)), ("stationid", Value::None), ("solarsystemid", Value::Int(system)), ("corpid", Value::Int(corp))]);
     client.world.system(system).await.unwrap();
@@ -137,10 +137,10 @@ async fn foreign_shared_bay_requires_current_grant_visibility_and_range() {
     let bind = Value::tuple([Value::Int(system), Value::Int(GROUP_SOLAR_SYSTEM)]);
     let kwargs = Value::None;
     let args = [Value::Int(host), Value::Int(system)];
-    let call = Call { service: "invbroker", method: "GetContainerContents", args: &args, kwargs: &kwargs, bound: true, bind_params: Some(&bind) };
+    let call = Call { request: None, service: "invbroker", method: "GetContainerContents", args: &args, kwargs: &kwargs, bound: true, bind_params: Some(&bind) };
     let snapshot = infinity_service::items::item_row(&load_items(&db, &client.sde, ItemQuery::Id(shared)).await.unwrap().pop().unwrap());
     let validation = [Value::list([snapshot])];
-    let check = Call { service: "invbroker", method: "ValidateItemListCanBeOpened", args: &validation, kwargs: &kwargs, bound: true, bind_params: Some(&bind) };
+    let check = Call { request: None, service: "invbroker", method: "ValidateItemListCanBeOpened", args: &validation, kwargs: &kwargs, bound: true, bind_params: Some(&bind) };
     let result = services::dispatch(&mut client, &call).await.unwrap();
     assert_eq!(result.items().unwrap().len(), 1);
     assert_eq!(infinity_service::values::item_descriptor().get(&result.items().unwrap()[0], "itemID"), Some(Value::Int(shared)));

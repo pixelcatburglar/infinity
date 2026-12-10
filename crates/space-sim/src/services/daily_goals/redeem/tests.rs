@@ -63,7 +63,7 @@ async fn real_rewards_replay_and_home_retry() {
     db.execute("UPDATE game.accounts SET plex_balance=0 WHERE user_id=$1", &[&fixture.account]).await.unwrap();
     let (sender, mut pilot) = tokio::sync::mpsc::unbounded_channel();
     world.register_pilot(fixture.character, sender);
-    world.set_online_session(fixture.character, Some(infinity_core::session::OnlineSession {
+    world.set_online_session(fixture.character, Some(infinity_core::session::OnlineSession { corp_account_key: None,
         character_id: fixture.character, user_id: Some(fixture.account), session_id: 1, ship_id: None, station_id: None,
         system_id: None, corporation_id: None, alliance_id: None, faction_id: None, fleet_id: None, role: 0, corporation_role: 0,
     }));
@@ -142,7 +142,7 @@ async fn real_rewards_replay_and_home_retry() {
     db.execute("UPDATE game.characters SET free_skill_points=0 WHERE character_id=$1", &[&fixture.character]).await.unwrap();
     let current_station = sde.map.stations().find(|s| s.station_id != station).expect("distinct current NPC station").station_id;
     db.execute("UPDATE game.characters SET station_id=$2 WHERE character_id=$1", &[&fixture.character, &current_station]).await.unwrap();
-    world.set_online_session(fixture.character, Some(infinity_core::session::OnlineSession {
+    world.set_online_session(fixture.character, Some(infinity_core::session::OnlineSession { corp_account_key: None,
         character_id: fixture.character, user_id: Some(fixture.account), session_id: 1, ship_id: None, station_id: Some(current_station),
         system_id: None, corporation_id: None, alliance_id: None, faction_id: None, fleet_id: None, role: 0, corporation_role: 0,
     }));

@@ -33,23 +33,27 @@ pub async fn destroy(ex: &(impl Executor + ?Sized), ship: i64, master: i64) -> R
 pub async fn remove_slave(ex: &(impl Executor + ?Sized), ship: i64, slave: i64) -> Result<u64, Error> {
     ex.execute("DELETE FROM game.weapon_banks WHERE ship_id = $1 AND slave_id = $2", &[&ship, &slave]).await
 }
-pub async fn delete_reserved(ex: &(impl Executor + ?Sized), ship: i64, rows: &std::collections::BTreeMap<i32, (i32, i64, i64)>) -> Result<bool, Error> {
-    for (&flag, &(kind, quantity, _)) in rows {
-        if ex.execute("DELETE FROM game.module_charges WHERE ship_id = $1 AND flag_id = $2 AND type_id = $3 AND quantity = $4", &[&ship, &flag, &kind, &quantity]).await? == 0 { return Ok(false); }
+pub async fn delete_reserved(ex: &(impl Executor + ?Sized), ship: i64, rows: &std::collections::BTreeMap<i32, (i32, i64, i64, Option<i64>)>) -> Result<bool, Error> {
+    for (&flag, &(kind, quantity, _, binding_owner)) in rows {
+        if ex.execute("DELETE FROM game.module_charges WHERE ship_id = $1 AND flag_id = $2 AND type_id = $3 AND quantity = $4 AND binding_owner IS NOT DISTINCT FROM $5::bigint", &[&ship, &flag, &kind, &quantity, &binding_owner]).await? == 0 { return Ok(false); }
     }
     Ok(true)
 }
-pub async fn insert_cargo(ex: &(impl Executor + ?Sized), ship: i64, flag: i32, rows: &std::collections::BTreeMap<(i64, i32), i64>) -> Result<Vec<i64>, Error> {
+pub async fn insert_cargo(ex: &(impl Executor + ?Sized), ship: i64, flag: i32, rows: &std::collections::BTreeMap<(i64, i32, Option<i64>), i64>) -> Result<Vec<i64>, Error> {
     let mut ids = Vec::with_capacity(rows.len());
-    for (&(owner, kind), &quantity) in rows {
-        ids.push(transfers::insert(ex, kind, owner, ship, flag, quantity).await?);
+    for (&(owner, kind, binding_owner), &quantity) in rows {
+        let id = transfers::insert(ex, kind, owner, ship, flag, quantity).await?;
+        if let Some(bound) = binding_owner { super::soul_bound::bind(ex, id, bound).await?; }
+        ids.push(id);
     }
     Ok(ids)
 }
-pub async fn apply_loads(ex: &(impl Executor + ?Sized), ship: i64, loads: &[(i64, i32, i32, i64, i64)]) -> Result<(), Error> {
-    for &(_, flag, kind, quantity, _) in loads {
-        ex.execute("INSERT INTO game.module_charges (ship_id, flag_id, type_id, quantity) VALUES ($1, $2, $3, $4)
-                         ON CONFLICT (ship_id, flag_id) DO UPDATE SET type_id = EXCLUDED.type_id, quantity = EXCLUDED.quantity", &[&ship, &flag, &kind, &quantity]).await?;
+pub async fn apply_loads(ex: &(impl Executor + ?Sized), ship: i64, loads: &[(i64, i32, i32, i64, i64, Option<i64>)]) -> Result<bool, Error> {
+    for &(_, flag, kind, quantity, _, binding_owner) in loads {
+        let changed = ex.execute("INSERT INTO game.module_charges (ship_id, flag_id, type_id, quantity, binding_owner) VALUES ($1, $2, $3, $4, $5)
+                         ON CONFLICT (ship_id, flag_id) DO UPDATE SET type_id = EXCLUDED.type_id, quantity = EXCLUDED.quantity, binding_owner = EXCLUDED.binding_owner
+                         WHERE game.module_charges.quantity = 0 OR (game.module_charges.type_id = EXCLUDED.type_id AND game.module_charges.binding_owner IS NOT DISTINCT FROM EXCLUDED.binding_owner)", &[&ship, &flag, &kind, &quantity, &binding_owner]).await?;
+        if changed != 1 { return Ok(false); }
     }
-    Ok(())
+    Ok(true)
 }

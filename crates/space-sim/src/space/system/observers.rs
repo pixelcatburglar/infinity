@@ -128,6 +128,14 @@ pub(in crate::space) enum DestinyAudience {
 }
 
 impl System {
+    pub fn notify_pilot(&self, char_id: i64, name: &str, args: Vec<Value>) {
+        self.registry.notify_pilot(char_id, name, args);
+    }
+
+    /// The sender captured with this pilot's membership, not the current registry sender.
+    pub(crate) fn pilot_sender(&self, character: i64) -> Option<super::NotifyTx> {
+        self.pilots.get(&character).and_then(|pilot| pilot.binding.as_ref()).map(|binding| binding.sender().clone())
+    }
     pub(crate) fn capture_ball(&mut self, id: i64) -> Option<BallToken> {
         if !self.balls.contains_key(&id) { return None; }
         let serial = *self.ball_tokens.entry(id).or_insert_with(|| {

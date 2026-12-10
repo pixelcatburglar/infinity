@@ -20,11 +20,11 @@ async fn contents_dispatch_and_native_charge_roundtrip() {
     let ship = transfers::insert(&db, ship_type, fixture.character, station, FLAG_HANGAR, 1).await.unwrap();
     db.execute("UPDATE game.items SET singleton=true WHERE item_id=$1", &[&ship]).await.unwrap();
     let module = transfers::insert(&db, module_type, fixture.character, ship, FLAG_FITTING_FIRST, 1).await.unwrap();
-    combat::apply_loads(&db, ship, &[(module, FLAG_FITTING_FIRST, charge_type, 2, 0)]).await.unwrap();
+    assert!(combat::apply_loads(&db, ship, &[(module, FLAG_FITTING_FIRST, charge_type, 2, 0, None)]).await.unwrap());
     let bind = Value::tuple([Value::Int(station), Value::Int(GROUP_STATION)]);
     let kwargs = Value::None;
     for args in [vec![Value::Int(ship), Value::Int(station)], vec![Value::Int(ship), Value::Int(station), Value::None], vec![Value::Int(ship), Value::Int(station), Value::Int(system)]] {
-        let call = Call { service: "invbroker", method: "GetContainerContents", args: &args, kwargs: &kwargs, bound: true, bind_params: Some(&bind) };
+        let call = Call { request: None, service: "invbroker", method: "GetContainerContents", args: &args, kwargs: &kwargs, bound: true, bind_params: Some(&bind) };
         let result = services::dispatch(&mut client, &call).await.unwrap();
         let result = marshal::loads(&marshal::dumps(&result)).unwrap();
         let rows = result.items().unwrap();
@@ -54,15 +54,15 @@ async fn contents_dispatch_and_native_charge_roundtrip() {
         (vec![Value::Int(ship), Value::Int(station)], true, Value::list([Value::Int(station), Value::Int(GROUP_STATION)]), Value::None),
         (vec![Value::Int(ship), Value::Int(station)], true, bind.clone(), Value::Dict(vec![(Value::str("bad"), Value::Int(1))])),
     ] {
-        let call = Call { service: "invbroker", method: "GetContainerContents", args: &args, kwargs: &keywords, bound, bind_params: Some(&params) };
+        let call = Call { request: None, service: "invbroker", method: "GetContainerContents", args: &args, kwargs: &keywords, bound, bind_params: Some(&params) };
         assert!(matches!(services::dispatch(&mut client, &call).await, Err(CallError::User { .. })));
     }
     let wrong_system = [Value::Int(ship), Value::Int(station), Value::Int(system + 1)];
-    let wrong = Call { service: "invbroker", method: "GetContainerContents", args: &wrong_system, kwargs: &kwargs, bound: true, bind_params: Some(&bind) };
+    let wrong = Call { request: None, service: "invbroker", method: "GetContainerContents", args: &wrong_system, kwargs: &kwargs, bound: true, bind_params: Some(&bind) };
     assert!(matches!(services::dispatch(&mut client, &wrong).await, Err(CallError::User { .. })));
     db.execute("UPDATE game.items SET owner_id=$2 WHERE item_id=$1", &[&ship, &(fixture.character + 1)]).await.unwrap();
     let args = [Value::Int(ship), Value::Int(station)];
-    let stale = Call { service: "invbroker", method: "GetContainerContents", args: &args, kwargs: &kwargs, bound: true, bind_params: Some(&bind) };
+    let stale = Call { request: None, service: "invbroker", method: "GetContainerContents", args: &args, kwargs: &kwargs, bound: true, bind_params: Some(&bind) };
     assert!(matches!(services::dispatch(&mut client, &stale).await, Err(CallError::User { .. })));
     db.execute("UPDATE game.items SET owner_id=$2 WHERE item_id=$1", &[&ship, &fixture.character]).await.unwrap();
     db.execute("DELETE FROM game.module_charges WHERE ship_id=$1", &[&ship]).await.unwrap();

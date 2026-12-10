@@ -48,7 +48,7 @@ async fn committed_resource_deliveries_create_exact_progress_slices() -> anyhow:
         for (stage, (label, kind, type_id, volume, units)) in resources.into_iter().enumerate() {
             let rock = infinity_storage::dao::asteroids::insert_batch(&db, system, &[NewAsteroid { field: system, type_id, quantity: units + 2, radius: 1.0, pos: [0.0; 3] }]).await?[0].id;
             owned_rocks.lock().unwrap().push(rock);
-            let mut pending = fixed_intent(rock, type_id, volume, units as f64);
+            let mut pending = mining_intent(rock, type_id, volume, units as f64);
             pending.inputs.waste_probability = 100.0;
             pending.inputs.waste_volume_multiplier = 10.0;
             let delivery_sde = sde.clone();
@@ -58,12 +58,12 @@ async fn committed_resource_deliveries_create_exact_progress_slices() -> anyhow:
                 Box::pin(async move {
                     let snapshot = crate::services::inventory::hold_storage::HoldCapacity::capture(
                         &crate::services::fit::Fit::load_unpiloted(tx, sde.clone(), ship).await?, FLAG_CARGO)?;
-                    let outcome = deliver(tx, outbox, &sde, owner, system, 1, &pending, snapshot).await?;
+                    let outcome = deliver(tx, outbox, &sde, owner, system, 1, &pending, snapshot, system).await?;
                     let stage = match outcome {
                         DeliveryOutcome::Delivered(_) => "delivered",
                         DeliveryOutcome::Full { .. } => "full",
                         DeliveryOutcome::NoYield => "no yield",
-                        DeliveryOutcome::Depleted { .. } => "depleted",
+                        DeliveryOutcome::Depleted(_) => "depleted",
                         DeliveryOutcome::Missing => "missing",
                     };
                     assert_eq!(stage, "delivered", "{label} type {type_id} ({kind}) delivery outcome");
@@ -138,7 +138,7 @@ async fn missing_delivery_snapshot_rolls_back_rock_cargo_and_ledger() -> anyhow:
     let before = crate::dao::mining_ledger::list(&f.db, owner, i64::MIN, i64::MAX).await?;
     let cargo: i64 = f.db.query_one("SELECT count(*) AS count FROM game.items WHERE owner_id=$1 AND location_id=$2", &[&owner, &ship]).await?.get("count");
     for missing_ship in [false, true] {
-        let pending = fixed_intent(rock, type_id, volume, 3.0);
+        let pending = mining_intent(rock, type_id, volume, 3.0);
         let sde = f.sde.clone();
         let result: Result<(), CallError> = f.db.transaction(|tx, outbox: &mut Outbox| {
             let pending = pending.clone();
@@ -152,7 +152,7 @@ async fn missing_delivery_snapshot_rolls_back_rock_cargo_and_ledger() -> anyhow:
                     tx.execute("DELETE FROM game.characters WHERE character_id=$1", &[&owner]).await.expect("remove fixture character")
                 };
                 assert_eq!(removed, 1);
-                deliver(tx, outbox, &sde, owner, system, 1, &pending, snapshot).await?;
+                deliver(tx, outbox, &sde, owner, system, 1, &pending, snapshot, system).await?;
                 Ok(())
             })
         }, |value, _| async move { Ok(value) }).await;

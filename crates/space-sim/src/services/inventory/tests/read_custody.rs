@@ -30,7 +30,7 @@ async fn real_contract_escrow_and_open_trade_deny_roots_and_children() {
     ]);
     let kwargs = Value::None;
     let args = [payload, Value::Bool(true)];
-    let create = Call { service: "contractProxy", method: "CreateContract", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+    let create = Call { request: None, service: "contractProxy", method: "CreateContract", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
     let result = services::dispatch(&mut client, &create).await.unwrap();
     let contract = result.items().unwrap()[0].as_int().unwrap();
     let row = db.query_one("SELECT owner_id,location_id FROM game.items WHERE item_id=$1", &[&root]).await.unwrap();
@@ -48,10 +48,10 @@ async fn real_contract_escrow_and_open_trade_deny_roots_and_children() {
     for id in [root, child, staged, staged_child] {
         let snapshot = infinity_service::items::item_row(&load_items(&db, &client.sde, ItemQuery::Id(id)).await.unwrap().pop().unwrap());
         let args = [Value::Int(id), Value::Int(station)];
-        let call = Call { service: "invbroker", method: "GetContainerContents", args: &args, kwargs: &kwargs, bound: true, bind_params: Some(&bind) };
+        let call = Call { request: None, service: "invbroker", method: "GetContainerContents", args: &args, kwargs: &kwargs, bound: true, bind_params: Some(&bind) };
         assert!(matches!(services::dispatch(&mut client, &call).await, Err(CallError::User { .. })));
         let args = [Value::list([snapshot])];
-        let call = Call { service: "invbroker", method: "ValidateItemListCanBeOpened", args: &args, kwargs: &kwargs, bound: true, bind_params: Some(&bind) };
+        let call = Call { request: None, service: "invbroker", method: "ValidateItemListCanBeOpened", args: &args, kwargs: &kwargs, bound: true, bind_params: Some(&bind) };
         assert_eq!(services::dispatch(&mut client, &call).await.unwrap(), Value::list([Value::Int(id)]));
     }
     assert_eq!(fingerprint(&db, owner.character).await, before);

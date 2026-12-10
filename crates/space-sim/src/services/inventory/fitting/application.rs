@@ -6,6 +6,10 @@
 //! transaction rolls the whole call back with no partial commit.
 //! Whole-row slot moves reuse the known item with its destination and singleton
 //! state; split moves reload the newly allocated row and its own metadata.
+//! A newly assembled multi-fit hull need not be active. Its already-authorized
+//! personal hangar stock shares this application core; missing fitting skills
+//! and insufficient bay capacity leave that demand in the hangar and report a
+//! valid partial fit. Existing bound FitFitting keeps its atomic refusal rules.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
@@ -82,16 +86,16 @@ async fn screen_moving(
     screened.extend(inventory_dao::descendants(ex, roots).await.map_err(db_err)?);
     screened.extend(locks.rows().iter().map(|row| row.item_id));
     let ids: Vec<i64> = screened.into_iter().collect();
-    if !infinity_storage::dao::trades::reserved(ex, &ids).await.map_err(db_err)?.is_empty() { return Err(refuse()); }
+    if !infinity_storage::dao::items::reservations::reserved(ex, &ids).await.map_err(db_err)?.is_empty() { return Err(refuse()); }
     if infinity_storage::dao::industry::has_active_blueprint_job(ex, &ids).await.map_err(db_err)? { return Err(refuse()); }
     let blueprints = item_locks::locked_blueprints(sde, locks, &ids)?;
     item_locks::ensure_mutable(ex, &blueprints).await?;
     Ok(())
 }
 
-/// `game.module_charges` rows compare by `(flag, type, quantity)`.
-fn charge_tuples(rows: &[charges::Charge]) -> BTreeSet<(i32, i32, i64)> {
-    rows.iter().map(|row| (row.flag_id, row.type_id, row.quantity)).collect()
+/// Loaded rows compare by exact quantity and binding identity.
+fn charge_tuples(rows: &[charges::Charge]) -> BTreeSet<(i32, i32, i64, Option<i64>)> {
+    rows.iter().map(|row| (row.flag_id, row.type_id, row.quantity, row.binding_owner)).collect()
 }
 
 /// Record an honestly-unfulfilled demand; overflow is an internal error,
@@ -125,6 +129,26 @@ fn take_one(by_id: &mut BTreeMap<i64, Item>, id: i64) -> Result<(Item, Option<i6
     } else {
         Ok((by_id.remove(&id).ok_or_else(refuse)?, None))
     }
+}
+
+/// Check fitting prerequisites without moving a candidate into the hull.
+async fn candidate_skills(
+    tx: &(impl Executor + ?Sized), sde: &Sde, fit: &mut Fit, item: &Item,
+) -> Result<(), CallError> {
+    use infinity_dogma::{Key, Location, Node};
+    let overrides = dogma::overrides(tx, item.item_id).await.map_err(db_err)?
+        .into_iter().map(|row| (row.attribute_id, row.value)).collect();
+    let key = Key::Module(item.item_id);
+    let previous = fit.dogma.insert_node(key, Node {
+        type_id: item.type_id, data_position: sde.types.position(item.type_id),
+        location: Location::Ship, online: false, active: false, overloaded: false,
+        projected_effect: None, projection_resistance_attribute: None, receiver: None,
+        charge_type: None, level: None, overrides, cargo_unlimited: false, charge_values: Vec::new(),
+    });
+    let result = fit_validation::required_skills(&fit.dogma, sde, key, item.type_id, false);
+    fit.dogma.remove_node(&key);
+    if let Some(node) = previous { fit.dogma.insert_node(key, node); }
+    result
 }
 
 /// Prove every populated ship hold still fits its contents under `final_fit`.
@@ -199,7 +223,7 @@ pub(super) async fn strip(
             return Err(refuse());
         }
     }
-    let loaded_types: BTreeSet<i32> = charge_rows.iter().filter(|row| row.quantity > 0).map(|row| row.type_id).collect();
+    let loaded_types: BTreeSet<_> = charge_rows.iter().filter(|row| row.quantity > 0).map(|row| (row.type_id, row.binding_owner)).collect();
     let mut deposits = ChargeDeposits::capture(tx, sde, &hangar, &loaded_types).await?;
 
     let mut requests = vec![LockRequest { item_id: ship, strength: LockStrength::Update }];
@@ -244,7 +268,7 @@ pub(super) async fn strip(
     let mut touched: Vec<(i64, i32)> = Vec::new();
     let mut bank_changed = false;
     for item in &targets {
-        let loaded = charge_rows.iter().find(|row| row.flag_id == item.flag_id && row.quantity > 0).map(|row| row.type_id);
+        let loaded = charge_rows.iter().find(|row| row.flag_id == item.flag_id && row.quantity > 0).map(|row| (row.type_id, row.binding_owner));
         bank_changed |= unfit_slot(tx, sde, outbox, ship, item, &hangar, policy, fences, &mut deposits, loaded, &online_ids, &locks).await?;
         outbox.event(crate::lua::events::GameEvent::ItemsMoved {
             char_id, item_id: item.item_id, from_location_id: ship,
@@ -270,10 +294,10 @@ pub(super) async fn strip(
 /// combinations replace only as a complete legal set, and every unfulfilled
 /// unit is reported as missing, but only a real quantity shortage may be
 /// missing; any structural refusal rolls the whole call back.
-pub(super) async fn fit(
+pub(in crate::services) async fn fit(
     tx: &(impl Executor + ?Sized), sde: &Arc<Sde>, outbox: &mut Outbox<MoveEffect>,
     parsed: &ParsedFit, char_id: i64, station: i64, policy: &OnlinePolicy, fences: &OnlineFences,
-    held: bool, settle: &crate::services::combat::loaded::Settlement,
+    held: bool, settle: &crate::services::combat::loaded::Settlement, new_hull: bool,
 ) -> Result<(Vec<(i32, i64)>, Seeds), CallError> {
     let hull = bound_hull(tx, sde, parsed.ship_id).await?;
     if hull.owner_id != char_id
@@ -281,10 +305,12 @@ pub(super) async fn fit(
         || hull.location_id != station
         || parsed.source_location != station
         || hull.flag_id != FLAG_HANGAR { return Err(refuse()); }
-    // Check the persisted dock and selected ship; session claims alone grant
-    // nothing: the bound ship must be the caller's active ship at the station.
-    let location = character_ship::current(tx, char_id).await.map_err(db_err)?.ok_or_else(refuse)?;
-    if location.station != Some(station) || location.ship != Some(parsed.ship_id) { return Err(refuse()); }
+    // Bound FitFitting must target the persisted active hull. Multi-fit checks
+    // the persisted NPC dock once in its per-hull transaction before assembly.
+    if !new_hull {
+        let location = character_ship::current(tx, char_id).await.map_err(db_err)?.ok_or_else(refuse)?;
+        if location.station != Some(station) || location.ship != Some(parsed.ship_id) { return Err(refuse()); }
+    }
 
     // Candidate ids are hints only. An existing supplied row must be a real
     // item of the demanded type owned by the caller, and live either at the
@@ -321,7 +347,7 @@ pub(super) async fn fit(
     let hangar = Destination::owned(char_id, hull.location_id, FLAG_HANGAR);
     let charge_rows = charges::all(tx, parsed.ship_id).await.map_err(db_err)?;
     if charge_rows.iter().any(|row| row.quantity < 0) { return Err(refuse()); }
-    let loaded_types: BTreeSet<i32> = charge_rows.iter().filter(|row| row.quantity > 0).map(|row| row.type_id).collect();
+    let loaded_types: BTreeSet<_> = charge_rows.iter().filter(|row| row.quantity > 0).map(|row| (row.type_id, row.binding_owner)).collect();
     let mut deposits = ChargeDeposits::capture(tx, sde, &hangar, &loaded_types).await?;
 
     // Lock and screen only still-existing candidates: a vanished supplied id
@@ -437,7 +463,7 @@ pub(super) async fn fit(
                     // layout is ever judged or committed.
                     for (slot, occupant, id) in &chosen {
                         if let Some(item) = occupant {
-                            let loaded = charge_rows.iter().find(|row| row.flag_id == item.flag_id && row.quantity > 0).map(|row| row.type_id);
+                            let loaded = charge_rows.iter().find(|row| row.flag_id == item.flag_id && row.quantity > 0).map(|row| (row.type_id, row.binding_owner));
                             bank_changed |= unfit_slot(tx, sde, outbox, parsed.ship_id, item, &hangar, policy, fences, &mut deposits, loaded, &online_ids, &locks).await?;
                             outbox.event(crate::lua::events::GameEvent::ItemsMoved {
                                 char_id, item_id: item.item_id, from_location_id: parsed.ship_id,
@@ -503,8 +529,18 @@ pub(super) async fn fit(
             add_missing(&mut missing, slot.type_id, 1)?;
             continue;
         };
+        if new_hull {
+            match candidate_skills(tx, sde, &mut boundary_fit, &by_id[&id]).await {
+                Ok(()) => {}
+                Err(CallError::User { msg, .. }) if msg == messages::MSG_FITTING_HAS_SKILL_PREREQUISITES => {
+                    add_missing(&mut missing, slot.type_id, 1)?;
+                    continue;
+                }
+                Err(error) => return Err(error),
+            }
+        }
         if let Some(item) = &occupant {
-            let loaded = charge_rows.iter().find(|row| row.flag_id == item.flag_id && row.quantity > 0).map(|row| row.type_id);
+            let loaded = charge_rows.iter().find(|row| row.flag_id == item.flag_id && row.quantity > 0).map(|row| (row.type_id, row.binding_owner));
             bank_changed |= unfit_slot(tx, sde, outbox, parsed.ship_id, item, &hangar, policy, fences, &mut deposits, loaded, &online_ids, &locks).await?;
             outbox.event(crate::lua::events::GameEvent::ItemsMoved {
                 char_id, item_id: item.item_id, from_location_id: parsed.ship_id,
@@ -552,6 +588,17 @@ pub(super) async fn fit(
                     if usable <= 0 { continue; }
                     let take_amount = usable.min(left);
                     let take = (!item.singleton && take_amount < usable).then_some(take_amount);
+                    if new_hull {
+                        let additions = [hold_storage::Addition { type_id, singleton: item.singleton, quantity: take_amount }];
+                        match hold_storage::check_destination(tx, sde, char_id, parsed.ship_id, flag,
+                            &additions, hold_storage::Replaced::default(), hold_storage::CapacitySource::Current).await {
+                            Ok(_) => {}
+                            Err(CallError::User { msg, .. }) if holds::descriptor(flag).is_some_and(|hold| hold.full == msg) => {
+                                break;
+                            }
+                            Err(error) => return Err(error),
+                        }
+                    }
                     let moved = move_core(tx, sde, outbox, &item, &Destination::owned(char_id, parsed.ship_id, flag),
                         take, Custody::Preserve, &locks, None, None, char_id).await?.ok_or_else(refuse)?;
                     if take.is_some() {

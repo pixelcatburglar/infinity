@@ -7,7 +7,7 @@ mod integration;
 
 fn fixture_module(id: i64, flag: i32, kind: i32, group: i64, charge: Option<(i32, i128)>) -> Module {
     Module { item: Item { item_id: id, type_id: kind, owner_id: 1, location_id: 1, flag_id: flag,
-        quantity: 1, singleton: true, group_id: group, category_id: i64::from(CATEGORY_MODULE), custom_info: None }, online: true, charge }
+        quantity: 1, singleton: true, group_id: group, category_id: i64::from(CATEGORY_MODULE), custom_info: None, binding_owner: None }, online: true, charge }
 }
 
 fn user_key(error: CallError) -> String {
@@ -66,7 +66,7 @@ fn ship_authorization_requires_active_ship() {
 async fn rpc(client: &mut Client, method: &str, ship: i64, first: i64, second: i64) -> CallResult {
     let args = [Value::Int(ship), Value::Int(first), Value::Int(second)];
     let kwargs = Value::Dict(vec![]);
-    crate::services::dogma::dispatch(client, &Call { service: "dogmaIM", method, args: &args, kwargs: &kwargs, bound: true, bind_params: None }).await
+    crate::services::dogma::dispatch(client, &Call { request: None, service: "dogmaIM", method, args: &args, kwargs: &kwargs, bound: true, bind_params: None }).await
 }
 
 async fn rows(db: &Db, ship: i64) -> Vec<(i64, i64)> {
@@ -194,14 +194,14 @@ async fn real_bank_rpcs_and_transactional_rules() {
     assert!(rpc(&mut client, "LinkWeapons", ship, guns[0], guns[1]).await.is_err());
     assert!(rows(&db, ship).await.is_empty());
     db.execute("DELETE FROM game.module_charges WHERE ship_id=$1 AND flag_id=$2", &[&ship, &28_i32]).await.unwrap();
-    pending_reloads::insert(&db, owner, ship, guns[1], 28, ammo[0], 1, infinity_core::consts::FLAG_CARGO, ship).await.unwrap();
+    pending_reloads::insert(&db, owner, ship, guns[1], 28, ammo[0], 1, infinity_core::consts::FLAG_CARGO, ship, None).await.unwrap();
     assert!(rpc(&mut client, "LinkWeapons", ship, guns[0], guns[1]).await.is_ok());
     db.execute("DELETE FROM game.pending_reloads WHERE ship_id=$1", &[&ship]).await.unwrap();
     assert!(rpc(&mut client, "UnlinkAllModules", ship, 0, 0).await.is_ok());
     set_charge(&db, ship, 27, ammo[0], 10).await;
     set_charge(&db, ship, 28, ammo[0], 5).await;
     set_charge(&db, ship, 29, ammo[0], 5).await;
-    pending_reloads::insert(&db, owner, ship, guns[1], 28, ammo[0], 5, infinity_core::consts::FLAG_CARGO, ship).await.unwrap();
+    pending_reloads::insert(&db, owner, ship, guns[1], 28, ammo[0], 5, infinity_core::consts::FLAG_CARGO, ship, None).await.unwrap();
     assert!(rpc(&mut client, "LinkWeapons", ship, guns[0], guns[1]).await.is_ok());
     let before_topup_refusal = rows(&db, ship).await;
     assert!(rpc(&mut client, "LinkWeapons", ship, guns[0], guns[2]).await.is_err());

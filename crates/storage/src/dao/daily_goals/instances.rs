@@ -29,11 +29,11 @@ pub async fn get(ex: &(impl Executor + ?Sized), owner: i64, id: &str) -> Result<
 pub async fn period(ex: &(impl Executor + ?Sized), owner: i64, kind: &str, start: i64) -> Result<Vec<GoalRow>, crate::Error> {
     ex.query(&format!("SELECT {COLUMNS} FROM game.daily_goal_instances WHERE character_id=$1 AND kind=$2 AND period_start=$3 ORDER BY goal_id"), &[&owner,&kind,&start]).await?.iter().map(GoalRow::from_row).collect()
 }
-/// Discover an owner's complete candidate period union with a caller-supplied sentinel.
-/// The limit applies in SQL before immutable snapshots are materialized.
+/// Discover the non-retired ordinary generations, single bonus and monthly union.
+/// Future generations remain visible so service slot validation refuses them.
 pub async fn bounded_period_union(ex: &(impl Executor + ?Sized), owner: i64, days: &[i64], months: &[i64], limit: i64) -> Result<Vec<GoalRow>, crate::Error> {
     if limit <= 0 { return Err(crate::Error::Progress(anyhow::anyhow!("invalid goal union limit"))); }
-    ex.query(&format!("SELECT {COLUMNS} FROM game.daily_goal_instances WHERE character_id=$1 AND ((kind='day' AND period_start=ANY($2::bigint[])) OR (kind='month' AND period_start=ANY($3::bigint[]))) ORDER BY goal_id LIMIT $4"), &[&owner,&days,&months,&limit]).await?.iter().map(GoalRow::from_row).collect()
+    ex.query(&format!("SELECT {COLUMNS} FROM game.daily_goal_instances g WHERE character_id=$1 AND ((kind='day' AND period_start=ANY($2::bigint[])) OR (kind='month' AND period_start=ANY($3::bigint[]))) AND (category<>'ordinary' OR EXISTS (SELECT 1 FROM game.daily_goal_periods p WHERE p.character_id=g.character_id AND p.kind=g.kind AND p.period_start=g.period_start AND g.generation>=p.generation)) ORDER BY goal_id LIMIT $4"), &[&owner,&days,&months,&limit]).await?.iter().map(GoalRow::from_row).collect()
 }
 fn validate_ids(ids: &[String]) -> Result<(), crate::Error> {
     let canonical = |id: &str| id.len() == 36 && id.bytes().enumerate().all(|(i, c)| {

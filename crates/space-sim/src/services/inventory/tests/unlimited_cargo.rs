@@ -75,7 +75,7 @@ async fn stale_captured_capacity_refuses_after_reset_and_changes_nothing() {
                     let destination = crate::services::inventory::destination::Destination::owned(actor.character, ship, FLAG_CARGO);
                     Box::pin(async move {
                         crate::services::items::deposit_with_capacity(tx, &sde, outbox, &destination, kind, 1, 0,
-                            Default::default(), source).await
+                            Default::default(), source, None).await
                     })
                 },
                 |value, _| async {
@@ -126,7 +126,7 @@ async fn committed_deposit_survives_reset_while_later_reset_waits_on_hold_lock()
             infinity_core::consts::MAX_STACK_QUANTITY, crate::services::inventory::holds::CapacityLimit::Unlimited, 0.0).is_ok());
         let destination = crate::services::inventory::destination::Destination::owned(actor.character, ship, FLAG_CARGO);
         let receipt = crate::services::items::deposit_with_capacity(&holder, &sde, &mut outbox, &destination, kind,
-            infinity_core::consts::MAX_STACK_QUANTITY, 0, Default::default(), source).await.unwrap();
+            infinity_core::consts::MAX_STACK_QUANTITY, 0, Default::default(), source, None).await.unwrap();
         let deposited = receipt.last().item_id;
         let quantity = receipt.last().quantity;
         assert_eq!(quantity, infinity_core::consts::MAX_STACK_QUANTITY);

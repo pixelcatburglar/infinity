@@ -10,6 +10,11 @@ use super::{dynamic_item_service, mutation::{self, Context}};
 mod custody;
 mod fitting;
 mod container_capacity;
+#[cfg(feature = "tests-ships")]
+mod capture;
+mod schema;
+#[cfg(feature = "tests-ships")]
+mod lifecycle;
 
 /// Client dogma rack effects: loPower, hiPower and medPower.
 const MODULE_RACK_EFFECTS: [(i32, i32); 3] = [(EFFECT_LO_POWER, FLAG_FITTING_FIRST), (EFFECT_HI_POWER, infinity_core::consts::FLAG_HI_SLOT_FIRST), (EFFECT_MED_POWER, infinity_core::consts::FLAG_MED_SLOT_FIRST)];
@@ -25,6 +30,7 @@ impl Fixture {
         let sde = Arc::new(crate::sde::load(&db).await.unwrap());
         let (mutator_type, source_type, result_type) = sde.types.iter().find_map(|ty| {
             let mutation = sde.dynamic_items.get(ty.type_id)?;
+            if mutation.is_fusion() { return None; }
             mutation.mappings.iter().find_map(|(&source, &result)| {
                 let data = sde.types.get(source)?;
                 let result_data = sde.types.get(result)?;
@@ -36,6 +42,10 @@ impl Fixture {
                     .then_some((ty.type_id, source, result))
             })
         }).expect("module dynamic mapping with mutated and inherited attributes in loaded SDE");
+        Self::selected(db, sde, mutator_type, source_type, result_type).await
+    }
+
+    async fn selected(db: Db, sde: Arc<Sde>, mutator_type: i32, source_type: i32, result_type: i32) -> Self {
         let station = sde.map.stations().next().expect("station in loaded SDE").station_id;
         let ship_type = sde.types.iter().find(|ty| ty.category_id == Some(CATEGORY_SHIP)).expect("ship in loaded SDE").type_id;
         let account: i64 = db.query_one("INSERT INTO game.accounts (user_name,password_hash,role) VALUES (nextval('game.accounts_user_id_seq')::text,''::bytea,0) RETURNING user_id", &[]).await.unwrap().get("user_id");
@@ -90,7 +100,7 @@ impl Fixture {
 async fn fixed_draws_inherit_source_and_validate_boundaries() {
     let db = Db::connect(&crate::tests::database::test_database()).await.unwrap();
     let sde = crate::sde::load(&db).await.unwrap();
-    let (mutator, mutation) = sde.types.iter().find_map(|ty| sde.dynamic_items.get(ty.type_id).filter(|m| m.attributes.len() >= 2).map(|m| (ty.type_id, m))).expect("mapping with independent attributes");
+    let (mutator, mutation) = sde.types.iter().find_map(|ty| sde.dynamic_items.get(ty.type_id).filter(|m| !m.is_fusion() && m.attributes.len() >= 2).map(|m| (ty.type_id, m))).expect("ordinary mapping with independent attributes");
     let source = *mutation.mappings.keys().next().unwrap();
     let upper = f64::from_bits(1.0_f64.to_bits() - 1);
     let mut samples = [0.0, upper].into_iter().cycle();
@@ -241,7 +251,7 @@ async fn creation_persists_info_and_rejections_and_injected_failure_roll_back() 
         assert_eq!(dynamic_item_service::info(&reopened, &f.sde, result, f.owner).await.ok().unwrap(), keyval([
             ("itemID", Value::Int(result)), ("typeID", Value::Int(i64::from(f.result_type))),
             ("sourceTypeID", Value::Int(i64::from(f.source_type))), ("mutatorTypeID", Value::Int(i64::from(f.mutator_type))),
-            ("modifiers", map(&factors)), ("attributes", map(&damaged)), ("damaged", Value::Float(1.0)),
+            ("modifiers", map(&factors)), ("attributes", map(&damaged)), ("damaged", Value::Float(0.0)),
         ]));
         assert!(matches!(dynamic_item_service::info(&reopened, &f.sde, i64::MAX, f.owner).await, Err(CallError::User { .. })));
     }).await;

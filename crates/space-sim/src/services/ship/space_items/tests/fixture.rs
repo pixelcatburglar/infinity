@@ -5,10 +5,10 @@ use crate::services::{drones::tests::fixture::Fixture}; use infinity_service::ca
 pub(in crate::services::ship::space_items) struct CargoFixture { pub f: Fixture, pub commodity: i32, pub box_type: i32 }
 impl CargoFixture {
     pub async fn new() -> Self {
-        Self::with_hold_attributes(&[dogma::ATTR_FLEET_HANGAR_CAPACITY]).await
+        Box::pin(Self::with_hold_attributes(&[dogma::ATTR_FLEET_HANGAR_CAPACITY])).await
     }
     pub async fn with_hold_attributes(attributes: &[i32]) -> Self {
-        let mut f = Fixture::real_system_with_hold_attributes(attributes).await;
+        let mut f = Box::pin(Fixture::real_system_with_hold_attributes(attributes)).await;
         let system = f.sde.map.system(f.system).unwrap();
         f.db.execute("UPDATE game.characters SET constellation_id=$2, region_id=$3 WHERE character_id=$1",
             &[&f.owner, &system.constellation_id.unwrap(), &system.region_id.unwrap()]).await.unwrap();
@@ -27,13 +27,13 @@ impl CargoFixture {
     }
     pub async fn ship(&mut self, method: &str, args: &[Value]) -> CallResult {
         let params = Value::tuple([Value::Int(self.f.system), Value::Int(GROUP_SOLAR_SYSTEM)]);
-        crate::services::dispatch(&mut self.f.client, &Call { service: "ship", method, args, kwargs: &Value::None,
-            bound: true, bind_params: Some(&params) }).await
+        Box::pin(crate::services::dispatch(&mut self.f.client, &Call { request: None, service: "ship", method, args, kwargs: &Value::None,
+            bound: true, bind_params: Some(&params) })).await
     }
     pub async fn inv(&mut self, parent: i64, method: &str, args: &[Value]) -> CallResult {
         let params = Value::tuple([Value::Int(parent)]);
-        crate::services::dispatch(&mut self.f.client, &Call { service: crate::services::inventory::INVENTORY, method, args, kwargs: &Value::None,
-            bound: true, bind_params: Some(&params) }).await
+        Box::pin(crate::services::dispatch(&mut self.f.client, &Call { request: None, service: crate::services::inventory::INVENTORY, method, args, kwargs: &Value::None,
+            bound: true, bind_params: Some(&params) })).await
     }
     pub async fn item(&self, kind: i32, count: i64, flag: i32) -> i64 {
         self.f.db.query_one("INSERT INTO game.items(type_id,owner_id,location_id,flag_id,quantity,singleton) VALUES($1,$2,$3,$4,$5,false) RETURNING item_id",
@@ -63,18 +63,21 @@ impl CargoFixture {
         self.f.world.ball(self.f.system,root).await.unwrap().slim.iter()
             .find(|(key,_)| *key == "isEmpty").unwrap().1 == Value::Bool(true)
     }
-    pub async fn cleanup(self) {
-        let db = self.f.db.clone();
-        let owner = self.f.owner;
-        let deployments: Vec<i64> = db.query("SELECT deployment_id FROM game.space_item_state s JOIN game.items i USING(item_id) WHERE i.owner_id=$1 UNION SELECT deployment_id FROM game.deployable_terminal_receipts WHERE source_owner_id=$1", &[&owner]).await.unwrap().iter().map(|r|r.get("deployment_id")).collect();
-        let jobs: Vec<String> = db.query("SELECT job_id FROM game.jobs WHERE kind=ANY($1) AND ((payload::jsonb->>'deployment_id')::bigint=ANY($2) OR (payload::jsonb->'fact'->>'deployment_id')::bigint=ANY($2))",
-            &[&vec!["deployable-lifecycle","deployable-terminal"],&deployments]).await.unwrap().iter().map(|r|r.get("job_id")).collect();
-        db.execute("DELETE FROM game.jobs WHERE job_id=ANY($1)",&[&jobs]).await.unwrap();
-        db.execute("DELETE FROM game.deployable_terminal_receipts WHERE deployment_id=ANY($1)",&[&deployments]).await.unwrap();
-        db.execute("DELETE FROM game.space_item_state WHERE deployment_id=ANY($1)",&[&deployments]).await.unwrap();
-        self.f.cleanup().await;
-        assert!(db.query("SELECT 1 FROM game.space_item_state WHERE deployment_id=ANY($1)",&[&deployments]).await.unwrap().is_empty());
-        assert!(db.query("SELECT 1 FROM game.deployable_terminal_receipts WHERE deployment_id=ANY($1)",&[&deployments]).await.unwrap().is_empty());
-        assert!(db.query("SELECT 1 FROM game.jobs WHERE job_id=ANY($1)",&[&jobs]).await.unwrap().is_empty());
-    }
+    pub async fn cleanup(self) { cleanup(self.f).await; }
+}
+
+/// Remove only this fixture's deployment dependents before its item rows.
+pub(in crate::services::ship) async fn cleanup(f: Fixture) {
+    let db = f.db.clone();
+    let owner = f.owner;
+    let deployments: Vec<i64> = db.query("SELECT deployment_id FROM game.space_item_state s JOIN game.items i USING(item_id) WHERE i.owner_id=$1 UNION SELECT deployment_id FROM game.deployable_terminal_receipts WHERE source_owner_id=$1", &[&owner]).await.unwrap().iter().map(|r|r.get("deployment_id")).collect();
+    let jobs: Vec<String> = db.query("SELECT job_id FROM game.jobs WHERE kind=ANY($1) AND ((payload::jsonb->>'deployment_id')::bigint=ANY($2) OR (payload::jsonb->'fact'->>'deployment_id')::bigint=ANY($2))",
+        &[&vec!["deployable-lifecycle","deployable-terminal"],&deployments]).await.unwrap().iter().map(|r|r.get("job_id")).collect();
+    db.execute("DELETE FROM game.jobs WHERE job_id=ANY($1)",&[&jobs]).await.unwrap();
+    db.execute("DELETE FROM game.deployable_terminal_receipts WHERE deployment_id=ANY($1)",&[&deployments]).await.unwrap();
+    db.execute("DELETE FROM game.space_item_state WHERE deployment_id=ANY($1)",&[&deployments]).await.unwrap();
+    f.cleanup().await;
+    assert!(db.query("SELECT 1 FROM game.space_item_state WHERE deployment_id=ANY($1)",&[&deployments]).await.unwrap().is_empty());
+    assert!(db.query("SELECT 1 FROM game.deployable_terminal_receipts WHERE deployment_id=ANY($1)",&[&deployments]).await.unwrap().is_empty());
+    assert!(db.query("SELECT 1 FROM game.jobs WHERE job_id=ANY($1)",&[&jobs]).await.unwrap().is_empty());
 }

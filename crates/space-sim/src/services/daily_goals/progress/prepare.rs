@@ -1,6 +1,7 @@
 //! Preparation of native daily-goal delivery plans.
-//! Client contribution methods use frozen daily goals and retained content;
-//! delivery receipts remain owned by the shared progress driver.
+//! Natural delivery admits its proven subject before goal locks so completion
+//! facts share the project source fence. Paid catch-up keeps its economy ordering;
+//! frozen goals, retained content and receipts use the existing shared driver.
 use std::{collections::{BTreeMap, HashMap}, future::Future, pin::Pin, sync::Arc};
 use {infinity_storage::dao::{characters::persistence, daily_goals::periods::PeriodRow}, crate::{dao::progress::{self as journal, DeliveryState}, db::outbox::Outbox, lua::content::PinnedPolicy, progress::{ApplyError, ContentProgressResources, DeliveryKey, EventEnvelope, PrepareOutcome, PreparedDelivery}}}; use infinity_storage::transaction::TxFuture; use infinity_service::call::CallError;
 use infinity_sde::Sde;
@@ -24,11 +25,19 @@ impl Identity {
 }
 
 /// A delivery owns only the canonical identity and its prepared state, never World.
-pub(crate) struct ConcretePreparedDelivery { key: DeliveryKey, identity: Identity, change: Option<PreparedChange> }
+pub(crate) struct ConcretePreparedDelivery { key: DeliveryKey, identity: Identity, change: Option<PreparedChange>, source_actor: Option<i64> }
 impl PreparedDelivery for ConcretePreparedDelivery {
     fn key(&self) -> &DeliveryKey { &self.key }
     fn prelock<'a, 'tx>(&'a self, tx: &'a Transaction<'tx>) -> TxFuture<'a, (), ApplyError> {
-        Box::pin(async move { if let Some(change) = &self.change { change.prelock(tx).await?; } Ok(()) })
+        Box::pin(async move {
+            if let Some(change) = &self.change {
+                if let Some(actor) = self.source_actor {
+                    infinity_storage::dao::projects::admission::source(tx, &[], &[actor]).await?;
+                }
+                change.prelock(tx).await?;
+            }
+            Ok(())
+        })
     }
     fn apply<'a, 'tx>(&'a self, tx: &'a Transaction<'tx>, outbox: &'a mut Outbox, _sde: &'a Sde, event: &'a EventEnvelope) -> TxFuture<'a, (), ApplyError> {
         Box::pin(async move {
@@ -54,7 +63,7 @@ pub(super) async fn load_state(resources: &Resources, user: i64, character: i64,
 /// Capture this stage immediately before simulating the next canonical receipt.
 pub(super) fn prepared(key: DeliveryKey, event: &EventEnvelope, owner: i64, state: &mut VirtualState<PinnedPolicy>, fact: Option<&Fact>, pairs: &[(i64, i64)], at: i64) -> Result<ConcretePreparedDelivery, Error> {
     let change = business::prepared_fact(owner, state, fact, pairs, at)?;
-    Ok(ConcretePreparedDelivery { key, identity: Identity::new(event), change: Some(PreparedChange(change)) })
+    Ok(ConcretePreparedDelivery { key, identity: Identity::new(event), change: Some(PreparedChange(change)), source_actor: None })
 }
 
 /// Prepare a canonical receipt before entering the shared driver's transaction.
@@ -67,8 +76,13 @@ pub(crate) fn delivery(resources: ContentProgressResources, key: DeliveryKey) ->
             DeliveryState::Pending(event) => event,
         };
         let identity = Identity::new(&event);
+        // A deployment stop acknowledges source receipts without awarding progress;
+        // replaying stopped-period gameplay on release would mint unearned catch-up.
+        if !infinity_config::game().daily_goals.enabled {
+            return Ok(PrepareOutcome::Ready(Arc::new(ConcretePreparedDelivery { key, identity, change: None, source_actor: None })));
+        }
         let mut fact = source::map(&event, &resources.sde).map_err(ApplyError::Permanent)?;
-        let daily = Resources { db: resources.db, world: resources.world, sde: resources.sde, policies: resources.policies };
+        let daily = Resources { db: resources.db, world: resources.world, sde: resources.sde, policies: resources.policies, config: infinity_config::game().daily_goals.clone() };
         if let Some(fact) = fact.as_mut() {
             if let Some(user) = persistence::user_for_character(&daily.db, fact.character).await? {
                 let at = infinity_core::time::filetime_now();
@@ -76,12 +90,14 @@ pub(crate) fn delivery(resources: ContentProgressResources, key: DeliveryKey) ->
                 let pairs = business::ensure_fact::<crate::space::World>(&daily, user, fact, at, &mut PeriodCache::default(), &mut periods, &mut pins).await.map_err(failure)?;
                 if !pairs.is_empty() {
                     let mut state = load_state(&daily, user, fact.character, periods, pins, false).await.map_err(failure)?;
-                    let plan = prepared(key, &event, fact.character, &mut state, Some(fact), &pairs, at).map_err(failure)?;
+                    if event.subject_character_id != Some(fact.character) { return Err(ApplyError::Reprepare); }
+                    let mut plan = prepared(key, &event, fact.character, &mut state, Some(fact), &pairs, at).map_err(failure)?;
+                    plan.source_actor = Some(fact.character);
                     return Ok(PrepareOutcome::Ready(Arc::new(plan)));
                 }
             }
         }
-        Ok(PrepareOutcome::Ready(Arc::new(ConcretePreparedDelivery { key, identity, change: None })))
+        Ok(PrepareOutcome::Ready(Arc::new(ConcretePreparedDelivery { key, identity, change: None, source_actor: None })))
     })
 }
 

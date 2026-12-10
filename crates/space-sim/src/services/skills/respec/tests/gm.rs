@@ -163,7 +163,7 @@ async fn gm_max_base_stays_finite_through_real_implant_and_booster() {
     assert!(queued.end_time.is_some_and(|end| end > now));
     let args: &[Value] = &[];
     let kwargs = Value::Dict(vec![]);
-    let call = infinity_service::call::Call { service: crate::services::skills::SKILL_HANDLER, method: "GetAttributes", args, kwargs: &kwargs, bound: false, bind_params: None };
+    let call = infinity_service::call::Call { request: None, service: crate::services::skills::SKILL_HANDLER, method: "GetAttributes", args, kwargs: &kwargs, bound: false, bind_params: None };
     let Some(Ok(Value::Dict(attrs))) = crate::services::skills::dispatch(&mut c, &call).await else { panic!("GetAttributes dispatch") };
     assert_eq!(attrs.len(), CHAR_ATTRIBUTES.len());
     for id in CHAR_ATTRIBUTES {

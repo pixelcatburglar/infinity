@@ -16,6 +16,8 @@
 //! A persistent per-character GM flag projected onto pilot and drone scalars
 //! removes that character's balls from acquisition, maintenance, lock
 //! completion and queued projection eligibility without altering damage.
+//! Faction-police brains use the owning pursuit's ship-generation fence for
+//! acquisition and queued effects; the last lost target retires their cohort.
 pub(super) mod worker;
 mod sleep;
 mod spool;
@@ -133,11 +135,19 @@ impl System {
         }
         brain.next_think_ms = self.ms.saturating_add(id.rem_euclid(infinity_config::game().combat.npc_think_ms));
         self.brains.insert(id, brain);
+        crate::space::abyssal::receiver_enter(self, id);
         true
     }
     /// Whether the system has an NPC brain for this ball.
     pub(crate) fn is_npc(&self, id: i64) -> bool {
         self.brains.contains_key(&id)
+    }
+    /// Restrict an admitted police brain to its lifecycle's owning pilot.
+    pub(crate) fn set_police_npc_owner(&mut self, id: i64, character: i64) {
+        if let Some(brain) = self.brains.get_mut(&id) { brain.owner = Some(character); }
+    }
+    pub(crate) fn npc_has_target(&self, id: i64) -> bool {
+        self.brains.get(&id).is_some_and(|brain| brain.target.is_some())
     }
     /// Support is restricted to other NPC brains in a shared spawn group, or
     /// to the same ball owner when the source has no spawn group.
@@ -222,6 +232,7 @@ impl System {
             brain.next_think_ms = self.ms.saturating_add(infinity_config::game().combat.npc_think_ms);
             self.think_npc(id, &mut brain);
             if self.contains(id) { self.brains.insert(id, brain); } else { self.npc_spool_stop(id, &mut brain); }
+            crate::services::crimewatch::police::npc_thought(self, id);
         }
         due.clear();
         self.due_brains = due;
@@ -244,6 +255,7 @@ impl System {
         let Some(mut brain) = self.brains.remove(&id) else { return };
         self.lose_npc_target(id, &mut brain);
         self.brains.insert(id, brain);
+        crate::services::crimewatch::police::npc_thought(self, id);
     }
     /// Drop every brain lock currently held on `character`'s protected balls
     /// (piloted ship or owned drone) through the ordinary target-loss path,
@@ -268,12 +280,22 @@ impl System {
         });
         if out_of_range { self.lose_npc_target(id, &mut brain); }
         self.brains.insert(id, brain);
+        if out_of_range { crate::services::crimewatch::police::npc_thought(self, id); }
     }
     fn think_npc(&mut self, id: i64, brain: &mut NpcBrain) {
+        if let Some((scan, rate)) = self.with_combat_fit(id, |fit, key, _| {
+            let attribute = |attr, fallback| if fit.dogma.type_has_attribute(key, attr) { fit.dogma.value(key, attr) } else { fallback };
+            (attribute(infinity_core::consts::dogma::ATTR_SCAN_RESOLUTION, brain.config.scan_resolution),
+                attribute(infinity_core::consts::dogma::ATTR_RATE_OF_FIRE, brain.config.rate_of_fire_ms))
+        }) {
+            brain.config.scan_resolution = scan;
+            brain.config.rate_of_fire_ms = rate;
+        }
         let Some(me) = self.ball(id) else { return };
         let pos = me.position_at(self.ms);
         let current = brain.target.and_then(|(ship, _, _)| self.ball(ship))
             .filter(|b| !self.npc_target_ignored(b.id) && targeting::target_visible(b) && b.signature_radius.is_some()
+                && crate::services::crimewatch::police::target_allowed(self, id, b.id)
                 && len(sub(b.position_at(self.ms), pos)) < brain.config.aggro_range * infinity_config::game().combat.npc_target_loss_range_factor
                 && brain.max_target_range.is_none_or(|range| len(sub(b.position_at(self.ms), pos)) <= range));
         let victim_id = current.map(|b| b.id);
@@ -291,6 +313,7 @@ impl System {
             let nearest = self.pilots().filter_map(|b| b.char_id.map(|owner| (b, owner)))
                 .chain(self.drones().filter_map(|d| self.ball(d.id()).map(|b| (b, d.owner()))))
                 .filter(|(b, pilot)| !self.npc_target_ignored(b.id)
+                    && crate::services::crimewatch::police::target_allowed(self, id, b.id)
                     && (brain.owner == Some(HOSTILE_TO_ALL) || brain.owner == Some(*pilot) || brain.aggressors.contains(pilot))
                     && targeting::target_visible(b) && b.signature_radius.is_some())
                 .map(|(b, pilot)| (b, pilot, len(sub(b.position_at(self.ms), pos))))
@@ -309,6 +332,7 @@ impl System {
                 let locked = self.ms.saturating_add(lock_time_ms(brain.config.scan_resolution, signature) as i64);
                 brain.target_generation = next_npc_target_generation();
                 brain.target = Some((ship, pilot, locked));
+                self.abort_safe_logoff(ship, crate::space::safe_logoff::Reason::Targeted);
                 brain.announced = false;
                 brain.next_shot_ms = locked;
                 let generation = brain.target_generation;
@@ -327,6 +351,7 @@ impl System {
         let Some(brain) = self.brains.get(&id) else { return false };
         !crate::services::combat::jamming::is_jammed(id, self.now_ms())
             && !self.npc_target_ignored(target)
+            && crate::services::crimewatch::police::target_allowed(self, id, target)
             && brain.target_generation == generation && brain.announced
             && brain.target.is_some_and(|(ship, _, _)| ship == target)
             && self.ball(id).zip(self.ball(target)).is_some_and(|(me, victim)|
@@ -358,6 +383,7 @@ impl System {
             && brain.target == Some((ship, pilot, deadline)) && !brain.announced;
         let valid = current && !crate::services::combat::jamming::is_jammed(id, self.now_ms())
             && !self.npc_target_ignored(ship)
+            && crate::services::crimewatch::police::target_allowed(self, id, ship)
             && self.ball(id).zip(self.ball(ship)).is_some_and(|(me, victim)|
                 (victim.char_id == Some(pilot) || self.drone(ship).is_some_and(|d| d.owner() == pilot))
                 && targeting::target_visible(victim) && victim.signature_radius.is_some()
@@ -382,6 +408,7 @@ impl System {
             let count = self.brains[&id].modules.len();
             for index in 0..count { self.npc_effect_cycle(id, ship, generation, index); }
         }
+        if !valid && current { crate::services::crimewatch::police::npc_thought(self, id); }
     }
 }
 

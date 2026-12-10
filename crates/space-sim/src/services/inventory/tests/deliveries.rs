@@ -15,7 +15,7 @@ use marshal::Value;
 #[test]
 fn deliveries_binding_and_division_boundaries() {
     let params = Value::tuple([Value::Int(42), Value::Int(CONTAINER_CORP_MARKET), Value::Int(99)]);
-    assert!(matches!(container_of(Some(&params)), Some(Container::Deliveries { station_id: 42, owner_id: 99 })));
+    assert!(matches!(container_of(Some(&params)), Some(Container::Deliveries { station_id: 42, owner_id: 99, flag: FLAG_CORP_DELIVERIES })));
     let bad = Value::tuple([Value::Int(42), Value::Int(CONTAINER_CORP_MARKET)]);
     assert!(container_of(Some(&bad)).is_none());
     assert_eq!(corp_hangar_role(FLAG_CORP_DELIVERIES, false), Some(ROLE_DELIVERIES_VIEW));
@@ -53,7 +53,7 @@ async fn deliveries_roles_listing_and_take() {
     db.execute("UPDATE game.characters SET corp_roles = 0 WHERE character_id = $1", &[&outsider.character]).await.unwrap();
     client.session.apply(vec![("corpid", Value::Int(corp)), ("stationid", Value::Int(station))]);
     let id = infinity_storage::dao::items::transfers::insert(&db, type_id, corp, station, FLAG_CORP_DELIVERIES, 10).await.unwrap();
-    let deliveries = Container::Deliveries { station_id: station, owner_id: corp };
+    let deliveries = Container::Deliveries { station_id: station, owner_id: corp, flag: FLAG_CORP_DELIVERIES };
     let hangar = Container::Hangar { station_id: station, owner_id: actor.character };
     for (role, view, take) in [(0, false, false), (ROLE_JUNIOR_ACCOUNTANT, true, false), (ROLE_ACCOUNTANT, true, true), (ROLE_TRADER, true, true), (ROLE_DIRECTOR, true, true)] {
         db.execute("UPDATE game.characters SET corp_roles = $2 WHERE character_id = $1", &[&actor.character, &role]).await.unwrap();
@@ -73,15 +73,15 @@ async fn deliveries_roles_listing_and_take() {
     let params = Value::tuple([Value::Int(station), Value::Int(CONTAINER_CORP_MARKET), Value::Int(corp)]);
     let kwargs = Value::Dict(vec![]);
     let bind_args = [Value::Int(CONTAINER_CORP_MARKET), Value::Int(corp)];
-    let bind_call = Call { service: "invbroker", method: "GetInventory", args: &bind_args, kwargs: &kwargs, bound: false, bind_params: None };
+    let bind_call = Call { request: None, service: "invbroker", method: "GetInventory", args: &bind_args, kwargs: &kwargs, bound: false, bind_params: None };
     assert!(broker(&mut client, &bind_call).await.unwrap().is_ok());
     let bad_bind_args = [Value::Int(CONTAINER_CORP_MARKET), Value::Int(corp + 1)];
-    let bad_bind_call = Call { service: "invbroker", method: "GetInventory", args: &bad_bind_args, kwargs: &kwargs, bound: false, bind_params: None };
+    let bad_bind_call = Call { request: None, service: "invbroker", method: "GetInventory", args: &bad_bind_args, kwargs: &kwargs, bound: false, bind_params: None };
     assert!(broker(&mut client, &bad_bind_call).await.unwrap().is_err());
-    let list_call = Call { service: INVENTORY, method: "List", args: &[], kwargs: &kwargs, bound: true, bind_params: Some(&params) };
+    let list_call = Call { request: None, service: INVENTORY, method: "List", args: &[], kwargs: &kwargs, bound: true, bind_params: Some(&params) };
     assert_eq!(inventory(&mut client, &list_call).await.ok().unwrap().items().unwrap().len(), 1);
     let spoof = Value::tuple([Value::Int(station), Value::Int(CONTAINER_CORP_MARKET), Value::Int(corp + 1)]);
-    let spoof_call = Call { service: INVENTORY, method: "List", args: &[], kwargs: &kwargs, bound: true, bind_params: Some(&spoof) };
+    let spoof_call = Call { request: None, service: INVENTORY, method: "List", args: &[], kwargs: &kwargs, bound: true, bind_params: Some(&spoof) };
     assert!(inventory(&mut client, &spoof_call).await.is_err());
     let row = load_items(&db, &client.sde, ItemQuery::Id(id)).await.unwrap().pop().unwrap();
     let mut outbox: Outbox = Outbox::default();
@@ -98,16 +98,16 @@ async fn deliveries_roles_listing_and_take() {
     assert_eq!(recipients, expected);
     let direct = Value::tuple([Value::Int(station)]);
     let flags = [Value::Int(i64::from(FLAG_CORP_DELIVERIES))];
-    let direct_call = Call { service: INVENTORY, method: "List", args: &flags, kwargs: &kwargs, bound: true, bind_params: Some(&direct) };
+    let direct_call = Call { request: None, service: INVENTORY, method: "List", args: &flags, kwargs: &kwargs, bound: true, bind_params: Some(&direct) };
     assert_eq!(inventory(&mut client, &direct_call).await.ok().unwrap().items().unwrap().len(), 1);
     db.execute("UPDATE game.characters SET corp_roles = $2 WHERE character_id = $1", &[&actor.character, &0_i64]).await.unwrap();
     assert!(inventory(&mut client, &direct_call).await.ok().unwrap().items().unwrap().is_empty());
     assert!(inventory(&mut client, &list_call).await.is_err());
     let split_args = [Value::Int(station), Value::Int(id), Value::Int(1), Value::Int(corp)];
-    let split_call = Call { service: "invbroker", method: "SplitStack", args: &split_args, kwargs: &kwargs, bound: false, bind_params: None };
+    let split_call = Call { request: None, service: "invbroker", method: "SplitStack", args: &split_args, kwargs: &kwargs, bound: false, bind_params: None };
     assert!(broker(&mut client, &split_call).await.unwrap().is_err());
     let merge_args = [Value::list([Value::tuple([Value::Int(id), Value::Int(id), Value::Int(1)])])];
-    let merge_call = Call { service: INVENTORY, method: "MultiMerge", args: &merge_args, kwargs: &kwargs, bound: true, bind_params: Some(&direct) };
+    let merge_call = Call { request: None, service: INVENTORY, method: "MultiMerge", args: &merge_args, kwargs: &kwargs, bound: true, bind_params: Some(&direct) };
     assert!(inventory(&mut client, &merge_call).await.is_err());
     let location = super::super::trashing::resolve_location(&client, id).await.unwrap();
     assert!(super::super::trashing::trash_items(&mut client, &[id], location).await.is_err());
@@ -162,10 +162,10 @@ async fn deliveries_roles_listing_and_take() {
     let unchanged = load_items(&db, &client.sde, ItemQuery::Id(id)).await.unwrap().pop().unwrap();
     assert_eq!((unchanged.owner_id, unchanged.location_id, unchanged.flag_id, unchanged.quantity), (corp, station, FLAG_CORP_DELIVERIES, 10));
     let add_args = [Value::Int(id), Value::Int(station)];
-    let add_call = Call { service: INVENTORY, method: "Add", args: &add_args, kwargs: &kwargs, bound: true, bind_params: Some(&params) };
+    let add_call = Call { request: None, service: INVENTORY, method: "Add", args: &add_args, kwargs: &kwargs, bound: true, bind_params: Some(&params) };
     assert!(inventory(&mut client, &add_call).await.is_err());
     let multi_args = [Value::list([Value::Int(id)]), Value::Int(station)];
-    let multi_call = Call { service: INVENTORY, method: "MultiAdd", args: &multi_args, kwargs: &kwargs, bound: true, bind_params: Some(&params) };
+    let multi_call = Call { request: None, service: INVENTORY, method: "MultiAdd", args: &multi_args, kwargs: &kwargs, bound: true, bind_params: Some(&params) };
     assert!(inventory(&mut client, &multi_call).await.is_err());
     assert!(movement::move_item(&infinity_service::identity::Identity::from_session(&client.session), &client.db, &client.world, &client.sde, client.session.int("solarsystemid"), client.notify_tx.clone(), &deliveries, id, None, None, None).await.is_err());
     assert!(movement::move_item(&infinity_service::identity::Identity::from_session(&client.session), &client.db, &client.world, &client.sde, client.session.int("solarsystemid"), client.notify_tx.clone(), &hangar, id, Some(station), Some(FLAG_CORP_DELIVERIES), None).await.is_err());
@@ -176,7 +176,7 @@ async fn deliveries_roles_listing_and_take() {
     db.execute("UPDATE game.items SET singleton = true WHERE item_id = ANY($1)", &[&vec![root, child, nested]]).await.unwrap();
     let nested_params = Value::tuple([Value::Int(nested)]);
     for method in ["GetSelfInvItem", "List", "ListByFlags"] {
-        let call = Call { service: INVENTORY, method, args: &[], kwargs: &kwargs, bound: true, bind_params: Some(&nested_params) };
+        let call = Call { request: None, service: INVENTORY, method, args: &[], kwargs: &kwargs, bound: true, bind_params: Some(&nested_params) };
         assert!(inventory(&mut client, &call).await.is_ok());
         db.execute("UPDATE game.characters SET corp_roles = 0 WHERE character_id = $1", &[&actor.character]).await.unwrap();
         assert!(inventory(&mut client, &call).await.is_err());

@@ -24,7 +24,7 @@ async fn alliance_recipient_is_rejected_without_spending() {
         let (mut c, _peer) = crate::services::tests::client(db.clone(), sender.character).await;
         let kwargs = Value::Dict(vec![]);
         let args = [Value::Int(target), Value::Float(10.0)];
-        let call = Call { service: "account", method: "GiveCash", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
+        let call = Call { request: None, service: "account", method: "GiveCash", args: &args, kwargs: &kwargs, bound: false, bind_params: None };
         let CallError::User { msg, dict } = crate::services::dispatch(&mut c, &call).await.unwrap_err() else { panic!("expected recipient refusal") };
         assert_eq!(msg, messages::MSG_CUSTOM_NOTIFY);
         assert_eq!(dict, vec![("notify".into(), Value::unicode(messages::TRANSFER_RECIPIENT_NOT_PLAYER))]);

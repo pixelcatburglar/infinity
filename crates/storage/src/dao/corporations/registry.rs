@@ -42,6 +42,17 @@ pub async fn lock_admission(ex: &(impl Executor + ?Sized), alliances: &[i64], co
     Ok(true)
 }
 
+/// Current organization and the beginning of this character's latest tenure.
+/// Callers re-read under canonical character admission before accepting facts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Tenure { pub corporation_id: i64, pub tenure_start: Option<i64> }
+pub async fn current_tenure(ex: &(impl Executor + ?Sized), character: i64) -> Result<Option<Tenure>, crate::Error> {
+    Ok(ex.query_opt(
+        "SELECT ch.corporation_id, (SELECT MAX(e.start_date) FROM game.employment_history e WHERE e.char_id=ch.character_id AND e.corporation_id=ch.corporation_id) AS tenure_start FROM game.characters ch WHERE ch.character_id=$1 AND NOT ch.deleted",
+        &[&character],
+    ).await?.map(|row| Tenure { corporation_id: row.get("corporation_id"), tenure_start: row.get("tenure_start") }))
+}
+
 pub async fn active_character(ex: &(impl Executor + ?Sized), id: i64) -> Result<bool, crate::Error> {
     Ok(ex.query_opt("SELECT character_id FROM game.characters WHERE character_id = $1 AND NOT deleted", &[&id]).await?.is_some())
 }

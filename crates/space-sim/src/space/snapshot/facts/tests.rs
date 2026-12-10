@@ -149,17 +149,24 @@ async fn canonical_receipt_rejects_divergent_ordinal_and_rollback_retains_frame(
     tokio::spawn(async move { connection.await.unwrap(); });
     let tx = client.transaction().await.unwrap();
     assert!(!frame.is_committed(&tx).await.unwrap());
-    let captured = frame.batches[0].events().pop().unwrap();
-    let key = SourceKey::canonical(captured.event.kind(), captured.identity, captured.ordinal);
-    let (at, context) = crate::lua::events::combat::metadata(&captured.event).unwrap();
-    let journal = crate::dao::progress::JournalEvent {
-        source_namespace: "business".into(), source_key: key.as_str().into(),
-        schema_version: crate::progress::codec::SCHEMA_VERSION, kind: captured.event.kind().into(),
-        occurred_at: at, recorded_at: at, payload: crate::progress::codec::encode(&captured.event).unwrap(),
-        context: serde_json::to_string(context).unwrap(), origin: context.origin.as_str().into(),
-        ordinal: captured.ordinal, subject_character_id: crate::lua::events::combat::subject(&captured.event),
-    };
-    crate::dao::progress::insert_batch(&tx, &[journal], &[], &[]).await.unwrap();
+    let captured = frame.batches[0].events();
+    assert_eq!(captured.len(), 2);
+    assert!(matches!(&captured[1].event, crate::lua::events::GameEvent::CombatActionsApplied { actions, .. }
+        if actions.len() == 1 && actions[0].settlement.sequence == 0
+            && actions[0].amounts[0] == infinity_core::binary_amount::BinaryAmount::from_f64(1.0).unwrap()));
+    let key = SourceKey::canonical(captured[1].event.kind(), captured[1].identity, captured[1].ordinal);
+    let journals: Vec<_> = captured.into_iter().map(|captured| {
+        let key = SourceKey::canonical(captured.event.kind(), captured.identity, captured.ordinal);
+        let (at, context) = crate::lua::events::combat::metadata(&captured.event).unwrap();
+        crate::dao::progress::JournalEvent {
+            source_namespace: "business".into(), source_key: key.as_str().into(),
+            schema_version: crate::progress::codec::SCHEMA_VERSION, kind: captured.event.kind().into(),
+            occurred_at: at, recorded_at: at, payload: crate::progress::codec::encode(&captured.event).unwrap(),
+            context: serde_json::to_string(context).unwrap(), origin: context.origin.as_str().into(),
+            ordinal: captured.ordinal, subject_character_id: crate::lua::events::combat::subject(&captured.event),
+        }
+    }).collect();
+    crate::dao::progress::insert_batch(&tx, &journals, &[], &[]).await.unwrap();
     assert!(frame.is_committed(&tx).await.unwrap());
     tx.execute("UPDATE game.progress_events SET ordinal = ordinal + 1 WHERE source_namespace = 'business' AND source_key = $1", &[&key.as_str()]).await.unwrap();
     assert!(matches!(frame.is_committed(&tx).await, Err(infinity_storage::Error::Progress(_))));
@@ -190,7 +197,7 @@ async fn fact_and_condition_rollback_together_on_collision() {
     let own = combat::ActorConditionSnapshot {
         item_id: item, generation: 1, revision: 2, saved_revision: 0, sampled_at: 1, contributions: Vec::new(),
         health: crate::space::combat::Health::Single(crate::services::combat::groups_health::Condition {
-            stats: crate::services::combat::groups_health::ShipStats { max: [10.0; 3], resonance: [[1.0; 4]; 3], shield_tau_ms: 1.0 },
+            stats: crate::services::combat::groups_health::ShipStats { max: [10.0; 3], resonance: [[1.0; 4]; 3], shield_tau_ms: 1.0, shield_uniformity: 1.0 },
             now: [9.0, 8.0, 7.0], shield_at: 1,
         }),
         loaded: Vec::new(),

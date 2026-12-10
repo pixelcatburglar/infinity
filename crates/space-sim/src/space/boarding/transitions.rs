@@ -24,6 +24,7 @@ fn clear_committed_loaded(s: &mut System, snapshot: &ActorConditionSnapshot) {
     let seeds = record.loaded.values().filter(|slot| !slot.unknown).map(|slot| crate::space::combat::loaded::LoadedSeed {
         module: slot.module, flag: slot.flag, type_id: slot.type_id,
         quantity: slot.quantity, pending: slot.pending,
+        binding_owner: slot.binding_owner,
     }).collect();
     s.publish_loaded_absolute(ship, snapshot.generation, seeds);
     s.acknowledge_cargo(&snapshot.cargo);
@@ -537,6 +538,9 @@ where
         &'a [ActorConditionSnapshot], Option<&'a crate::space::snapshot::FactCheckpoint>) -> infinity_storage::transaction::TxFuture<'a, (PreparedTransition, crate::space::combat::squadron::CommittedCheckpoint), CallError>
         + Send + Sync + 'static,
 {
+    if crate::services::abyssal::access::reserved(world.sde(), system) {
+        return Err(crate::services::abyssal::refusal(crate::services::abyssal::INVALID));
+    }
     use crate::services::effects::online;
     let (sender, receiver) = tokio::sync::oneshot::channel();
     let actor_gate = infinity_core::poison::lock_or_exit(world.systems.lock()).get(&system).map(|handle| handle.gate.clone())

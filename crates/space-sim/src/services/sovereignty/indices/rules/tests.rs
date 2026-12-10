@@ -90,7 +90,7 @@ fn project_combines_decay_claim_age_and_capital() {
         activation_ordinal: 1, trend_start_at: 100, military_trend_base: 200.0, industrial_trend_base: 100.0, tail: None,
     };
     let system = SystemRow { system_id: 7, hub_item_id: Some(1), claim_corporation_id: Some(2), alliance_id: Some(3), claim_time: Some(90), ownership_epoch: 0, revision: 0 };
-    let capital = PolicyRow { alliance_id: 3, current_capital_system: Some(7), last_capital_changed_at: None, capital_lost_at: None, capital_change_not_before: None, revision: 0 };
+    let capital = PolicyRow { alliance_id: 3, current_capital_system: Some(7), last_capital_changed_at: None, capital_lost_at: None, capital_change_not_before: None, revision: 0, ..Default::default() };
     let view = project(Some(&row), Some(&system), Some(&capital), &history, 7, 150).unwrap();
     assert_eq!((view.military_points, view.industrial_points), (175.0, 75.0));
     assert_eq!(view.strategic_seconds, 60.0 / FILETIME_SECOND as f64);

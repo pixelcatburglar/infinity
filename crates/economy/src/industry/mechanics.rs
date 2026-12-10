@@ -1,6 +1,10 @@
 //! Station job planning and transactional installation/delivery.
 //! Mirrors industryCommon and industrySvc using game job/item rows and SDE activities.
 //! Inventory custody, capacity, live fits and scheduler operations use required real providers.
+//! Successful delivery of every supported activity journals one installer-attributed job fact;
+//! research has no item outputs, while copying/invention count blueprint copies rather than runs.
+//! Runtime bindings filter eligible materials using the installer's saved preference.
+//! Bound inputs persist an output owner; products, copies and research retain that binding.
 use super::*;
 use crate::{wallets::{self, WalletEvents}, market::jumps};
 use infinity_service::{call::{CallResult, CallError, db_err, notify_error, user_error}, facts::{FactContext, FactOrigin}, items::notify_item_change};
@@ -363,12 +367,16 @@ where O: Notifications + WalletEvents + ManufacturingEvents, R: IndustryRuntime<
     validate_quote(quoted_cost.as_ref(), quoted_tax.as_ref(), &p.fees)?;
     let end = job_deadline(now, p.seconds)?;
 
+    let allowed_binding_owner = if bp.owner == me && infinity_storage::dao::characters::soul_bound::industry_filter(tx, me).await.map_err(db_err)? { Some(me) } else { None };
     let mut changes = BTreeMap::new();
     let mut originals = BTreeMap::new();
     for (type_id, quantity) in &p.materials {
         let mut left = *quantity;
         let stacks = load_items(tx, &sde, ItemQuery::OwnerLocationFlagTypeStackAscending(bp.owner, input.item_id, input.flag_id, *type_id)).await.map_err(db_err)?;
+        let ids: Vec<_> = stacks.iter().map(|stack| stack.item_id).collect();
+        let bindings = infinity_storage::dao::items::soul_bound::bindings(tx, &ids).await.map_err(db_err)?;
         for s in stacks {
+            if bindings.get(&s.item_id).is_some_and(|owner| Some(*owner) != allowed_binding_owner) { continue; }
             let remaining = changes.get(&s.item_id).and_then(|change: &QuantityChange| change.quantity).unwrap_or(s.quantity);
             if changes.get(&s.item_id).is_some_and(|change| change.quantity.is_none()) { continue; }
             let n = remaining.min(left);
@@ -401,6 +409,11 @@ where O: Notifications + WalletEvents + ManufacturingEvents, R: IndustryRuntime<
         || infinity_storage::dao::items::deliveries::ancestry_many(tx, &lock_ids).await.map_err(db_err)? != lineage {
         return Err(notify_error(messages::ITEM_NOT_AT_ORIGINAL_LOCATION));
     }
+    let bindings = infinity_storage::dao::items::soul_bound::bindings(tx, &lock_ids).await.map_err(db_err)?;
+    if bindings.values().any(|owner| Some(*owner) != allowed_binding_owner) {
+        return Err(notify_error(messages::soul_bound::INDUSTRY_FORBIDDEN));
+    }
+    let soul_bound_owner = (!bindings.is_empty()).then_some(me);
     if industry_dao::has_active_blueprint_job(tx, &[bp.item_id]).await.map_err(db_err)? {
         return Err(notify_error(messages::BLUEPRINT_IN_USE));
     }
@@ -469,6 +482,7 @@ where O: Notifications + WalletEvents + ManufacturingEvents, R: IndustryRuntime<
         input_location: input.item_id, input_flag: input.flag_id,
         output_location: output.item_id, output_flag: output.flag_id,
         wallet_owner, wallet_account_key, blueprint_location: bp.location, blueprint_flag: bp.flag,
+        soul_bound_owner,
     };
     j.id = industry_dao::insert_job(tx, &j).await.map_err(db_err)?;
     R::schedule(tx, &j).await?;
@@ -504,6 +518,10 @@ async fn make_copies<'tx, R: IndustryRuntime<O>, O: Notifications>(db: &'tx (imp
     for _ in 0..count {
         let id = industry_dao::insert_copy(db, type_id, j.owner, j.output_location, j.output_flag, BLUEPRINT_COPY_QUANTITY).await.map_err(db_err)?;
         set_blueprint(db, id, me, te, runs).await?;
+        if let Some(owner) = j.soul_bound_owner {
+            infinity_storage::dao::items::soul_bound::bind(db, id, owner).await.map_err(db_err)?;
+            infinity_service::soul_bound::notify_changed(outbox, id, owner, true);
+        }
         notify_item_change(db, sde, outbox, id, vec![(IX_LOCATION_ID, Value::Int(LOCATION_JUNKYARD))]).await?;
     }
     Ok(capacity_locks)
@@ -530,6 +548,9 @@ pub async fn deliver_job<R: IndustryRuntime<O>, O: Notifications + Manufacturing
     {
         return Err(user_error(messages::MSG_INDUSTRY_BLUEPRINT_ACCESS_DENIED, vec![]));
     }
+    if j.soul_bound_owner.is_some_and(|owner| owner != j.owner) {
+        return Err(notify_error(messages::soul_bound::INDUSTRY_FORBIDDEN));
+    }
     if j.owner != j.installer {
         let office = infinity_storage::dao::offices::identity(db, j.owner, j.facility).await.map_err(db_err)?;
         if !office.is_some_and(|lease| lease.office_id == j.output_location) {
@@ -545,15 +566,24 @@ pub async fn deliver_job<R: IndustryRuntime<O>, O: Notifications + Manufacturing
         return Err(notify_error(messages::INDUSTRY_PROJECT_ALREADY_DELIVERED));
     }
     let act = sde.industry.activity(j.blueprint_type, j.activity);
+    let completion_context = if successful > 0 {
+        let source = if by == j.installer { fact_source } else { (None, Some(j.system), Some(j.facility)) };
+        Some(fact_context(db, j.installer, source.0, source.1, source.2).await?)
+    } else { None };
     // Keep the capacity custody witness through every output and blueprint write.
     // PostgreSQL retains the underlying row locks until this transaction ends.
     let mut _copy_locks = None;
+    let mut outputs = Vec::new();
     match (j.activity, &act) {
         (MANUFACTURING, Some(act)) => {
             if let Some(&(product, per_run, _)) = act.products.iter().find(|p| Some(p.0) == j.product_type).or(act.products.first()) {
                 let quantity = manufacturing_quantity(per_run, j.runs)?;
                 R::deposit_product(db, sde, outbox, j, product, quantity, &locks).await?;
-                let context = fact_context(db, by, fact_source.0, fact_source.1, fact_source.2).await?;
+                outputs.push(infinity_service::facts::IndustryOutput { type_id: product, quantity });
+                let context = match completion_context {
+                    Some(context) if by == j.installer => context,
+                    _ => fact_context(db, by, fact_source.0, fact_source.1, fact_source.2).await?,
+                };
                 outbox.manufacturing_delivered(by, j.installer, j.id, j.owner, j.owner != j.installer, product, quantity, j.facility, j.output_location, completed, context);
             }
             if bp.copy {
@@ -573,6 +603,7 @@ pub async fn deliver_job<R: IndustryRuntime<O>, O: Notifications + Manufacturing
         }
         (COPYING, _) => {
             _copy_locks = make_copies::<R, O>(db, sde, outbox, j, j.blueprint_type, j.runs, bp.me, bp.te, j.licensed_runs).await?;
+            outputs.push(infinity_service::facts::IndustryOutput { type_id: j.blueprint_type, quantity: i64::from(j.runs) });
         }
         (INVENTION, Some(act)) => {
             let (_, d_me, d_te, d_runs) = match j.optional_type {
@@ -584,6 +615,7 @@ pub async fn deliver_job<R: IndustryRuntime<O>, O: Notifications + Manufacturing
                     let runs = per_run.checked_add(i64::from(d_runs)).and_then(|n| i32::try_from(n.max(1)).ok())
                         .ok_or_else(|| notify_error(messages::BLUEPRINT_RUN_COUNT_EXCEEDED))?;
                     _copy_locks = make_copies::<R, O>(db, sde, outbox, j, product, successful, INVENTION_MATERIAL_EFFICIENCY + d_me, INVENTION_TIME_EFFICIENCY + d_te, runs).await?;
+                    outputs.push(infinity_service::facts::IndustryOutput { type_id: product, quantity: i64::from(successful) });
                 }
             }
             let left = bp.runs - j.runs;
@@ -594,6 +626,15 @@ pub async fn deliver_job<R: IndustryRuntime<O>, O: Notifications + Manufacturing
             }
         }
         _ => {}
+    }
+    if matches!(j.activity, RESEARCH_TIME | RESEARCH_MATERIAL) {
+        if let Some(owner) = j.soul_bound_owner {
+            infinity_storage::dao::items::soul_bound::bind(db, bp.item_id, owner).await.map_err(db_err)?;
+            infinity_service::soul_bound::notify_changed(outbox, bp.item_id, owner, true);
+        }
+    }
+    if let Some(context) = completion_context {
+        outbox.industry_job_completed(j.installer, by, j.id, j.owner, j.activity, i64::from(successful), outputs, completed, context);
     }
     tell_job(db, outbox, j).await?;
     Ok(())

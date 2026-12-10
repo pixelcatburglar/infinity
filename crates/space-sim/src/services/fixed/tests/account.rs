@@ -7,7 +7,7 @@ fn account_exact_ownership_and_wire_replies() {
         ("userSvc", "InvalidateMultiCharacterTrainingCache", Value::None),
         ("userSvc", "GetUpdatedMultiCharacterTraining", Value::list([])),
     ] {
-        let call = Call { service, method, args: &[], kwargs: &kwargs, bound: false, bind_params: None };
+        let call = Call { request: None, service, method, args: &[], kwargs: &kwargs, bound: false, bind_params: None };
         let value = root(&call).unwrap().unwrap();
         assert_eq!(value, expected);
         assert_eq!(marshal::loads(&marshal::dumps(&value)).unwrap(), value);
@@ -26,7 +26,7 @@ fn account_exact_ownership_and_wire_replies() {
         ("userSvc", "ActivateMultiTraining", infinity_core::messages::skills::MULTI_CHARACTER_TRAINING_UNSUPPORTED),
         ("userSvc", "ActivateSoulboundMultiTraining", infinity_core::messages::skills::MULTI_CHARACTER_TRAINING_UNSUPPORTED),
     ] {
-        let call = Call { service, method, args: &[], kwargs: &kwargs, bound: false, bind_params: None };
+        let call = Call { request: None, service, method, args: &[], kwargs: &kwargs, bound: false, bind_params: None };
         let Err(infinity_service::call::CallError::User { msg, dict }) = root(&call).unwrap() else { panic!("{service}.{method}") };
         assert_eq!(msg, infinity_core::messages::MSG_CUSTOM_NOTIFY);
         assert_eq!(dict, vec![("notify".into(), Value::unicode(text))]);
@@ -42,7 +42,7 @@ fn account_exact_ownership_and_wire_replies() {
         ("subscriptionMgr", "KickAlphaUsersOnTheSameComputer"),
         ("userSvc", "GetSessionPlaytimeMinutes"),
     ] {
-        let call = Call { service, method, args: &[], kwargs: &kwargs, bound: false, bind_params: None };
+        let call = Call { request: None, service, method, args: &[], kwargs: &kwargs, bound: false, bind_params: None };
         assert!(root(&call).is_none());
     }
 }

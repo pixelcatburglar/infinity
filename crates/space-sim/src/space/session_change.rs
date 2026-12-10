@@ -1,5 +1,5 @@
-//! The shared ship-change deadline, one record per live pilot in the
-//! notification registry.
+//! Live pilot registration, shared ship-change deadlines and published affiliation.
+//! One authoritative record per live pilot in the notification registry.
 //!
 //! The client applies `SESSIONCHANGEDELAY`
 //! (carbon/common/script/sys/basesession.py) before every PerformSessionChange
@@ -27,16 +27,79 @@ pub(crate) fn ship_change_deadline(now: i64) -> i64 {
     infinity_core::time::filetime_deadline_from_seconds_saturating(now, SHIP_CHANGE_DELAY_SECONDS)
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct PublishedAffiliation {
+    pub(super) session_id: i64,
+    pub(super) corporation_id: Option<i64>,
+    pub(super) corp_account_key: Option<i32>,
+    pub(super) alliance_id: Option<i64>,
+    pub(super) corporation_role: i64,
+}
+
 /// One live pilot's notification channel, live session snapshot and the
 /// earliest FILETIME its next ship change may be admitted.
 pub(super) struct Registration {
     pub(super) tx: NotifyTx,
     pub(super) session: Option<infinity_core::session::OnlineSession>,
+    pub(super) affiliation: Option<PublishedAffiliation>,
     pub(super) ready_at: i64,
     pub(super) jetcan_ready_at: i64,
 }
 
 impl Pilots {
+    pub(crate) fn set_online_session(&self, char_id: i64, mut session: Option<infinity_core::session::OnlineSession>) {
+        let mut notify = infinity_core::poison::lock_or_exit(self.notify.lock());
+        let Some(entry) = notify.get_mut(&char_id) else { return };
+        if let (Some(live), Some(next)) = (entry.session.as_ref(), session.as_ref()) {
+            if live.session_id != next.session_id { return; }
+        } else if session.is_none() && entry.session.is_some() {
+            return;
+        }
+        if let Some(next) = session.as_mut() {
+            if entry.affiliation.is_some_and(|affiliation| affiliation.session_id != next.session_id) {
+                entry.affiliation = None;
+            }
+            if let Some(affiliation) = entry.affiliation {
+                next.corporation_id = affiliation.corporation_id;
+                next.corp_account_key = affiliation.corp_account_key;
+                next.alliance_id = affiliation.alliance_id;
+                next.corporation_role = affiliation.corporation_role;
+            }
+        }
+        entry.session = session;
+    }
+
+    pub(crate) fn set_corp_account_key(&self, char_id: i64, session_id: i64, corporation_id: Option<i64>, key: i32) {
+        let mut notify = infinity_core::poison::lock_or_exit(self.notify.lock());
+        let Some(entry) = notify.get_mut(&char_id).filter(|entry| !entry.tx.is_closed()) else { return };
+        let Some(live) = entry.session.as_mut().filter(|live| live.character_id == char_id && live.session_id == session_id && live.corporation_id == corporation_id) else { return };
+        live.corp_account_key = Some(key);
+        if let Some(affiliation) = entry.affiliation.as_mut().filter(|affiliation| affiliation.session_id == session_id && affiliation.corporation_id == corporation_id) {
+            affiliation.corp_account_key = Some(key);
+        }
+    }
+
+    pub fn notify_pilot(&self, char_id: i64, event: &str, args: Vec<Value>) {
+        if let Some(entry) = infinity_core::poison::lock_or_exit(self.notify.lock()).get_mut(&char_id) {
+            if event == "__session" && !entry.tx.is_closed() {
+                let pairs = infinity_core::session::decode_pairs(&args);
+                if let Some(live) = entry.session.as_mut().filter(|live| live.character_id == char_id) {
+                    live.apply_updates(pairs.iter().map(|(key, value)| (key.as_str(), value)));
+                    if pairs.iter().any(|(key, _)| matches!(key.as_str(), "corpid" | "allianceid" | "corprole" | "corpAccountKey")) {
+                        entry.affiliation = Some(session_change::PublishedAffiliation {
+                            session_id: live.session_id,
+                            corporation_id: live.corporation_id,
+                            corp_account_key: live.corp_account_key,
+                            alliance_id: live.alliance_id,
+                            corporation_role: live.corporation_role,
+                        });
+                    }
+                }
+            }
+            let _ = entry.tx.send((event.to_string(), args));
+        }
+    }
+
     /// Register or replace a pilot's notification channel. A genuinely new
     /// live character arms the client's ship-change interval from the current
     /// FILETIME. The same channel again is a duplicate callback and changes
@@ -54,12 +117,13 @@ impl Pilots {
             Some(entry) => {
                 entry.tx = tx;
                 entry.session = None;
+                entry.affiliation = None;
                 entry.jetcan_ready_at = 0;
                 let fresh = ship_change_deadline(now);
                 if fresh > entry.ready_at { entry.ready_at = fresh; }
             }
             None => {
-                notify.insert(char_id, Registration { tx, session: None, ready_at: ship_change_deadline(now), jetcan_ready_at: 0 });
+                notify.insert(char_id, Registration { tx, session: None, affiliation: None, ready_at: ship_change_deadline(now), jetcan_ready_at: 0 });
             }
         }
     }

@@ -20,7 +20,7 @@ async fn shared_completion_transaction_rolls_back_after_database_failure() {
         let (mut c, _peer) = client(test_db.clone(), f.character).await;
         for method in ["GetSkills", "GetSkillQueue"] {
             let kwargs = Value::None;
-            let call = Call { service: "skillHandler", method, args: &[], kwargs: &kwargs, bound: true, bind_params: None };
+            let call = Call { request: None, service: "skillHandler", method, args: &[], kwargs: &kwargs, bound: true, bind_params: None };
             assert!(skills::dispatch(&mut c, &call).await.unwrap().is_ok());
             assert_eq!(fixture::skill_fingerprint(&test_db, f.character).await.unwrap(), before);
         }

@@ -69,6 +69,60 @@ null. Mining facts carry separately attributable source slices; the envelope's
 occurrence is the earliest slice, not the time of every delivery in that batch.
 Consumers must filter each slice before summing its quantity or total volume.
 
+## Corporation project facts
+
+`CombatActionsApplied` keeps each unique action's damage or repair layers together so its cap is applied before actions are summed. Older layer totals, attempted effects and per-hit policy calls are not substitutes. Committed eligible facts are applied before terminal refund; later commits cannot reopen the project. Source flush and policy preparation happen outside locks, followed by transactional revalidation and inline application before closure or membership changes.
+
+Eligibility retains the event's corporation and membership tenure. A late fact from an old corporation or tenure cannot contribute after departure or be carried into a later rejoin. Precommit candidate drift rolls back the whole operation and is re-prepared outside locks; a post-commit dispatch failure does not repeat it.
+
+## Movement facts
+
+`WarpCompleted` records a naturally finished actual flight, with its authoritative
+character, ship, ship type, system, occurrence FILETIME and frozen `FactContext`.
+Its ship, type and system agree with the context; origin is `natural` and station
+is absent. A naturally completed shortened flight counts, including one shortened
+by available capacitor or a warp disruption bubble. A request, queue, alignment,
+short-distance Approach, refusal, cancellation or replaced flight does not.
+The natural terminal journals one stable source through the existing transaction
+and outbox; the durable legacy-achievement consumer sets first-warp state only
+from this fact. The live-only `WarpArrived` destination callback is not this fact
+and does not authorize first-warp progress.
+
+`StargateJumped` and `WormholeEntered` distinguish completed gate and wormhole transfers. `StargateJumped` carries the actual departure gate ID when known; the generic `Jumped` event also describes other transfer mechanisms and cannot establish a stargate jump. A system visit requires a real transfer, not character selection. `DistributionSiteEntered` and `ExplorationSiteEntered` record actual site arrival, not resolving a signature or requesting a destination.
+
+## Committed player-operation facts
+
+The typed `ModuleFitted`, `ChargesLoaded`, `ShipBoarded`,
+`AgentConversationStarted`, `AgentMissionRequested` and `ConversationInvited`
+facts describe successful operations, using the outbox's original occurrence
+FILETIME. A conversation identifier is the authoritative room name string,
+not a fabricated numeric identifier. Charge quantities are positive actual
+loads, not reload requests; boarding excludes login hydration.
+
+`SkillTrainingStarted`, `SkillInjected`, `CorporationJoined`, `MailSent`,
+`ContactAdded` and `ItemsReprocessed` carry the source operation's FILETIME.
+Their journal occurrence uses that timestamp, rather than later delivery time.
+They retain the default server origin/context when the producer has no frozen
+historical context. A message counts once regardless of recipient count;
+contacts describe newly added player contacts. Reprocessing retains the actual consumed input types and quantities as well as `had_ore`.
+
+Achievement-relevant committed facts retain their source details: market fills carry issuer and financial-owner identities, wallet keys, regional scope, gross value, sales tax and occurrence time; mission completions retain issuing-agent metadata. Successful industry delivery identifies the installer, deliverer, activity, successful runs and actual output types. Epic arc completion records its actual terminal; exploration site completion records its kind, instance and successful participants. A duel fact represents acceptance that establishes the bilateral engagement, not the invitation or a refusal. Achievement consumers count one qualifying job, whole site or accepted duel rather than output units, individual hacks or invitations.
+
+The added fields on older event variants are optional or empty when reading historical journal records. Missing historical facts are not inferred from current state and do not qualify contributions that need them. New source facts are journalled with their business operation; the achievement consumer applies its durable receipt and state changes together, and dispatches notices only after commit.
+
+`MiningCyclesCompleted` carries a positive actual successful-cycle count,
+independent of delivered ore quantity and the number of aggregate mining slices.
+`MiningLaserActivated` carries a positive `activation_count` of successful initial
+laser starts, not recurring module ticks. Multiple starts of the same source
+before a checkpoint retain their count. These facts carry source occurrence
+FILETIMEs and use the same checkpoint/journal architecture as their producer;
+no extra recurring
+database reads, per-cycle transactions or second legacy event table are added.
+
+These facts are authority inputs, not achievement names. Definition-owned
+mapping, eligibility and completion remain in the legacy-achievement consumer
+and compiled content, and client counter updates cannot manufacture them.
+
 ## Combat facts
 
 `DamageApplied` and `RemoteRepairApplied` aggregate accepted, actual HP changes
@@ -177,6 +231,12 @@ empty containers can be claimed, while repeated claims emit nothing. Ordinary
 site saves preserve claimed containers. Signature dungeon types use the durable
 site's SDE dungeon definition ID when available; unknown dungeon types and
 character factions remain null rather than being inferred.
+
+Exploration instances consume actual PostgreSQL sequence IDs, singly or in cold-generation
+batches; retiring a site never makes its ID reusable. A one-time cutover advances the
+sequence past live endpoints, scanner records and retained exploration event IDs
+(external-tagged or legacy flat payloads), preserving all journal sources and receipts.
+Retired identities without any surviving record cannot be reconstructed.
 
 `WreckSalvaged` is written once, in the same transaction as the materials are
 acquired. After that commit, remaining ordinary loot from a temporary source

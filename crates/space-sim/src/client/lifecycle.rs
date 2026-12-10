@@ -21,6 +21,9 @@
 //! worker terminal; cancellation then follows the same ordinary cleanup.
 //! Empty offers/withdrawals use only the atomic state. A submit publishes its
 //! payload under the slot lock, which a pending withdrawal acquires before use.
+//! Safe logoff exits the same request child with an actor-claimed ticket. The
+//! supervisor still calls finish once: durable leave precedes activation and
+//! transport flush/close. Timers never own a socket or spawn another cleanup.
 
 use std::{future::Future, pin::Pin, sync::Arc, task::{Context, Poll}};
 

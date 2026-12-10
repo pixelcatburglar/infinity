@@ -61,7 +61,7 @@ async fn cleanup(db: &Db, f: fixture::Fixture) {
 }
 
 async fn rpc(c: &mut Client, method: &str, args: &[Value], kwargs: &Value) -> CallResult {
-    crate::services::dispatch(c, &Call { service: "dogmaIM", method, args, kwargs, bound: false, bind_params: None }).await
+    crate::services::dispatch(c, &Call { request: None, service: "dogmaIM", method, args, kwargs, bound: false, bind_params: None }).await
 }
 
 async fn snapshot(db: &Db, owner: i64) -> (String, Option<i64>, Option<i64>) {

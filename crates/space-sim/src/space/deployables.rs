@@ -1,13 +1,7 @@
-//! Actor-owned deployable phase lifecycle: one field generation per classic
-//! deployment, and the modern depot's activation and shield reinforcement.
-//! A replacement deployment gets a new Arc. A callback must name the deployment,
-//! the operation revision and the expected resulting phase; an older operation
-//! of the same deployment cannot complete it. A terminal reservation also owns
-//! the combat transition token and the frozen persistence input. Its lifecycle
-//! revision is not the combat condition revision, and a checkpoint clears only
-//! the exact pair it wrote.
-//! Cold restoration admits only canonical stable survivors before scene publication;
-//! overdue and transitional lifecycle phases remain owned by their phase handler.
+//! Actor-owned ordinary deployable lifecycle, shared by fields, depots and
+//! automatic space components. One deployment Arc and operation revision fence
+//! phase/terminal callbacks. Dirty lifecycle and combat revisions checkpoint
+//! jointly; cold loading publishes only canonical surviving roots.
 #[path = "deployables/persistence.rs"]
 pub(crate) mod persistence;
 #[path = "deployables/reinforcement.rs"]
@@ -18,6 +12,8 @@ mod loading;
 pub(crate) mod tractor;
 #[path = "deployables/cyno.rs"]
 mod cyno;
+#[path = "deployables/remaining.rs"]
+pub(crate) mod remaining;
 #[path = "deployables/placement.rs"]
 mod placement;
 use crate::services::effects::projection::ProjectionSource;
@@ -116,10 +112,8 @@ pub(crate) struct Deployable {
     pub deployment_id: i64,
     /// Durable epoch admitted with the lifecycle row.
     pub epoch: i64,
-    /// Durable projection last acknowledged by a joint write.
+    /// Acknowledged durable projection and current actor-owned projection.
     pub saved: Lifecycle,
-    /// Projection the actor currently owns; may be one automatic completion ahead
-    /// of `saved` until the snapshot writer acknowledges it.
     pub current: Lifecycle,
     pub radius_m: f64,
     pub anchor_delay_ms: i64,
@@ -128,6 +122,7 @@ pub(crate) struct Deployable {
     pub depot: Option<DepotProfile>,
     pub(crate) tractor: Option<tractor::AutomaticTractor>,
     cyno: Option<cyno::CynoSource>,
+    pub(super) remaining_pulse: Option<Arc<AtomicBool>>,
     pub policy_namespace: String,
     pub policy_version: String,
     pub generation: Arc<AtomicBool>,
@@ -204,6 +199,14 @@ fn terminal_capture(record: &super::combat::ActorConditionSnapshot, position: [f
     })
 }
 impl System {
+    /// Retire a deployable registration when an exclusive leased room closes.
+    pub(crate) fn reclaim_deployable(&mut self, item: i64) {
+        self.stop_automatic_tractor(item);
+        self.cyno_beacon_departure(item);
+        self.stop_remaining_deployable(item);
+        if let Some(row) = self.deployables.by_item.remove(&item) { self.end_interdiction(item, &row.generation); }
+    }
+
     /// Admit a deployment. A different deployment id replaces the Arc.
     pub(crate) fn admit_deployable(
         &mut self, item: i64, deployment_id: i64, epoch: i64,
@@ -216,7 +219,7 @@ impl System {
             _ => Arc::new(AtomicBool::new(false)),
         };
         self.deployables.by_item.insert(item, Deployable {
-            deployment_id, epoch, saved, current, radius_m, anchor_delay_ms, decay_seconds, depot, tractor: None, cyno: None,
+            deployment_id, epoch, saved, current, radius_m, anchor_delay_ms, decay_seconds, depot, tractor: None, cyno: None, remaining_pulse: None,
             policy_namespace, policy_version, generation: generation.clone(), fx: None, claim: None, terminal: None,
         });
         self.arm_depot_deadline(item, deployment_id);
@@ -362,9 +365,7 @@ impl System {
             match row.claim.as_ref() {
                 Some(claim) if claim.operation == operation => (row.radius_m, claim.candidate, true),
                 Some(_) => return false,
-                // A depot transition is owned by its deadline, not the entry
-                // revision: a renewal may advance the revision while the same
-                // activation or reinforcement countdown still stands.
+                // Automatic deadlines may outlive an interaction revision.
                 None if row.current.revision == operation
                     || (row.current.revision > operation && matches!(row.current.phase,
                         crate::services::ship::deployables::PHASE_DEPLOYING
@@ -393,6 +394,7 @@ impl System {
             | crate::services::ship::deployables::PHASE_REINFORCED) {
             self.publish_depot_component(item, &next);
             self.publish_cyno_beacon(item, &next);
+            self.publish_remaining_deployable(item, &next);
         }
         if radius == 0.0 && matches!(next.phase, "anchored" | "unanchored") {
             self.command(item, move |ball, stamp, _| {
@@ -425,13 +427,11 @@ impl System {
         let row = self.deployables.by_item.get_mut(&item)?;
         row.terminal = Some(TerminalHold { operation, saved_revision, epoch, combat: token, field: field.clone(), capture: capture.clone(), refusal: None, dying: false });
         self.stop_automatic_tractor(item);
+        self.stop_remaining_deployable(item);
         Some((token, field, capture))
     }
 
-    /// Reserve one expiry terminal: a due deadline claims its own combat
-    /// transition and freezes the current projections. Any committed phase is
-    /// admissible; a dirty automatic completion is settled by the shared writer
-    /// before the pending envelope claims the next revision.
+    /// Claim a due expiry and freeze both projections for the shared terminal.
     pub(crate) fn reserve_expiry(&mut self, item: i64, deployment_id: i64, expires_at: i64, epoch: i64) -> Option<Admission> {
         let (saved, current, saved_revision) = {
             let row = self.deployables.by_item.get(&item)?;
@@ -455,6 +455,7 @@ impl System {
         let row = self.deployables.by_item.get_mut(&item)?;
         row.terminal = Some(TerminalHold { operation, saved_revision, epoch, combat: token, field: field.clone(), capture: capture.clone(), refusal: None, dying: false });
         self.stop_automatic_tractor(item);
+        self.stop_remaining_deployable(item);
         Some(Admission { deployment_id, epoch, saved, current, saved_revision, operation, combat: token, field, capture })
     }
     /// Start one due expiry through the shared terminal owner. The reservation
@@ -538,6 +539,7 @@ impl System {
             }
         };
         self.cyno_beacon_departure(item);
+        self.stop_remaining_deployable(item);
         if let Some(hold) = self.deployables.by_item.get(&item).and_then(|row| row.terminal.as_ref()) {
             if hold.dying && hold.combat == token && hold.capture.membership == generation {
                 return Some(Admission {
@@ -727,6 +729,7 @@ impl System {
         row.saved = lifecycle;
         row.current = lifecycle;
         row.epoch = next_epoch;
+        self.publish_remaining_deployable(item, &lifecycle);
         true
     }
 
@@ -739,6 +742,8 @@ impl System {
         if !self.cancel_combat_transition(item, combat, membership) { return false; }
         let Some(row) = self.deployables.by_item.get_mut(&item) else { return false };
         row.terminal = None;
+        let lifecycle = row.current;
+        self.publish_remaining_deployable(item, &lifecycle);
         true
     }
 

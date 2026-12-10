@@ -22,6 +22,7 @@ pub(super) async fn dispatch(c: &mut Client, call: &Call<'_>) -> Option<CallResu
             Err(error) => return Some(Err(error)),
         };
         c.change_session(vec![("corpAccountKey", Value::Int(i64::from(key)))]);
+        c.world.set_corp_account_key(c.session.int("charid").unwrap_or(0), c.session.sid, c.session.int("corpid").filter(|id| *id > 0), key);
         return Some(Ok(Value::None));
     }
     let me = c.session.int("charid").unwrap_or(0);
@@ -32,12 +33,15 @@ pub(super) async fn dispatch(c: &mut Client, call: &Call<'_>) -> Option<CallResu
         Some(p) => p.as_int().or_else(|| p.items().and_then(|t| t.first()?.as_int())).unwrap_or(0),
         None => corp,
     };
+    if call.method == "RegisterNewAggressionSettings" {
+        return Some(crate::services::crimewatch::aggression::register(c, governance_bound, call).await);
+    }
     if let Some(result) = infinity_social::corps::corp_registry::dispatch::dispatch(db, &c.sde, me, corp, governance_bound, call,
         |character| world.online_session(character).map(|session| session.faction_id),
         |value, outbox: Outbox| dispatch_world(value, outbox, world),
         |value, outbox: Outbox| { crate::scheduler::wake(); dispatch_world(value, outbox, world) },
         |issuer, to, quantity, company| shares::transfer(db, world, me, governance_bound, issuer, to, quantity, company),
-        |amount| dividends::payout(db, world, me, governance_bound, amount)).await { return Some(result); }
+        |pay_shareholders, amount| dividends::payout(db, world, me, governance_bound, pay_shareholders, amount)).await { return Some(result); }
     Some(match call.method {
         "AddCorporation" => found(c, call).await,
         "CanLeaveCurrentCorporation" => exit_rules::can_leave(db, me, || world.is_online(me)).await,
@@ -107,7 +111,7 @@ async fn found_core(c: &Client, input: FoundInput, gm: bool) -> Result<i64, Call
                     _ => None,
                 };
                 if let Some((character, security)) = rebind {
-                    inputs.owner = crate::space::combat::law::OwnerKind::Character { character, corporation: id, alliance: None, friendly_fire: friendly, security };
+                    inputs.owner = crate::space::combat::law::OwnerKind::Character { character, corporation: id, alliance: None, friendly_fire: infinity_storage::dao::corporations::aggression::Settings { enabled: friendly, ..Default::default() }, security };
                     inputs.wars = intervals.clone();
                 }
                 inputs
@@ -184,7 +188,8 @@ async fn update_application(c: &Client, call: &Call<'_>) -> CallResult {
                 return Ok(Value::None);
             };
             let alliance = corp_row.alliance_id;
-            let friendly_fire = corp_row.friendly_fire;
+            let friendly_fire = infinity_storage::dao::corporations::aggression::get(&db, corporation).await.map_err(db_err)?
+                .ok_or_else(|| notify_error(messages::aggression::INVALID_CORPORATION))?;
             let mut subjects = vec![applicant, corporation];
             if let Some(alliance) = alliance { subjects.push(alliance); }
             let intervals = super::super::crimewatch::law::wars_by_subjects(&db, &subjects).await?;
